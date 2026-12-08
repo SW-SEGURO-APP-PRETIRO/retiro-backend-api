@@ -1,18 +1,20 @@
-# Plantilla de microservicio
+# Plantilla de microservicio (Django + DRF)
 
-No se levanta por sí sola: es la base que cada servicio copia y adapta. Para arrancar un servicio nuevo:
+Base para los 5 microservicios de `services/`. No se toca directamente: se copia.
 
-```bash
-cp -r services/_plantilla services/<tu_servicio>
-cd services/<tu_servicio>
-cp .env.example .env   # y completa los valores
-```
+## Cómo usar
 
-Luego:
+1. `cp -r services/_plantilla services/<tu-servicio>` (p. ej. `services/ms-auth`).
+2. Renombrar la app `core/` al nombre real del servicio (p. ej. `identidad/`) y actualizar
+   `INSTALLED_APPS` y `ROOT_URLCONF`/`urls.py` en `config/`.
+3. Crear tu propio `.env` a partir de `.env.example`: cambiar `SERVICE_NAME` y `DB_NAME`
+   (tu propia base; nadie más la usa).
+4. **No tocar** `shared/jwt_auth.py` ni `shared/event_bus.py` sin avisar a los otros 2 —
+   si cambia el contrato de JWT, cambia para los 5 servicios a la vez.
+5. Escribir tus modelos en `models.py`, tus vistas en `views.py`, tus rutas en `urls.py`.
+6. Agregar el servicio a `docker-compose.yml` (build context: la raíz del repo, dockerfile:
+   `services/<tu-servicio>/Dockerfile`) y su base + login en `sql-init/init-databases.sql`.
+7. Probar: `docker compose up --build <tu-servicio>` y pedir `GET /health`.
 
-1. Cambia `SERVICE_NAME` en `.env` y `DB_NAME` por el de tu servicio (p. ej. `auditoria_db`).
-2. Agrega tus modelos en `app/models.py` (nuevo) y tus rutas en `app/routers/`.
-3. Agrega una entrada a `docker-compose.yml` (build: `./services/<tu_servicio>`, su propia base en la misma instancia de SQL Server, puerto interno `8000`).
-4. No toques `app/security.py` ni `app/config.py` salvo que el contrato en [`contracts/jwt.md`](../../contracts/jwt.md) cambie — y si cambia, avisa a los otros dos antes.
-
-El `/health` y la validación de JWT ya funcionan sin tocar nada: solo agregas tu lógica de negocio en `app/routers/`.
+Detalle completo, con ejemplo de código y el contrato de JWT, en el documento de
+organización de Backend (ver `contracts/jwt.md`).
