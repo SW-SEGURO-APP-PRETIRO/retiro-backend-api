@@ -16,6 +16,7 @@ from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.db import transaction
 from django.utils import timezone
+from django.utils.html import strip_tags
 
 from core.models import GLOBAL, DispositivoFCM, MensajeChat, Notificacion, SalaChat, SalaParticipante
 
@@ -42,6 +43,14 @@ def grupo_presencia(institucion_id) -> str:
 
 def clave_presencia(usuario_id) -> str:
     return f"presencia:{usuario_id}"
+
+
+def _sanitizar(texto: str) -> str:
+    """Quita cualquier etiqueta HTML (RS-23, XSS) del "cuerpo sanitizado" que pide
+    el documento de arquitectura para Notificacion y MensajeChat. El mensaje del
+    monolito original decía hacer esto en un comentario, pero nunca llegó a
+    implementarlo — por eso se agrega aquí de verdad."""
+    return strip_tags(texto or "").strip()
 
 
 def datos_notificacion(n: Notificacion) -> dict:
@@ -85,8 +94,8 @@ def crear_y_emitir_notificacion(
             emisor_id=emisor_id,
             destinatario_id=destinatario_id,
             tipo=tipo,
-            titulo=str(titulo)[:200],
-            mensaje=str(mensaje)[:500],
+            titulo=_sanitizar(titulo)[:200],
+            mensaje=_sanitizar(mensaje)[:500],
             referencia=str(referencia)[:100],
             creada_en=timezone.now(),
         )
@@ -279,7 +288,7 @@ def enviar_mensaje_sala(user, sala_id=None, institucion_id=None, contenido="") -
 
     if not sala or not usuario_puede_acceder_sala(user, sala):
         raise LookupError("La sala no existe o no tienes acceso.")
-    texto = (contenido or "").strip()
+    texto = _sanitizar(contenido)
     if not texto:
         raise ValueError("El mensaje no puede estar vacío.")
 

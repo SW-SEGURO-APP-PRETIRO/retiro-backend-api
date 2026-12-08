@@ -28,6 +28,20 @@ def test_crear_y_emitir_notificacion_crea_una_fila_por_destinatario():
     assert all(n.institucion_id == 4 and not n.leida for n in creadas)
 
 
+def test_crear_notificacion_sanitiza_titulo_y_mensaje():
+    """"Cuerpo sanitizado" del documento de arquitectura + RS-23 (XSS)."""
+    [n] = crear_y_emitir_notificacion(
+        destinatario_ids=1,
+        institucion_id=0,
+        tipo="x",
+        titulo="<b>Retiro</b>",
+        mensaje="<img src=x onerror=alert(1)>Tu hijo fue retirado.",
+    )
+    assert n.titulo == "Retiro"
+    assert "<img" not in n.mensaje
+    assert n.mensaje == "Tu hijo fue retirado."
+
+
 def test_crear_y_emitir_notificacion_acepta_un_solo_id():
     creadas = crear_y_emitir_notificacion(
         destinatario_ids=5, institucion_id=0, tipo="x", titulo="t", mensaje="m",

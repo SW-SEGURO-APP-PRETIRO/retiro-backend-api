@@ -41,6 +41,14 @@ Redis/RabbitMQ reales. En cuanto exista el proyecto de Firebase, solo hay que ap
 esa variable al archivo de credenciales (service account JSON) y empieza a funcionar,
 sin tocar código.
 
+## Sanitización y retención (documento de arquitectura, sección 3.4)
+
+- **Cuerpo sanitizado:** `titulo`/`mensaje` de `Notificacion` y `contenido` de `MensajeChat`
+  pasan por `strip_tags()` antes de guardarse (RS-23, XSS) — ver `core/services._sanitizar`.
+- **Retención controlada:** `python manage.py purgar_mensajes_chat` borra los mensajes de
+  chat con más de 90 días (configurable con `--dias`). Pensado para un cron diario del
+  equipo; por ahora se corre a mano.
+
 ## Eventos de RabbitMQ que consume
 
 - `notificaciones.eventos` — eventos de dominio de otros servicios (p. ej. `retiro.confirmado`
@@ -71,9 +79,10 @@ python -m pytest
 Corren contra SQLite en memoria, un `CHANNEL_LAYERS` en memoria y un Redis falso
 (`tests/conftest.py`) — no necesitan SQL Server, Redis, RabbitMQ ni Firebase reales.
 Cubren la creación/emisión de notificaciones, el marcado de leídas, el push de FCM
-(con y sin dispositivo registrado), las salas de chat (general y privada, con y sin
-acceso), los contactos, y el consumer de WebSocket (conexión, autorización, presencia,
-chat en vivo y aislamiento entre usuarios/instituciones).
+(con y sin dispositivo registrado), la sanitización de texto, la purga por retención,
+las salas de chat (general y privada, con y sin acceso), los contactos, y el consumer
+de WebSocket (conexión, autorización, presencia, chat en vivo y aislamiento entre
+usuarios/instituciones).
 
 ## Pendiente (equipo, no individual)
 

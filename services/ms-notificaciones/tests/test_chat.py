@@ -99,3 +99,16 @@ def test_usuarios_conectados_devuelve_no_disponible_sin_romper_nada():
     assert usuarios == []
 
 
+def test_el_contenido_del_mensaje_se_sanitiza_sin_html():
+    """RS-23 (XSS) y "cuerpo sanitizado" del documento de arquitectura."""
+    mensaje = enviar_mensaje_sala(
+        _U(1, institucion_id=4), institucion_id=4, contenido="<script>alert(1)</script>Hola"
+    )
+    assert "<script>" not in mensaje.contenido
+    assert mensaje.contenido == "alert(1)Hola"
+
+
+def test_mensaje_que_queda_vacio_tras_sanitizar_se_rechaza():
+    with pytest.raises(ValueError):
+        enviar_mensaje_sala(_U(1, institucion_id=4), institucion_id=4, contenido="<b></b>")
+
