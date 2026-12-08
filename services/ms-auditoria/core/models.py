@@ -50,6 +50,7 @@ class EventoAuditoria(models.Model):
     categoria = models.CharField(max_length=9, choices=Categoria.choices, default=Categoria.OPERATIVA)
     tipo = models.CharField(max_length=60)
     actor_id = models.PositiveBigIntegerField(null=True, blank=True)
+    ip_origen = models.GenericIPAddressField(null=True, blank=True)
     resultado = models.CharField(max_length=5, choices=Resultado.choices)
     detalle = models.TextField(default="{}")  # JSON, sin secretos
     fecha = models.DateTimeField(default=timezone.now)

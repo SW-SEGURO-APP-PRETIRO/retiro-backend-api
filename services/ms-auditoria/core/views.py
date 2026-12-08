@@ -2,6 +2,7 @@ from django.conf import settings
 from django.db import connection
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.generics import ListAPIView
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -19,13 +20,20 @@ def health(request):
     return Response({"estado": "ok", "servicio": settings.SERVICE_NAME})
 
 
+class AuditoriaPaginacion(PageNumberPagination):
+    page_size = 50
+    page_size_query_param = "page_size"
+    max_page_size = 200
+
+
 class AuditoriaListView(ListAPIView):
-    """GET /api/v1/auditoria/ — solo lectura (HU-35, RS-21).
+    """GET /api/v1/auditoria/ — solo lectura, paginada (HU-35, RS-21).
 
     Filtrado por institución salvo para ADMIN_SISTEMA, que ve todo.
     """
 
     serializer_class = EventoAuditoriaSerializer
+    pagination_class = AuditoriaPaginacion
     permission_classes = [IsAuthenticated, RolePermission("ADMIN_SISTEMA", "ADMIN_ESCOLAR")]
 
     def get_queryset(self):

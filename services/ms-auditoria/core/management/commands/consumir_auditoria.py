@@ -7,6 +7,7 @@ Mensaje esperado en la cola (publicado por los otros servicios vía shared/event
         "categoria": "OPERATIVA",  # o "TECNICA"
         "tipo": "retiro.confirmado",
         "actor_id": 123,           # id del usuario que originó el evento, o null
+        "ip_origen": "190.12.3.4", # IP desde donde se originó la acción, o null
         "resultado": "EXITO",      # o "FALLO"
         "detalle": {...}           # JSON sin secretos
     }
@@ -62,6 +63,7 @@ def _registrar(mensaje: dict) -> None:
             categoria=mensaje.get("categoria", EventoAuditoria.Categoria.OPERATIVA),
             tipo=tipo,
             actor_id=actor_id,
+            ip_origen=mensaje.get("ip_origen"),
             resultado=mensaje.get("resultado", EventoAuditoria.Resultado.EXITO),
             detalle=detalle_json,
             fecha=fecha,

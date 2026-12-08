@@ -13,6 +13,7 @@ class EventoAuditoriaSerializer(serializers.ModelSerializer):
             "categoria",
             "tipo",
             "actor_id",
+            "ip_origen",
             "resultado",
             "detalle",
             "fecha",
