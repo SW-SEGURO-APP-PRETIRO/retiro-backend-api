@@ -44,3 +44,7 @@ class MensajeChatSerializer(serializers.ModelSerializer):
 class EnviarMensajeChatSerializer(serializers.Serializer):
     contenido = serializers.CharField(max_length=2000, trim_whitespace=True)
     institucion_id = serializers.IntegerField(required=False, allow_null=True, default=None)
+
+
+class DispositivoFCMSerializer(serializers.Serializer):
+    token = serializers.CharField(max_length=255, trim_whitespace=True)

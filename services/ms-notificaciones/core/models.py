@@ -74,3 +74,15 @@ class MensajeChat(models.Model):
         indexes = [models.Index(fields=["sala", "enviado_en"], name="ix_mensaje_sala_fecha")]
 
 
+class DispositivoFCM(models.Model):
+    """Token de Firebase Cloud Messaging de un dispositivo móvil (HU-25).
+
+    El cliente (app móvil) lo registra tras iniciar sesión y lo reemplaza si Firebase
+    le entrega uno nuevo. Un mismo token no puede pertenecer a dos usuarios a la vez
+    (FCM los reasigna si se reinstala la app en otro dispositivo/cuenta)."""
+
+    usuario_id = models.PositiveBigIntegerField(db_index=True)
+    token = models.CharField(max_length=255, unique=True)
+    actualizado_en = models.DateTimeField(auto_now=True)
+
+

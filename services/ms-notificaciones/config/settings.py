@@ -67,6 +67,11 @@ with open(env("JWT_PUBLIC_KEY_PATH")) as _f:
 REDIS_URL = env("REDIS_URL")
 RABBITMQ_URL = env("RABBITMQ_URL")
 
+# HU-25: push a Firebase Cloud Messaging. Sin credenciales todavía (tarea de equipo:
+# crear el proyecto de Firebase); hasta entonces core/fcm.py se queda sin enviar nada,
+# sin romper el resto del servicio (ver ese módulo).
+FCM_CREDENTIALS_PATH = env("FCM_CREDENTIALS_PATH", default=None)
+
 CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",

@@ -9,6 +9,7 @@ from rest_framework.views import APIView
 
 from core.serializers import (
     CrearSalaPrivadaSerializer,
+    DispositivoFCMSerializer,
     EnviarMensajeChatSerializer,
     MensajeChatSerializer,
     NotificacionSerializer,
@@ -16,6 +17,7 @@ from core.serializers import (
 )
 from core.services import (
     crear_o_obtener_sala_privada,
+    eliminar_dispositivo_fcm,
     enviar_mensaje_sala,
     listar_contactos_chat,
     listar_mensajes_sala,
@@ -23,6 +25,7 @@ from core.services import (
     marcar_leida,
     marcar_todas_leidas,
     notificaciones_de,
+    registrar_dispositivo_fcm,
     usuarios_conectados,
 )
 
@@ -177,3 +180,20 @@ class UsuariosConectadosView(APIView):
         return Response({"disponible": disponible, "usuarios": usuarios})
 
 
+class DispositivoFCMView(APIView):
+    """POST registra/actualiza el token de FCM del dispositivo; DELETE lo elimina
+    (p. ej. al cerrar sesión). HU-25: así sabemos a qué dispositivo mandarle el push."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = DispositivoFCMSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        registrar_dispositivo_fcm(request.user.id, serializer.validated_data["token"])
+        return Response(status=204)
+
+    def delete(self, request):
+        serializer = DispositivoFCMSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        eliminar_dispositivo_fcm(request.user.id, serializer.validated_data["token"])
+        return Response(status=204)

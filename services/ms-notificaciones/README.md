@@ -19,6 +19,8 @@ directorio de usuarios cargado (de ms-cuentas) y resuelve esos ids a nombres del
 - `GET /api/v1/notificaciones/` — historial del usuario autenticado, paginado (HU-26).
 - `POST /api/v1/notificaciones/<id>/leida/` — marca una notificación propia como leída (HU-26).
 - `POST /api/v1/notificaciones/leidas/` — marca todo el historial propio como leído (HU-26).
+- `POST/DELETE /api/v1/notificaciones/dispositivos-fcm/` — registra o elimina el token de FCM
+  del dispositivo (push de retiro, HU-25).
 - `GET/POST /api/v1/chat/salas/` — listar mis salas generales / iniciar una conversación privada.
 - `GET/POST /api/v1/chat/salas/general/` — atajo a la sala general (`?institucion_id=`).
 - `GET/POST /api/v1/chat/salas/<id>/mensajes/` — mensajes de una sala específica (general o privada).
@@ -27,6 +29,17 @@ directorio de usuarios cargado (de ms-cuentas) y resuelve esos ids a nombres del
 - `WS /ws/notificaciones/?token=<access_token>` — notificaciones en vivo (HU-25), chat en vivo,
   alertas de actividad sospechosa a administradores (HU-27) y presencia (HU-28). El JWT va en
   el query string porque el navegador no puede mandar headers en el handshake WS.
+
+## Push de Firebase Cloud Messaging (HU-25)
+
+Según el documento de arquitectura, el padre recibe el aviso de retiro por WebSocket
+si tiene la app abierta, y por **push de FCM** si no (celular bloqueado, app cerrada).
+El proyecto de Firebase todavía no existe (tarea de equipo, pendiente de credenciales
+reales): sin `FCM_CREDENTIALS_PATH` configurado en el `.env`, `core/fcm.py` simplemente
+no envía nada y lo registra en el log — igual que el resto del servicio se comporta sin
+Redis/RabbitMQ reales. En cuanto exista el proyecto de Firebase, solo hay que apuntar
+esa variable al archivo de credenciales (service account JSON) y empieza a funcionar,
+sin tocar código.
 
 ## Eventos de RabbitMQ que consume
 
@@ -56,10 +69,11 @@ python -m pytest
 ```
 
 Corren contra SQLite en memoria, un `CHANNEL_LAYERS` en memoria y un Redis falso
-(`tests/conftest.py`) — no necesitan SQL Server, Redis ni RabbitMQ reales. Cubren la
-creación/emisión de notificaciones, el marcado de leídas, las salas de chat (general y
-privada, con y sin acceso), los contactos, y el consumer de WebSocket (conexión,
-autorización, presencia, chat en vivo y aislamiento entre usuarios/instituciones).
+(`tests/conftest.py`) — no necesitan SQL Server, Redis, RabbitMQ ni Firebase reales.
+Cubren la creación/emisión de notificaciones, el marcado de leídas, el push de FCM
+(con y sin dispositivo registrado), las salas de chat (general y privada, con y sin
+acceso), los contactos, y el consumer de WebSocket (conexión, autorización, presencia,
+chat en vivo y aislamiento entre usuarios/instituciones).
 
 ## Pendiente (equipo, no individual)
 

@@ -17,7 +17,7 @@ from channels.layers import get_channel_layer
 from django.db import transaction
 from django.utils import timezone
 
-from core.models import GLOBAL, MensajeChat, Notificacion, SalaChat, SalaParticipante
+from core.models import GLOBAL, DispositivoFCM, MensajeChat, Notificacion, SalaChat, SalaParticipante
 
 logger = logging.getLogger(__name__)
 
@@ -99,7 +99,42 @@ def crear_y_emitir_notificacion(
         else:
             destinos = [(grupo_usuario(uid), {uid: datos}) for uid, datos in por_usuario.items()]
         _emitir(destinos, subevento)
+        _enviar_push_fcm(creadas)
     return creadas
+
+
+def _enviar_push_fcm(creadas: list[Notificacion]) -> None:
+    """Además del WebSocket, intenta un push de FCM a los dispositivos registrados
+    de cada destinatario (HU-25, ver documento de arquitectura: "push FCM" si no
+    tiene la app abierta, WebSocket si la tiene). Nunca bloquea ni rompe la
+    notificación si Firebase no está configurado o un token falla (core/fcm.py)."""
+    from core.fcm import enviar_push
+
+    por_destinatario = {n.destinatario_id: n for n in creadas}
+    dispositivos = DispositivoFCM.objects.filter(usuario_id__in=por_destinatario.keys())
+    for dispositivo in dispositivos:
+        notificacion = por_destinatario[dispositivo.usuario_id]
+        enviar_push(
+            dispositivo.token,
+            notificacion.titulo,
+            notificacion.mensaje,
+            data={
+                "tipo": notificacion.tipo,
+                "referencia": notificacion.referencia,
+                "notificacion_id": str(notificacion.pk),
+            },
+        )
+
+
+def registrar_dispositivo_fcm(usuario_id, token: str) -> DispositivoFCM:
+    DispositivoFCM.objects.filter(token=token).exclude(usuario_id=usuario_id).delete()
+    dispositivo, _ = DispositivoFCM.objects.update_or_create(token=token, defaults={"usuario_id": usuario_id})
+    return dispositivo
+
+
+def eliminar_dispositivo_fcm(usuario_id, token: str) -> int:
+    borrados, _ = DispositivoFCM.objects.filter(usuario_id=usuario_id, token=token).delete()
+    return borrados
 
 
 def _emitir(destinos, subevento) -> None:
