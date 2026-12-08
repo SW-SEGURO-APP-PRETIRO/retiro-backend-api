@@ -85,12 +85,25 @@ async def test_presencia_se_avisa_a_los_demas_de_la_institucion():
 
 
 @pytest.mark.asyncio
-async def test_admin_sistema_recibe_broadcast_de_grupo():
+async def test_admin_sistema_recibe_broadcast_de_grupo_si_es_el_destinatario():
+    comunicador, _ = await _conectar(_UsuarioFalso(id=9, rol="ADMIN_SISTEMA", institucion_id=None))
+    try:
+        await _crear_notificacion(destinatario_ids=9, institucion_id=0, grupo="rol_ADMIN_SISTEMA")
+        mensaje = await comunicador.receive_json_from()
+        assert mensaje["evento"] == "notificacion.nueva"
+        assert mensaje["notificacion"]["titulo"] == "Retiro confirmado"
+    finally:
+        await comunicador.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_admin_no_recibe_la_notificacion_de_otro_admin_en_broadcast_de_grupo():
+    """Fix: antes, cualquier miembro del grupo sin entrada propia en el payload
+    recibía igual los datos del primer destinatario (fuga entre usuarios)."""
     comunicador, _ = await _conectar(_UsuarioFalso(id=9, rol="ADMIN_SISTEMA", institucion_id=None))
     try:
         await _crear_notificacion(destinatario_ids=1, institucion_id=0, grupo="rol_ADMIN_SISTEMA")
-        mensaje = await comunicador.receive_json_from()
-        assert mensaje["evento"] == "notificacion.nueva"
+        assert await comunicador.receive_nothing(timeout=0.2)
     finally:
         await comunicador.disconnect()
 

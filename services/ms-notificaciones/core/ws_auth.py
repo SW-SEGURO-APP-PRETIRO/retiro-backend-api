@@ -5,6 +5,7 @@ el proyecto se autentica con JWT (shared/jwt_auth.py). El navegador no puede man
 un header Authorization en la conexión WS, así que el token viaja en el query string:
     wss://.../ws/notificaciones/?token=<access_token>
 """
+import logging
 from urllib.parse import parse_qs
 
 import jwt
@@ -15,11 +16,31 @@ from django.conf import settings
 
 from shared.jwt_auth import Usuario
 
-_redis = redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
+logger = logging.getLogger(__name__)
+
+_redis = None
+
+
+def _cliente_redis():
+    # Construido en el primer uso (no al importar el módulo) para que los tests
+    # puedan reemplazar redis.Redis.from_url antes de que se cree el cliente real.
+    global _redis
+    if _redis is None:
+        _redis = redis.Redis.from_url(
+            settings.REDIS_URL, decode_responses=True, socket_timeout=2, socket_connect_timeout=2
+        )
+    return _redis
 
 
 def _jti_revocado(jti: str) -> bool:
-    return bool(_redis.sismember("jti_revocados", jti))
+    """True si el jti está revocado. Si Redis no responde, no podemos confirmar que
+    NO esté revocado: por seguridad se rechaza la conexión (fail-closed), en vez de
+    dejar pasar un token potencialmente revocado o colgar el handshake sin límite."""
+    try:
+        return bool(_cliente_redis().sismember("jti_revocados", jti))
+    except Exception:  # noqa: BLE001
+        logger.warning("No se pudo verificar jti_revocados en Redis; se rechaza la conexión WS.", exc_info=True)
+        return True
 
 
 @database_sync_to_async

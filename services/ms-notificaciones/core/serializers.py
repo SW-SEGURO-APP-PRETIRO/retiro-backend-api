@@ -22,7 +22,10 @@ class SalaChatSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_ultimo_mensaje(self, obj):
-        msg = MensajeChat.objects.filter(sala_id=obj.pk).order_by("-enviado_en", "-id").first()
+        if hasattr(obj, "_ultimo_mensaje_cache"):
+            msg = obj._ultimo_mensaje_cache
+        else:
+            msg = MensajeChat.objects.filter(sala_id=obj.pk).order_by("-enviado_en", "-id").first()
         if not msg:
             return None
         return {"contenido": msg.contenido, "enviado_en": msg.enviado_en, "autor_id": msg.autor_id}

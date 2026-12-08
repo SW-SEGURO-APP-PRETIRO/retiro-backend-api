@@ -124,12 +124,22 @@ def _enviar_push_fcm(creadas: list[Notificacion]) -> None:
     """Además del WebSocket, intenta un push de FCM a los dispositivos registrados
     de cada destinatario (HU-25, ver documento de arquitectura: "push FCM" si no
     tiene la app abierta, WebSocket si la tiene). Nunca bloquea ni rompe la
-    notificación si Firebase no está configurado o un token falla (core/fcm.py)."""
+    notificación si Firebase no está configurado o un token falla (core/fcm.py).
+
+    Los envíos a Firebase son llamadas de red bloqueantes (SDK síncrono); si un
+    destinatario tiene varios dispositivos, se mandan en paralelo (hilos) en vez
+    de uno por uno, para no multiplicar la latencia del flujo que crea la
+    notificación."""
+    from concurrent.futures import ThreadPoolExecutor
+
     from core.fcm import enviar_push
 
     por_destinatario = {n.destinatario_id: n for n in creadas}
-    dispositivos = DispositivoFCM.objects.filter(usuario_id__in=por_destinatario.keys())
-    for dispositivo in dispositivos:
+    dispositivos = list(DispositivoFCM.objects.filter(usuario_id__in=por_destinatario.keys()))
+    if not dispositivos:
+        return
+
+    def _enviar_a(dispositivo: DispositivoFCM) -> None:
         notificacion = por_destinatario[dispositivo.usuario_id]
         enviar_push(
             dispositivo.token,
@@ -141,6 +151,9 @@ def _enviar_push_fcm(creadas: list[Notificacion]) -> None:
                 "notificacion_id": str(notificacion.pk),
             },
         )
+
+    with ThreadPoolExecutor(max_workers=min(8, len(dispositivos))) as executor:
+        list(executor.map(_enviar_a, dispositivos))
 
 
 def registrar_dispositivo_fcm(usuario_id, token: str) -> DispositivoFCM:
@@ -217,6 +230,21 @@ def listar_salas_de(user, institucion_id=None):
     return [_asegurar_sala_general(user.institucion_id)]
 
 
+def adjuntar_ultimo_mensaje(salas: list[SalaChat]) -> None:
+    """Carga el último mensaje de cada sala en una sola consulta y lo cachea en
+    cada objeto (`_ultimo_mensaje_cache`, leído por SalaChatSerializer), en vez de
+    una consulta por sala al serializar una lista (N+1)."""
+    if not salas:
+        return
+    ids = [sala.pk for sala in salas]
+    ultimos: dict[int, MensajeChat] = {}
+    mensajes = MensajeChat.objects.filter(sala_id__in=ids).order_by("sala_id", "-enviado_en", "-id")
+    for mensaje in mensajes:
+        ultimos.setdefault(mensaje.sala_id, mensaje)
+    for sala in salas:
+        sala._ultimo_mensaje_cache = ultimos.get(sala.pk)
+
+
 def usuario_puede_acceder_sala(user, sala) -> bool:
     if sala.tipo == SalaChat.Tipo.GENERAL:
         if user.rol == ADMIN_SISTEMA:
@@ -241,7 +269,7 @@ def crear_o_obtener_sala_privada(user, destinatario_id, nombre="", institucion_i
     if existente:
         return existente
 
-    etiqueta = (nombre or "").strip()[:100] or f"Conversación {user.id}-{destinatario_id}"
+    etiqueta = _sanitizar(nombre)[:100] or f"Conversación {user.id}-{destinatario_id}"
     with transaction.atomic():
         sala = SalaChat.objects.create(institucion_id=inst_id, tipo=SalaChat.Tipo.PRIVADA, nombre=etiqueta)
         SalaParticipante.objects.create(institucion_id=inst_id, sala=sala, usuario_id=user.id)
@@ -282,7 +310,12 @@ def listar_mensajes_sala(user, sala_id=None, institucion_id=None, limite=100):
         sala = _resolver_sala(user, sala_id=sala_id)
     if not sala or not usuario_puede_acceder_sala(user, sala):
         raise LookupError("La sala no existe o no tienes acceso.")
-    return sala, list(MensajeChat.objects.filter(sala_id=sala.pk).order_by("enviado_en", "id")[:limite])
+    mensajes = (
+        MensajeChat.objects.filter(sala_id=sala.pk)
+        .prefetch_related("lecturas")
+        .order_by("enviado_en", "id")[:limite]
+    )
+    return sala, list(mensajes)
 
 
 def enviar_mensaje_sala(user, sala_id=None, institucion_id=None, contenido="") -> MensajeChat:
@@ -324,12 +357,19 @@ def enviar_mensaje_sala(user, sala_id=None, institucion_id=None, contenido="") -
 
 def leido_por(mensaje: MensajeChat) -> list[int]:
     """Ids de quienes ya leyeron `mensaje` (estado de entrega, documento de
-    arquitectura 3.4: "estado de entrega"). El autor no necesita marcarlo."""
-    return sorted(mensaje.lecturas.values_list("usuario_id", flat=True))
+    arquitectura 3.4: "estado de entrega"). El autor no necesita marcarlo.
+
+    Usa `.all()` (no `.values_list()`) a propósito: así reutiliza el prefetch de
+    `lecturas` que hace `listar_mensajes_sala`, en vez de una consulta por mensaje
+    al serializar una lista (N+1)."""
+    return sorted(lectura.usuario_id for lectura in mensaje.lecturas.all())
 
 
 def marcar_mensaje_leido(user, mensaje_id) -> MensajeChat:
-    """Registra que `user` leyó `mensaje_id` y lo avisa en vivo a la sala (HU-27/HU-28).
+    """Registra que `user` leyó `mensaje_id` (HU-27/HU-28). Solo la parte de base de
+    datos: el aviso en vivo lo hace quien llama (ver `emitir_lectura_mensaje_sync`
+    y `core/consumers.py`), para no anidar `async_to_sync` dentro de un consumer que
+    ya corre en su propio loop de asyncio (ver `destinos_y_payload_lectura`).
 
     Lanza LookupError si el mensaje no existe o el usuario no tiene acceso a su sala.
     """
@@ -338,17 +378,30 @@ def marcar_mensaje_leido(user, mensaje_id) -> MensajeChat:
         raise LookupError("El mensaje no existe o no tienes acceso a su sala.")
     if mensaje.autor_id != user.id:
         LecturaMensajeChat.objects.get_or_create(mensaje=mensaje, usuario_id=user.id)
-    _emitir_lectura_mensaje(mensaje, user.id)
     return mensaje
 
 
-def _emitir_lectura_mensaje(mensaje: MensajeChat, usuario_id) -> None:
+def _payload_lectura_mensaje(mensaje: MensajeChat, usuario_id) -> dict:
+    return {"mensaje_id": mensaje.pk, "sala": mensaje.sala_id, "usuario_id": usuario_id}
+
+
+def destinos_y_payload_lectura(mensaje: MensajeChat, usuario_id) -> tuple[list[str], dict]:
+    """Para llamar desde un consumer async: hace la consulta síncrona necesaria
+    (`_destinos_mensaje_chat`) y devuelve todo lo que necesita para emitir el evento
+    con `await self.channel_layer.group_send(...)` directo, sin pasar por
+    `async_to_sync`."""
+    return _destinos_mensaje_chat(mensaje.sala), _payload_lectura_mensaje(mensaje, usuario_id)
+
+
+def emitir_lectura_mensaje_sync(mensaje: MensajeChat, usuario_id) -> None:
+    """Para llamadores síncronos (vistas REST). Un consumer async debe usar
+    `destinos_y_payload_lectura` y emitir con `await` directo en vez de esto."""
     try:
         capa = get_channel_layer()
         if capa is None:
             return
-        payload = {"mensaje_id": mensaje.pk, "sala": mensaje.sala_id, "usuario_id": usuario_id}
-        for grupo in _destinos_mensaje_chat(mensaje.sala):
+        destinos, payload = destinos_y_payload_lectura(mensaje, usuario_id)
+        for grupo in destinos:
             async_to_sync(capa.group_send)(grupo, {"type": "chat.leido", "evento": "chat.leido", "lectura": payload})
     except Exception:  # noqa: BLE001 - la lectura ya quedó guardada; solo falla el aviso en vivo
         logger.exception("No se pudo emitir el estado de entrega en tiempo real.")

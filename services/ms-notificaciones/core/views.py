@@ -16,11 +16,13 @@ from core.serializers import (
     SalaChatSerializer,
 )
 from core.services import (
+    adjuntar_ultimo_mensaje,
     crear_o_obtener_sala_privada,
     eliminar_dispositivo_fcm,
     enviar_mensaje_sala,
     listar_contactos_chat,
     listar_mensajes_sala,
+    emitir_lectura_mensaje_sync,
     listar_salas_de,
     marcar_leida,
     marcar_mensaje_leido,
@@ -29,6 +31,18 @@ from core.services import (
     registrar_dispositivo_fcm,
     usuarios_conectados,
 )
+
+
+def _institucion_id_de_query(request):
+    """Lee `?institucion_id=` de forma segura: (valor_o_None, error_o_None). Un
+    valor no numérico debe dar 400, no un 500 por ValueError sin manejar."""
+    crudo = request.query_params.get("institucion_id")
+    if crudo is None:
+        return None, None
+    try:
+        return int(crudo), None
+    except ValueError:
+        return None, Response({"detalle": "institucion_id debe ser un entero."}, status=400)
 
 
 @api_view(["GET"])
@@ -85,8 +99,11 @@ class SalaChatListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        institucion_id = request.query_params.get("institucion_id")
-        salas = listar_salas_de(request.user, institucion_id=int(institucion_id) if institucion_id else None)
+        institucion_id, error = _institucion_id_de_query(request)
+        if error:
+            return error
+        salas = listar_salas_de(request.user, institucion_id=institucion_id)
+        adjuntar_ultimo_mensaje(salas)
         return Response(SalaChatSerializer(salas, many=True).data)
 
     def post(self, request):
@@ -134,11 +151,11 @@ class SalaGeneralMensajesView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        institucion_id = request.query_params.get("institucion_id")
+        institucion_id, error = _institucion_id_de_query(request)
+        if error:
+            return error
         try:
-            sala, mensajes = listar_mensajes_sala(
-                request.user, institucion_id=int(institucion_id) if institucion_id else None
-            )
+            sala, mensajes = listar_mensajes_sala(request.user, institucion_id=institucion_id)
         except LookupError as exc:
             return Response({"detalle": str(exc)}, status=404)
         return Response({"sala": SalaChatSerializer(sala).data, "mensajes": MensajeChatSerializer(mensajes, many=True).data})
@@ -174,10 +191,10 @@ class UsuariosConectadosView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        institucion_id = request.query_params.get("institucion_id")
-        disponible, usuarios = usuarios_conectados(
-            request.user, int(institucion_id) if institucion_id else None
-        )
+        institucion_id, error = _institucion_id_de_query(request)
+        if error:
+            return error
+        disponible, usuarios = usuarios_conectados(request.user, institucion_id)
         return Response({"disponible": disponible, "usuarios": usuarios})
 
 
@@ -192,6 +209,7 @@ class MarcarMensajeLeidoView(APIView):
             mensaje = marcar_mensaje_leido(request.user, mensaje_id)
         except LookupError as exc:
             return Response({"detalle": str(exc)}, status=404)
+        emitir_lectura_mensaje_sync(mensaje, request.user.id)
         return Response(MensajeChatSerializer(mensaje).data)
 
 

@@ -49,6 +49,9 @@ class FakeSyncRedis(_FakeRedisBase):
     def smembers(self, clave):
         return {str(v) for v in self._set(clave)}
 
+    def sismember(self, clave, valor):
+        return valor in self._set(clave)
+
     def close(self):
         pass
 

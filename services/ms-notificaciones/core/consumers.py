@@ -22,6 +22,7 @@ from core.services import (
     clave_presencia_institucion,
     grupo_admin_escolar,
     grupo_presencia,
+    destinos_y_payload_lectura,
     grupo_usuario,
     marcar_leida,
     marcar_mensaje_leido,
@@ -57,14 +58,24 @@ class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
 
         await self.accept()
         # En segundo plano: si Redis está lento/caído, no debe retrasar la entrega de
-        # mensajes normales (notificaciones, chat) mientras tanto.
-        asyncio.create_task(self._guardar_presencia())
-        asyncio.create_task(self._anunciar_presencia(conectado=True))
+        # mensajes normales (notificaciones, chat) mientras tanto. Se guarda la
+        # referencia (y se espera en disconnect) para que una desconexión rápida no
+        # borre la presencia ANTES de que esto termine de escribirla.
+        self._tareas_presencia = [
+            asyncio.create_task(self._guardar_presencia()),
+            asyncio.create_task(self._anunciar_presencia(conectado=True)),
+        ]
 
     async def disconnect(self, close_code):
         usuario = getattr(self, "usuario", None)
         if usuario is None:
             return
+
+        for tarea in getattr(self, "_tareas_presencia", []):
+            try:
+                await tarea
+            except Exception:  # noqa: BLE001 - ya se registró dentro de la propia tarea
+                pass
 
         for grupo in getattr(self, "grupos", []):
             await self.channel_layer.group_discard(grupo, self.channel_name)
@@ -120,15 +131,32 @@ class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
                 await self._error("MENSAJE_INVALIDO")
                 return
             try:
-                await database_sync_to_async(marcar_mensaje_leido)(self.usuario, mensaje_id)
+                mensaje = await database_sync_to_async(marcar_mensaje_leido)(self.usuario, mensaje_id)
             except LookupError:
                 await self._error("MENSAJE_NO_ENCONTRADO", mensaje_id=mensaje_id)
+                return
+            # Se emite con `await` directo (no async_to_sync, que abriría un loop
+            # aparte dentro de este mismo consumer ya async) — ver services.py.
+            destinos, payload = await database_sync_to_async(destinos_y_payload_lectura)(mensaje, self.usuario.id)
+            try:
+                for grupo in destinos:
+                    await self.channel_layer.group_send(
+                        grupo, {"type": "chat.leido", "evento": "chat.leido", "lectura": payload}
+                    )
+            except Exception:  # noqa: BLE001 - la lectura ya quedó guardada; solo falla el aviso en vivo
+                logger.warning("No se pudo emitir el estado de entrega en tiempo real.", exc_info=True)
         else:
             await self._error("EVENTO_DESCONOCIDO")
 
     async def notificacion_mensaje(self, event):
         por_usuario = event["por_usuario"]
-        datos = por_usuario.get(str(self.usuario.id)) or next(iter(por_usuario.values()))
+        # "*" es el valor explícito para un aviso igual para todos (ver
+        # consumir_alertas.py). Si no hay una entrada para este usuario ni un "*",
+        # el payload no es suyo: no se le entrega (antes esto tomaba la primera
+        # entrada del dict al azar, filtrando la notificación de otro usuario).
+        datos = por_usuario.get(str(self.usuario.id)) or por_usuario.get("*")
+        if datos is None:
+            return
         await self.send_json({"evento": event["evento"], "subevento": event.get("subevento", ""), "notificacion": datos})
 
     async def chat_mensaje(self, event):

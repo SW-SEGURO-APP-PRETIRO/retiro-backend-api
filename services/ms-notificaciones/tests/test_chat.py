@@ -3,9 +3,12 @@ del bimestre de Aplicaciones Web Avanzadas, ya implementado en el monolito y por
 aquí sin nombres/roles de usuario: ms-notificaciones no tiene acceso a esa tabla
 (vive en ms-auth/ms-cuentas), así que todo trabaja con ids (ver core/services.py)."""
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from core.models import SalaChat
 from core.services import (
+    adjuntar_ultimo_mensaje,
     crear_o_obtener_sala_privada,
     enviar_mensaje_sala,
     leido_por,
@@ -81,6 +84,16 @@ def test_no_se_puede_crear_sala_privada_con_uno_mismo():
         crear_o_obtener_sala_privada(_U(1, institucion_id=4), destinatario_id=1)
 
 
+def test_nombre_de_sala_privada_se_sanitiza_sin_html():
+    """RS-23 (XSS): el nombre de la sala también debe sanitizarse, igual que
+    titulo/mensaje/contenido."""
+    sala = crear_o_obtener_sala_privada(
+        _U(1, institucion_id=4), destinatario_id=2, nombre="<script>alert(1)</script>Mi sala"
+    )
+    assert "<script>" not in sala.nombre
+    assert sala.nombre == "alert(1)Mi sala"
+
+
 def test_listar_contactos_solo_incluye_con_quien_se_comparte_sala():
     crear_o_obtener_sala_privada(_U(1, institucion_id=4), destinatario_id=2)
     assert listar_contactos_chat(_U(1, institucion_id=4)) == [2]
@@ -145,4 +158,34 @@ def test_no_se_puede_marcar_leido_un_mensaje_de_una_sala_ajena():
 def test_marcar_mensaje_leido_de_id_inexistente_lanza_lookuperror():
     with pytest.raises(LookupError):
         marcar_mensaje_leido(_U(1, institucion_id=4), 99999)
+
+
+def test_leido_por_usa_el_prefetch_de_listar_mensajes_sala_sin_consultas_extra():
+    """Fix N+1: listar_mensajes_sala precarga `lecturas`; leido_por no debe
+    disparar una consulta nueva por mensaje al serializar una lista."""
+    autor = _U(1, institucion_id=4)
+    for i in range(3):
+        enviar_mensaje_sala(autor, institucion_id=4, contenido=f"mensaje {i}")
+    _, mensajes = listar_mensajes_sala(_U(2, institucion_id=4))
+    assert len(mensajes) == 3
+    with CaptureQueriesContext(connection) as ctx:
+        resultados = [leido_por(m) for m in mensajes]
+    assert resultados == [[], [], []]
+    assert len(ctx.captured_queries) == 0
+
+
+def test_adjuntar_ultimo_mensaje_evita_una_consulta_por_sala():
+    """Fix N+1: SalaChatSerializer.get_ultimo_mensaje usa el cache de
+    adjuntar_ultimo_mensaje en vez de consultar por cada sala."""
+    enviar_mensaje_sala(_U(1, institucion_id=4), institucion_id=4, contenido="Hola")
+    enviar_mensaje_sala(_U(1, institucion_id=7), institucion_id=7, contenido="Hola 7")
+    salas = listar_salas_de(_U(9, rol="ADMIN_SISTEMA", institucion_id=None))
+    assert len(salas) >= 2
+    adjuntar_ultimo_mensaje(salas)
+    from core.serializers import SalaChatSerializer
+
+    with CaptureQueriesContext(connection) as ctx:
+        datos = SalaChatSerializer(salas, many=True).data
+    assert len(ctx.captured_queries) == 0
+    assert all(d["ultimo_mensaje"] is not None for d in datos if d["institucion_id"] in (4, 7))
 
