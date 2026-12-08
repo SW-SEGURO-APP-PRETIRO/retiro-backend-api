@@ -24,6 +24,7 @@ from core.services import (
     grupo_presencia,
     grupo_usuario,
     marcar_leida,
+    marcar_mensaje_leido,
 )
 
 logger = logging.getLogger(__name__)
@@ -113,6 +114,15 @@ class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
                 await self._error("NOTIFICACION_NO_ENCONTRADA", notificacion_id=notificacion_id)
             else:
                 await self.send_json({"evento": "notificacion.leida", "notificacion_id": notificacion_id})
+        elif evento == "chat.leer":
+            mensaje_id = content.get("mensaje_id")
+            if not isinstance(mensaje_id, int) or isinstance(mensaje_id, bool):
+                await self._error("MENSAJE_INVALIDO")
+                return
+            try:
+                await database_sync_to_async(marcar_mensaje_leido)(self.usuario, mensaje_id)
+            except LookupError:
+                await self._error("MENSAJE_NO_ENCONTRADO", mensaje_id=mensaje_id)
         else:
             await self._error("EVENTO_DESCONOCIDO")
 
@@ -123,6 +133,9 @@ class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
 
     async def chat_mensaje(self, event):
         await self.send_json({"evento": event.get("evento", "chat.mensaje"), "mensaje": event.get("mensaje", {})})
+
+    async def chat_leido(self, event):
+        await self.send_json({"evento": event.get("evento", "chat.leido"), "lectura": event.get("lectura", {})})
 
     async def presencia_cambio(self, event):
         if event["usuario_id"] == self.usuario.id:

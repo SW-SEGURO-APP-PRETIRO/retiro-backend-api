@@ -18,7 +18,15 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.html import strip_tags
 
-from core.models import GLOBAL, DispositivoFCM, MensajeChat, Notificacion, SalaChat, SalaParticipante
+from core.models import (
+    GLOBAL,
+    DispositivoFCM,
+    LecturaMensajeChat,
+    MensajeChat,
+    Notificacion,
+    SalaChat,
+    SalaParticipante,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -312,6 +320,38 @@ def enviar_mensaje_sala(user, sala_id=None, institucion_id=None, contenido="") -
         }
         _emitir_mensaje_chat(sala, payload_msg)
     return mensaje
+
+
+def leido_por(mensaje: MensajeChat) -> list[int]:
+    """Ids de quienes ya leyeron `mensaje` (estado de entrega, documento de
+    arquitectura 3.4: "estado de entrega"). El autor no necesita marcarlo."""
+    return sorted(mensaje.lecturas.values_list("usuario_id", flat=True))
+
+
+def marcar_mensaje_leido(user, mensaje_id) -> MensajeChat:
+    """Registra que `user` leyó `mensaje_id` y lo avisa en vivo a la sala (HU-27/HU-28).
+
+    Lanza LookupError si el mensaje no existe o el usuario no tiene acceso a su sala.
+    """
+    mensaje = MensajeChat.objects.filter(pk=mensaje_id).select_related("sala").first()
+    if not mensaje or not usuario_puede_acceder_sala(user, mensaje.sala):
+        raise LookupError("El mensaje no existe o no tienes acceso a su sala.")
+    if mensaje.autor_id != user.id:
+        LecturaMensajeChat.objects.get_or_create(mensaje=mensaje, usuario_id=user.id)
+    _emitir_lectura_mensaje(mensaje, user.id)
+    return mensaje
+
+
+def _emitir_lectura_mensaje(mensaje: MensajeChat, usuario_id) -> None:
+    try:
+        capa = get_channel_layer()
+        if capa is None:
+            return
+        payload = {"mensaje_id": mensaje.pk, "sala": mensaje.sala_id, "usuario_id": usuario_id}
+        for grupo in _destinos_mensaje_chat(mensaje.sala):
+            async_to_sync(capa.group_send)(grupo, {"type": "chat.leido", "evento": "chat.leido", "lectura": payload})
+    except Exception:  # noqa: BLE001 - la lectura ya quedó guardada; solo falla el aviso en vivo
+        logger.exception("No se pudo emitir el estado de entrega en tiempo real.")
 
 
 def _destinos_mensaje_chat(sala) -> list[str]:

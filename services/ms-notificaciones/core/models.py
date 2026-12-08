@@ -74,6 +74,19 @@ class MensajeChat(models.Model):
         indexes = [models.Index(fields=["sala", "enviado_en"], name="ix_mensaje_sala_fecha")]
 
 
+class LecturaMensajeChat(models.Model):
+    """Estado de entrega/lectura de un MensajeChat (documento de arquitectura,
+    sección 3.4). Una fila por participante que lo ha leído; si no hay fila para un
+    participante, para él sigue "entregado, no leído"."""
+
+    mensaje = models.ForeignKey(MensajeChat, on_delete=models.CASCADE, related_name="lecturas")
+    usuario_id = models.PositiveBigIntegerField()
+    leido_en = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["mensaje", "usuario_id"], name="uq_lectura_mensaje_usuario")]
+
+
 class DispositivoFCM(models.Model):
     """Token de Firebase Cloud Messaging de un dispositivo móvil (HU-25).
 

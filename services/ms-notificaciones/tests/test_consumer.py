@@ -118,6 +118,31 @@ async def test_mensaje_de_sala_general_no_llega_a_otra_institucion():
         await comunicador.disconnect()
 
 
+@pytest.mark.asyncio
+async def test_chat_leer_avisa_el_estado_de_entrega_a_la_sala():
+    """Estado de entrega (documento de arquitectura 3.4): marcar "chat.leer" por
+    WebSocket avisa en vivo a los demás de la sala."""
+    comunicador_a, _ = await _conectar(_UsuarioFalso(id=1, institucion_id=4))
+    try:
+        mensaje = await _enviar_mensaje(_UsuarioFalso(id=1, institucion_id=4), institucion_id=4, contenido="Hola")
+        eco = await comunicador_a.receive_json_from()
+        assert eco["evento"] == "chat.mensaje"
+
+        comunicador_b, _ = await _conectar(_UsuarioFalso(id=2, institucion_id=4))
+        try:
+            presencia = await comunicador_a.receive_json_from()
+            assert presencia["evento"] == "presencia.cambio"
+
+            await comunicador_b.send_json_to({"evento": "chat.leer", "mensaje_id": mensaje.pk})
+            recibido = await comunicador_a.receive_json_from()
+            assert recibido["evento"] == "chat.leido"
+            assert recibido["lectura"] == {"mensaje_id": mensaje.pk, "sala": mensaje.sala_id, "usuario_id": 2}
+        finally:
+            await comunicador_b.disconnect()
+    finally:
+        await comunicador_a.disconnect()
+
+
 @database_sync_to_async
 def _crear_notificacion(**kwargs):
     kwargs.setdefault("tipo", "retiro.confirmado")

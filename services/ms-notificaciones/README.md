@@ -24,6 +24,7 @@ directorio de usuarios cargado (de ms-cuentas) y resuelve esos ids a nombres del
 - `GET/POST /api/v1/chat/salas/` — listar mis salas generales / iniciar una conversación privada.
 - `GET/POST /api/v1/chat/salas/general/` — atajo a la sala general (`?institucion_id=`).
 - `GET/POST /api/v1/chat/salas/<id>/mensajes/` — mensajes de una sala específica (general o privada).
+- `POST /api/v1/chat/mensajes/<id>/leido/` — marca un mensaje como leído (estado de entrega).
 - `GET /api/v1/chat/contactos/` — ids de usuarios con quienes ya comparto alguna sala.
 - `GET /api/v1/chat/conectados/` — quién está en línea en mi institución (HU-28).
 - `WS /ws/notificaciones/?token=<access_token>` — notificaciones en vivo (HU-25), chat en vivo,
@@ -57,6 +58,14 @@ sin tocar código.
 - `alertas.actividad_sospechosa` — alertas de HU-36, publicadas por `ms-auditoria`, que se
   reenvían en vivo a los administradores conectados (HU-27). Comando:
   `python manage.py consumir_alertas`.
+
+## Estado de entrega de mensajes (documento de arquitectura, sección 3.4)
+
+Cada `MensajeChat` sabe quién lo ha leído (`LecturaMensajeChat`, una fila por lector; si no
+hay fila, para ese participante el mensaje sigue "entregado, no leído"). El autor no
+necesita marcarlo. Se consulta vía el campo `leido_por` del serializer, se marca por REST
+(`POST /api/v1/chat/mensajes/<id>/leido/`) o por WebSocket (`{"evento": "chat.leer",
+"mensaje_id": ...}`), y se avisa en vivo a la sala con el evento `chat.leido`.
 
 ## Correr en local (sin Docker)
 

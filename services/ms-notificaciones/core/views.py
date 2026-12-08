@@ -23,6 +23,7 @@ from core.services import (
     listar_mensajes_sala,
     listar_salas_de,
     marcar_leida,
+    marcar_mensaje_leido,
     marcar_todas_leidas,
     notificaciones_de,
     registrar_dispositivo_fcm,
@@ -178,6 +179,20 @@ class UsuariosConectadosView(APIView):
             request.user, int(institucion_id) if institucion_id else None
         )
         return Response({"disponible": disponible, "usuarios": usuarios})
+
+
+class MarcarMensajeLeidoView(APIView):
+    """POST /api/v1/chat/mensajes/<id>/leido/ — estado de entrega (documento de
+    arquitectura 3.4). Lo avisa en vivo a la sala vía Channels."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, mensaje_id):
+        try:
+            mensaje = marcar_mensaje_leido(request.user, mensaje_id)
+        except LookupError as exc:
+            return Response({"detalle": str(exc)}, status=404)
+        return Response(MensajeChatSerializer(mensaje).data)
 
 
 class DispositivoFCMView(APIView):

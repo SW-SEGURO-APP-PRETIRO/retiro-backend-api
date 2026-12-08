@@ -35,10 +35,17 @@ class CrearSalaPrivadaSerializer(serializers.Serializer):
 
 
 class MensajeChatSerializer(serializers.ModelSerializer):
+    leido_por = serializers.SerializerMethodField()
+
     class Meta:
         model = MensajeChat
-        fields = ["id", "sala", "institucion_id", "autor_id", "contenido", "enviado_en"]
+        fields = ["id", "sala", "institucion_id", "autor_id", "contenido", "enviado_en", "leido_por"]
         read_only_fields = fields
+
+    def get_leido_por(self, obj):
+        from core.services import leido_por
+
+        return leido_por(obj)
 
 
 class EnviarMensajeChatSerializer(serializers.Serializer):

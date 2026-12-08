@@ -8,9 +8,11 @@ from core.models import SalaChat
 from core.services import (
     crear_o_obtener_sala_privada,
     enviar_mensaje_sala,
+    leido_por,
     listar_contactos_chat,
     listar_mensajes_sala,
     listar_salas_de,
+    marcar_mensaje_leido,
     usuarios_conectados,
 )
 
@@ -111,4 +113,36 @@ def test_el_contenido_del_mensaje_se_sanitiza_sin_html():
 def test_mensaje_que_queda_vacio_tras_sanitizar_se_rechaza():
     with pytest.raises(ValueError):
         enviar_mensaje_sala(_U(1, institucion_id=4), institucion_id=4, contenido="<b></b>")
+
+
+def test_marcar_mensaje_leido_registra_al_lector():
+    """Estado de entrega (documento de arquitectura 3.4)."""
+    mensaje = enviar_mensaje_sala(_U(1, institucion_id=4), institucion_id=4, contenido="Hola a todos")
+    assert leido_por(mensaje) == []
+    marcar_mensaje_leido(_U(2, institucion_id=4), mensaje.pk)
+    assert leido_por(mensaje) == [2]
+
+
+def test_marcar_mensaje_leido_es_idempotente():
+    mensaje = enviar_mensaje_sala(_U(1, institucion_id=4), institucion_id=4, contenido="Hola")
+    marcar_mensaje_leido(_U(2, institucion_id=4), mensaje.pk)
+    marcar_mensaje_leido(_U(2, institucion_id=4), mensaje.pk)
+    assert leido_por(mensaje) == [2]
+
+
+def test_el_autor_no_necesita_marcar_su_propio_mensaje_como_leido():
+    mensaje = enviar_mensaje_sala(_U(1, institucion_id=4), institucion_id=4, contenido="Hola")
+    marcar_mensaje_leido(_U(1, institucion_id=4), mensaje.pk)
+    assert leido_por(mensaje) == []
+
+
+def test_no_se_puede_marcar_leido_un_mensaje_de_una_sala_ajena():
+    mensaje = enviar_mensaje_sala(_U(1, institucion_id=4), institucion_id=4, contenido="Secreto de la 4")
+    with pytest.raises(LookupError):
+        marcar_mensaje_leido(_U(5, institucion_id=7), mensaje.pk)
+
+
+def test_marcar_mensaje_leido_de_id_inexistente_lanza_lookuperror():
+    with pytest.raises(LookupError):
+        marcar_mensaje_leido(_U(1, institucion_id=4), 99999)
 
