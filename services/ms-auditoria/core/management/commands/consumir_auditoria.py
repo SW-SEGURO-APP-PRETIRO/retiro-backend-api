@@ -14,15 +14,26 @@ Mensaje esperado en la cola (publicado por los otros servicios vía shared/event
 """
 import hashlib
 import json
+import logging
+from datetime import timedelta
 
 from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils import timezone
 
 from core.models import GLOBAL, HASH_INICIAL, EventoAuditoria
-from shared.event_bus import consumir
+from shared.event_bus import consumir, publicar
+
+logger = logging.getLogger(__name__)
 
 COLA = "audit.events"
+COLA_ALERTAS = "alertas.actividad_sospechosa"
+
+# HU-36: "Como Administrador del Sistema quiero recibir alertas ante actividad
+# sospechosa para reaccionar rápido." Regla simple: N fallos del mismo actor,
+# en la misma institución, dentro de una ventana corta de tiempo.
+UMBRAL_FALLOS_SOSPECHOSOS = 3
+VENTANA_SOSPECHOSA = timedelta(minutes=5)
 
 
 def _calcular_hash(institucion_id, secuencia, fecha, actor_id, tipo, detalle_json, hash_anterior) -> str:
@@ -31,6 +42,44 @@ def _calcular_hash(institucion_id, secuencia, fecha, actor_id, tipo, detalle_jso
     # (el manager de EventoAuditoria bloquea update()/bulk_update() a propósito).
     base = f"{institucion_id}{secuencia}{fecha.isoformat()}{actor_id}{tipo}{detalle_json}{hash_anterior}"
     return hashlib.sha256(base.encode("utf-8")).hexdigest()
+
+
+def _contar_fallos_recientes(institucion_id, actor_id, hasta) -> int:
+    desde = hasta - VENTANA_SOSPECHOSA
+    return EventoAuditoria.objects.filter(
+        institucion_id=institucion_id,
+        actor_id=actor_id,
+        resultado=EventoAuditoria.Resultado.FALLO,
+        fecha__gte=desde,
+        fecha__lte=hasta,
+    ).count()
+
+
+def _alertar_si_es_sospechoso(institucion_id, actor_id, fecha) -> None:
+    """Publica una alerta (consumida luego por ms-notificaciones) si el mismo
+    actor acumula UMBRAL_FALLOS_SOSPECHOSOS fallos en VENTANA_SOSPECHOSA.
+    Se dispara una sola vez por racha (justo al llegar al umbral, no después).
+    """
+    if actor_id is None:
+        return
+    fallos = _contar_fallos_recientes(institucion_id, actor_id, fecha)
+    if fallos != UMBRAL_FALLOS_SOSPECHOSOS:
+        return
+    try:
+        publicar(
+            COLA_ALERTAS,
+            {
+                "institucion_id": institucion_id,
+                "actor_id": actor_id,
+                "motivo": f"{fallos} eventos fallidos del mismo usuario en los últimos "
+                f"{VENTANA_SOSPECHOSA.seconds // 60} minutos",
+                "fecha": fecha.isoformat(),
+            },
+        )
+    except Exception:
+        # El evento original ya quedó guardado en la bitácora (RS-20); si RabbitMQ
+        # está caído, se pierde solo la alerta en vivo, no la evidencia.
+        logger.exception("No se pudo publicar la alerta de actividad sospechosa")
 
 
 def _registrar(mensaje: dict) -> None:
@@ -52,6 +101,7 @@ def _registrar(mensaje: dict) -> None:
         detalle_json = json.dumps(mensaje.get("detalle", {}))
         actor_id = mensaje.get("actor_id")
         tipo = mensaje["tipo"]
+        resultado = mensaje.get("resultado", EventoAuditoria.Resultado.EXITO)
 
         hash_propio = _calcular_hash(
             institucion_id, siguiente_secuencia, fecha, actor_id, tipo, detalle_json, hash_anterior
@@ -64,12 +114,17 @@ def _registrar(mensaje: dict) -> None:
             tipo=tipo,
             actor_id=actor_id,
             ip_origen=mensaje.get("ip_origen"),
-            resultado=mensaje.get("resultado", EventoAuditoria.Resultado.EXITO),
+            resultado=resultado,
             detalle=detalle_json,
             fecha=fecha,
             hash_anterior=hash_anterior,
             hash_propio=hash_propio,
         )
+
+    # Fuera de la transacción: HU-36, no debe hacer fallar el registro del evento
+    # si RabbitMQ no está disponible para publicar la alerta.
+    if resultado == EventoAuditoria.Resultado.FALLO:
+        _alertar_si_es_sospechoso(institucion_id, actor_id, fecha)
 
 
 class Command(BaseCommand):
