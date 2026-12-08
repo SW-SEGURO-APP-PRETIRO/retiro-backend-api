@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+shared/keys/
 
 # Python
 __pycache__/
