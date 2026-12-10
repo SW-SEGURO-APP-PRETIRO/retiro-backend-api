@@ -1,5 +1,7 @@
 # Guía del equipo: base de datos y Docker
 
+> Esta guía describe el monolito legado y cómo mantenerlo como referencia durante la migración. La asignación vigente de personas, repositorios, servicios y flujo de trabajo está en [la arquitectura de microservicios](microservices-architecture.md), secciones 6 y 7.
+
 ## 1. Qué está implementado
 
 El repositorio contiene el **esqueleto del monolito modular** (Django + SQL Server + Redis) y **toda la base de datos**: las 20 tablas de negocio de los 7 módulos, con sus migraciones aplicadas y probadas en SQL Server real.
@@ -58,7 +60,7 @@ Total en SQL Server: 26 tablas (las 20 de negocio más 6 propias de Django: sesi
 
 ### Diagrama E-R
 
-`docs/ER.md` (y `docs/er.png` si está subido). Cubre las 17 tablas.
+[`database-model-monolith.md`](database-model-monolith.md), que incluye el diagrama Mermaid y cubre las 20 tablas del monolito.
 
 ---
 
@@ -202,7 +204,7 @@ docker run --rm --env-file .env -v "%cd%":/app retiro-backend-api-app python man
 
 ---
 
-## 5. Cómo leer el diagrama E-R (`docs/ER.md`)
+## 5. Cómo leer el diagrama E-R ([`database-model-monolith.md`](database-model-monolith.md))
 
 El diagrama dibuja las tablas con sus columnas y cómo se relacionan.
 
@@ -239,5 +241,5 @@ El diagrama es el dibujo de los modelos, así que un cambio acordado afecta al c
 
 1. El dueño del módulo edita su `models.py`.
 2. Genera una migración nueva (`makemigrations`) y la sube.
-3. Se actualizan `docs/ER.md` y, si toca campos que llena, `scripts/seed_demo.py`.
+3. Se actualiza `database-model-monolith.md` y, si toca campos que llena, `scripts/seed_demo.py`.
 4. Cada compañero hace `git pull`, reconstruye (`docker compose up -d --build app`) y, si lo necesita, reinicia su base con `docker compose down -v`.

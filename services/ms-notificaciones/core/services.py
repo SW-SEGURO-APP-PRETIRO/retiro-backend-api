@@ -7,7 +7,7 @@ ya está en la base y se puede ver por GET /api/v1/notificaciones/.
 Portado desde el monolito (src/apps/chat/services.py). Diferencia importante: ahí
 el chat podía mostrar nombres/roles porque Usuario e Institucion vivían en la misma
 base; aquí ms-notificaciones NO tiene acceso a esas tablas (viven en ms-auth/
-ms-cuentas, que todavía no existen), así que el chat trabaja solo con ids —
+ms-identidades), así que el chat trabaja solo con ids —
 el frontend ya tiene el directorio de usuarios cargado y resuelve los nombres ahí.
 """
 import logging
@@ -281,7 +281,7 @@ def listar_contactos_chat(user) -> list[int]:
     """Ids de los usuarios con quienes `user` ya comparte alguna sala (general o privada).
 
     Sin acceso a la tabla Usuario no hay nombres/roles que mostrar aquí: el frontend ya
-    tiene el directorio de usuarios (de ms-cuentas) y resuelve esos ids a nombres.
+    tiene el directorio de usuarios publicado por backend y resuelve esos ids a nombres.
     """
     mis_salas = SalaParticipante.objects.filter(usuario_id=user.id).values_list("sala_id", flat=True)
     ids = (

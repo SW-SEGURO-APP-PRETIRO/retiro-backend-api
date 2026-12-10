@@ -1,7 +1,7 @@
 """Chat de salas (general y privada) y presencia por institución — requisito aparte,
 del bimestre de Aplicaciones Web Avanzadas, ya implementado en el monolito y portado
-aquí sin nombres/roles de usuario: ms-notificaciones no tiene acceso a esa tabla
-(vive en ms-auth/ms-cuentas), así que todo trabaja con ids (ver core/services.py)."""
+aquí sin nombres/roles de usuario: ms-notificaciones no tiene acceso a esas tablas
+(viven en ms-auth/ms-identidades), así que todo trabaja con ids (ver core/services.py)."""
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext

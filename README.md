@@ -354,7 +354,7 @@ docker compose exec app python manage.py showmigrations
 | Pantalla principal solo con sesión | `/escolar/` y `/sistema/`: sin sesión redirigen al inicio de sesión. Menú con CRUD, chat y cerrar sesión. |
 | CRUD de la entidad principal (Estudiante) | Ver [6.3](#63-crud-de-estudiantes-entidad-principal). Estudiante: cédula, nombres, apellidos, fecha de nacimiento, curso, hora de salida especial y estado |
 | Chat con WebSocket | Sala general por colegio, mensajes en tiempo real, historial en la BD, usuarios conectados y notificaciones. Ver [10](#10-tiempo-real-con-websocket). |
-| Base de datos documentada | [`docs/ER.md`](docs/ER.md) y [`docs/erDiagram.mmd`](docs/erDiagram.mmd) |
+| Base de datos documentada | [`docs/database-model-monolith.md`](docs/database-model-monolith.md) |
 
 ### No funcionales
 
@@ -409,7 +409,8 @@ El servidor WebSocket es parte de la misma aplicación: **Django Channels** sobr
 
 SQL Server con **20 tablas de negocio en 7 módulos**: instituciones, cuentas, autenticación, cuidadores, retiros, chat y auditoría.
 
-- Diagrama y descripción: [`docs/ER.md`](docs/ER.md) · [`docs/erDiagram.mmd`](docs/erDiagram.mmd)
+- Modelo legado del monolito: [`docs/database-model-monolith.md`](docs/database-model-monolith.md)
+- Modelo objetivo de microservicios: [`docs/database-model.md`](docs/database-model.md)
 - **Bitácora inmutable** en tres capas: el código impide modificar o borrar eventos, un **disparador** de SQL Server rechaza `UPDATE` y `DELETE`, y cada evento guarda el **hash SHA-256** del anterior (cadena de integridad).
 - Índices en los campos de búsqueda, por ejemplo `(institucion_id, apellidos)` y `(institucion_id, cedula)` en estudiantes.
 
@@ -424,7 +425,7 @@ retiro-backend-api/
 ├── .env.example              # plantilla de variables (sin secretos)
 ├── proxy/Caddyfile           # HTTPS y WSS locales
 ├── scripts/seed_demo.py      # datos ficticios de demostración
-├── docs/                     # diagrama E-R, colección de Postman
+├── docs/                     # arquitectura, requisitos, modelos y guías
 ├── tests/                    # pruebas automatizadas
 └── src/
     ├── config/               # settings, urls, asgi (HTTP + WebSocket)
@@ -500,57 +501,72 @@ Informe de **Lighthouse** (Chrome → DevTools → Lighthouse, modo *Navigation*
 
 ## 16. Documentación adicional y equipo
 
-- [Guía del equipo](GUIA_DEL_EQUIPO.md): base de datos, Docker, tenancy y convenciones.
-- [Diagrama entidad-relación](docs/ER.md): modelos y relaciones.
+- [Índice de documentación](docs/README.md): documentos vigentes y propósito de cada uno.
+- [Guía del equipo](docs/team-guide.md): base de datos, Docker, tenancy y convenciones.
+- [Modelo legado del monolito](docs/database-model-monolith.md): esquema anterior conservado como referencia de migración.
+- [Mapa de migración del monolito](docs/monolith-migration-map.md): módulos, tablas, rutas, pruebas, acoplamientos y brechas frente al diseño objetivo.
+- [Requisitos del sistema](docs/system-requirements.md): reglas funcionales y de seguridad.
+- [Modelo objetivo de microservicios](docs/database-model.md): esquema futuro y su relación con el legado.
+- [Arquitectura de microservicios](docs/microservices-architecture.md): servicios, infraestructura y despliegue objetivo.
+- [Plan de API y WebSockets](docs/api-websocket-plan.md): rutas y eventos propuestos.
+- [Guía de pruebas del bloque A](docs/testing-block-a.md): autenticación, sesiones y permisos.
 - [Colección de Postman](docs/postman/README.md).
 
-| Integrante | Aporte principal |
-|---|---|
-| Evelin Rocha | Base de datos, modelos, Docker, bitácora inmutable, datos de prueba |
-| Alison | API de autenticación, cuentas e instituciones; gestión escolar, correo y recuperación segura |
-| Génesis | Cuidadores, auditoría, notificaciones y WebSocket |
-| Christian Puchaicela | Panel del Administrador Escolar |
-| Esteban | Panel del Administrador del Sistema y chat |
+La asignación vigente de personas, repositorios y servicios, junto con el flujo de trabajo, contratos y puertas de integración, está en [la arquitectura de microservicios](docs/microservices-architecture.md), secciones 6 y 7. Las tareas ejecutables están en los issues enlazados desde allí; no usar tablas de reparto antiguas de este README.
 
 ---
 
 ## 17. Integración de los tres repositorios
 
-El sistema se desarrolla en tres repositorios separados de la organización [`SW-SEGURO-APP-PRETIRO`](https://github.com/SW-SEGURO-APP-PRETIRO):
+El producto se desarrolla en tres repositorios independientes de la organización [`SW-SEGURO-APP-PRETIRO`](https://github.com/SW-SEGURO-APP-PRETIRO):
 
-| Repositorio | Responsabilidad |
-|---|---|
-| [`retiro-backend-api`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api) | APIs, reglas de negocio, autenticación, datos, microservicios, eventos y Gateway. Mantiene los contratos compartidos. |
-| [`retiro-admin-web`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-admin-web) | Cliente web para `ADMIN_SISTEMA` y `ADMIN_ESCOLAR`. |
-| [`retiro-mobile-app`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-mobile-app) | Cliente móvil para Padres y Guardias, incluido el flujo QR cuando el backend lo publique. |
+| Repositorio | Responsabilidad | Consumidores |
+|---|---|---|
+| [`retiro-backend-api`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api) | APIs, autenticación, reglas de negocio, persistencia, microservicios, eventos y API Gateway. Es la fuente de verdad de OpenAPI, JWT y eventos. | Web y móvil |
+| [`retiro-admin-web`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-admin-web) | Cliente web administrativo para `ADMIN_SISTEMA` y `ADMIN_ESCOLAR`. | Backend a través del Gateway |
+| [`retiro-mobile-app`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-mobile-app) | Cliente móvil para Padres y Guardias, incluidos los flujos de autorización y retiro con QR cuando sus APIs estén implementadas. | Backend a través del Gateway |
 
-### Estado y límites
+### Estado actual y transición
 
-Este repositorio contiene el monolito Django y los microservicios en desarrollo. El Compose y los endpoints del monolito no equivalen a la arquitectura objetivo: cada cliente debe integrar únicamente capacidades realmente implementadas y contratos publicados. Al revisar `main` el 9 de diciembre de 2026, web y móvil contenían solo un README inicial; los servicios backend estaban organizados en issues: [#5 ms-chat](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/5), [#6 ms-auth y ms-retiros](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/6), [#7 ms-auditoria y ms-notificaciones](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/7), [#8 ms-instituciones y ms-estudiantes](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/8) y [#9 ms-identidades y ms-cuidadores](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/9).
+Este repositorio conserva el monolito Django que se puede levantar con el Compose de la sección 4 y contiene los servicios de microservicio que se están desarrollando. El monolito todavía usa sesiones Django y su propio API; el contrato JWT RS256 de [`contracts/jwt.md`](contracts/jwt.md) corresponde a la arquitectura objetivo de microservicios. No asumir que una ruta o mecanismo del diseño objetivo ya está desplegado: verificarlo en el servicio y en su OpenAPI vigente.
 
-### Cómo se conectan
+Al revisar `main` el 9 de diciembre de 2026, `ms-auditoria` y `ms-notificaciones` eran los servicios iniciales; el README de cada uno señalaba que aún faltaba integrarlo en el Compose raíz. Los servicios restantes estaban asignados mediante los issues #5–#9. La fotografía de GitHub, los estados y las condiciones para considerar integrada la arquitectura están en [`docs/microservices-architecture.md`](docs/microservices-architecture.md).
+
+### Integración en ejecución
 
 ```text
 retiro-admin-web ─┐
-                  ├─ HTTPS/WSS ─> API Gateway ─> APIs del backend
-retiro-mobile-app ┘                         ├─> datos aislados por servicio
-                                            └─> eventos, Redis y almacenamiento
+                  ├─ HTTPS/WSS ─> Caddy / API Gateway ─> APIs de backend
+retiro-mobile-app ┘                                  ├─> bases aisladas por servicio
+                                                     ├─> Redis / RabbitMQ / Object Storage
+                                                     └─> consumidores de auditoría/notificaciones
 ```
 
-Los clientes se conectan al Gateway configurado para su ambiente, nunca directamente a bases de datos, Redis, RabbitMQ ni servicios internos. El backend debe mantener un entorno de desarrollo reproducible; producción publica el Gateway mediante HTTPS/WSS.
+Los clientes usan únicamente la URL pública del Gateway configurada por ambiente. No se conectan directamente a microservicios internos, SQL Server, Redis ni RabbitMQ. En local, el backend debe proporcionar un entorno de desarrollo reproducible; web y móvil apuntan a su Gateway local. En producción, el Gateway y las URLs HTTPS/WSS se configuran para el ambiente desplegado.
 
-### Contratos y coordinación
+### Contratos que deben seguir los clientes
 
-- **REST:** el OpenAPI vigente de cada servicio es la fuente de verdad. No inventar endpoints, campos, roles ni respuestas. Los planes de arquitectura no sustituyen contratos implementados.
-- **Autenticación:** el monolito usa sesiones Django. El JWT RS256 descrito en [`contracts/jwt.md`](contracts/jwt.md) aplica a la arquitectura de microservicios; no asumir que ya reemplazó la sesión. La clave privada permanece en backend. Clientes no incluyen secretos en configuración pública, bundles, APKs o logs.
-- **WebSocket y eventos:** consumir solo rutas, eventos y payloads publicados por el servicio propietario. Versionar eventos, definir consumidores y diseñar el procesamiento para tolerar reintentos y duplicados.
-- **Datos:** los servicios comparten identificadores mediante contratos; no se crean claves foráneas ni accesos directos a la base de otro servicio.
-- **Chat:** `ms-chat` debe sustituir las funciones actuales de chat solo después de que clientes usen el contrato nuevo y pasen pruebas de integración. No retirar el comportamiento existente antes del corte.
+- **REST:** usar únicamente endpoints publicados en el OpenAPI vigente por servicio. El plan de rutas no sustituye un contrato implementado. No inventar rutas, payloads, roles ni códigos de respuesta; coordinar cambios incompatibles con web y móvil antes de fusionarlos.
+- **JWT:** cuando los clientes se conecten a `ms-auth`, aplicar [`contracts/jwt.md`](contracts/jwt.md): `ms-auth` emite JWT RS256 y los servicios los validan. La clave privada nunca sale del backend. Los access tokens se envían como `Authorization: Bearer`; los refresh tokens se usan solo con el endpoint de renovación acordado. La implementación actual del monolito sigue usando sesión Django, así que no mezclar ambos flujos.
+- **WebSocket:** conectar solo a rutas WSS publicadas por el servicio propietario y respetar su protocolo de autenticación y eventos. No considerar el WebSocket del monolito como equivalente automático a los servicios WSS objetivo.
+- **Eventos:** documentar productor, consumidores, versión, identificador único, payload, reintentos e idempotencia. En particular, el evento de retiro debe poder procesarse sin duplicar registros y alimentar auditoría y notificaciones.
+- **Datos y secretos:** IDs cruzan límites de servicio como referencias contractuales, no como claves foráneas entre bases. Ninguna clave privada, contraseña, token de producción o credencial se guarda en Git ni en el bundle web/móvil.
 
-Orden recomendado: acordar contratos; completar backend y Gateway; conectar web y móvil contra endpoints reales; probar desde ambos clientes los flujos de autenticación, permisos, retiro/QR, auditoría y notificaciones; desplegar backend compatible antes de publicar clientes.
+### Secuencia de integración
+
+1. Acordar y publicar JWT, OpenAPI, roles, IDs, errores y contratos de eventos.
+2. Completar e integrar servicios y dependencias backend; mantener bases aisladas y el Gateway como entrada única.
+3. Implementar la web administrativa y la app móvil contra los contratos publicados. Se permiten mocks para avanzar, pero no cuentan como integración.
+4. Probar desde ambos clientes los flujos reales contra el Gateway: autenticación, permisos, operaciones de dominio, retiro/QR, auditoría y notificaciones; probar WSS donde aplique.
+5. Desplegar backend compatible, luego los clientes; verificar HTTPS/WSS, salud, logs sin datos sensibles y reversión.
+
+La extracción de chat desde `ms-notificaciones` no está terminada hasta que `ms-chat` sustituya las rutas, los clientes consuman el contrato nuevo y las pruebas de integración pasen. No eliminar el comportamiento actual antes de ese corte.
 
 ### Trabajo en GitHub
 
-Mantener los tres repositorios separados y vincular sus issues en un GitHub Project compartido. Trabajar en ramas cortas, abrir PRs a `main`, enlazar issues, reportar pruebas y solicitar revisión. Un cambio de contrato requiere coordinación con los otros repositorios afectados. Configurar CI por repo y protección de `main`; no considerar el sistema integrado solo porque los tres repos compilen por separado.
+- Mantener los tres repos separados y vincular sus issues en un GitHub Project de la organización. Registrar dueño, prioridad, estado, hito y dependencias entre repos.
+- Trabajar en ramas cortas, por ejemplo `feat/<issue>-<resumen>`; abrir PR hacia `main`, enlazar el issue, reportar pruebas y pedir revisión de otra persona. No hacer commits directos a `main`.
+- Los cambios de contrato requieren aprobación de backend y de los clientes afectados. Versionar releases de cada repo y declarar qué versión de API consumen.
+- Configurar CI en cada repo antes de exigir checks: pruebas y build backend; lint, pruebas y build web; análisis, pruebas y build Flutter. Proteger los pasos de publicación con ambientes y secretos de GitHub.
 
-Los README de [web](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-admin-web) y [móvil](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-mobile-app) documentan las responsabilidades de cada cliente y sus reglas de integración.
+Consulta [`docs/microservices-architecture.md`](docs/microservices-architecture.md) para el plan de fases, responsables, criterios de integración y el estado observado de issues y workflows.
