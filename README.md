@@ -26,6 +26,7 @@ Aplicación web monolítica para que los **colegios controlen quién retira a ca
 14. [Comandos útiles y solución de problemas](#14-comandos-útiles-y-solución-de-problemas)
 15. [Convenciones para contribuir](#15-convenciones-para-contribuir)
 16. [Documentación adicional y equipo](#16-documentación-adicional-y-equipo)
+17. [Integración de los tres repositorios](#17-integración-de-los-tres-repositorios)
 
 ---
 
@@ -510,3 +511,46 @@ Informe de **Lighthouse** (Chrome → DevTools → Lighthouse, modo *Navigation*
 | Génesis | Cuidadores, auditoría, notificaciones y WebSocket |
 | Christian Puchaicela | Panel del Administrador Escolar |
 | Esteban | Panel del Administrador del Sistema y chat |
+
+---
+
+## 17. Integración de los tres repositorios
+
+El sistema se desarrolla en tres repositorios separados de la organización [`SW-SEGURO-APP-PRETIRO`](https://github.com/SW-SEGURO-APP-PRETIRO):
+
+| Repositorio | Responsabilidad |
+|---|---|
+| [`retiro-backend-api`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api) | APIs, reglas de negocio, autenticación, datos, microservicios, eventos y Gateway. Mantiene los contratos compartidos. |
+| [`retiro-admin-web`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-admin-web) | Cliente web para `ADMIN_SISTEMA` y `ADMIN_ESCOLAR`. |
+| [`retiro-mobile-app`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-mobile-app) | Cliente móvil para Padres y Guardias, incluido el flujo QR cuando el backend lo publique. |
+
+### Estado y límites
+
+Este repositorio contiene el monolito Django y los microservicios en desarrollo. El Compose y los endpoints del monolito no equivalen a la arquitectura objetivo: cada cliente debe integrar únicamente capacidades realmente implementadas y contratos publicados. Al revisar `main` el 9 de diciembre de 2026, web y móvil contenían solo un README inicial; los servicios backend estaban organizados en issues: [#5 ms-chat](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/5), [#6 ms-auth y ms-retiros](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/6), [#7 ms-auditoria y ms-notificaciones](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/7), [#8 ms-instituciones y ms-estudiantes](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/8) y [#9 ms-identidades y ms-cuidadores](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/9).
+
+### Cómo se conectan
+
+```text
+retiro-admin-web ─┐
+                  ├─ HTTPS/WSS ─> API Gateway ─> APIs del backend
+retiro-mobile-app ┘                         ├─> datos aislados por servicio
+                                            └─> eventos, Redis y almacenamiento
+```
+
+Los clientes se conectan al Gateway configurado para su ambiente, nunca directamente a bases de datos, Redis, RabbitMQ ni servicios internos. El backend debe mantener un entorno de desarrollo reproducible; producción publica el Gateway mediante HTTPS/WSS.
+
+### Contratos y coordinación
+
+- **REST:** el OpenAPI vigente de cada servicio es la fuente de verdad. No inventar endpoints, campos, roles ni respuestas. Los planes de arquitectura no sustituyen contratos implementados.
+- **Autenticación:** el monolito usa sesiones Django. El JWT RS256 descrito en [`contracts/jwt.md`](contracts/jwt.md) aplica a la arquitectura de microservicios; no asumir que ya reemplazó la sesión. La clave privada permanece en backend. Clientes no incluyen secretos en configuración pública, bundles, APKs o logs.
+- **WebSocket y eventos:** consumir solo rutas, eventos y payloads publicados por el servicio propietario. Versionar eventos, definir consumidores y diseñar el procesamiento para tolerar reintentos y duplicados.
+- **Datos:** los servicios comparten identificadores mediante contratos; no se crean claves foráneas ni accesos directos a la base de otro servicio.
+- **Chat:** `ms-chat` debe sustituir las funciones actuales de chat solo después de que clientes usen el contrato nuevo y pasen pruebas de integración. No retirar el comportamiento existente antes del corte.
+
+Orden recomendado: acordar contratos; completar backend y Gateway; conectar web y móvil contra endpoints reales; probar desde ambos clientes los flujos de autenticación, permisos, retiro/QR, auditoría y notificaciones; desplegar backend compatible antes de publicar clientes.
+
+### Trabajo en GitHub
+
+Mantener los tres repositorios separados y vincular sus issues en un GitHub Project compartido. Trabajar en ramas cortas, abrir PRs a `main`, enlazar issues, reportar pruebas y solicitar revisión. Un cambio de contrato requiere coordinación con los otros repositorios afectados. Configurar CI por repo y protección de `main`; no considerar el sistema integrado solo porque los tres repos compilen por separado.
+
+Los README de [web](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-admin-web) y [móvil](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-mobile-app) documentan las responsabilidades de cada cliente y sus reglas de integración.
