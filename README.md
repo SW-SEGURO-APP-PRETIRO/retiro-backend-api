@@ -29,7 +29,9 @@ El directorio `src/` aún contiene código Django anterior a la arquitectura obj
 
 ## Desarrollo y contribución
 
-Usar el README de cada servicio para sus comandos y pruebas. Los cambios se hacen en ramas vinculadas a issues y se integran mediante Pull Request con las pruebas del dominio afectado.
+El directorio `services/_plantilla/` es el scaffold Django reutilizable; no copiar el proyecto monolítico para crear servicios. El Compose raíz inicia dependencias compartidas de desarrollo, no los microservicios: cada servicio se incorpora cuando su configuración, base de datos, rutas de Gateway y pruebas estén listas.
+
+Para iniciar las dependencias, copia `.env.example` a `.env`, reemplaza los valores de ejemplo y ejecuta `docker compose up -d`. Usa el README de cada servicio para sus comandos y pruebas. Los cambios se hacen en ramas vinculadas a issues y se integran mediante Pull Request con las pruebas del dominio afectado.
 
 Al completar cada issue, su responsable también debe retirar los archivos y dependencias obsoletos de su dominio, después de que las pruebas propias y de integración confirmen el reemplazo. Coordinar cambios en componentes compartidos y registrar cualquier excepción o dependencia pendiente en el issue correspondiente.
 
