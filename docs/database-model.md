@@ -1,42 +1,8 @@
-# Modelo de datos: monolito actual y objetivo de microservicios
+# Modelo de datos objetivo para microservicios
 
-Las 20 tablas de negocio de los 7 módulos del monolito (versión base del 1er Bimestre).
+## Modelo aprobado: 21 tablas en nueve servicios
 
-* **Línea continua:** clave foránea real (solo dentro del mismo módulo).
-* **Línea punteada:** referencia por id entre módulos, sin clave foránea (regla MM-03).
-* Todas las tablas de un colegio llevan `institucion_id` (aislamiento por colegio). Para no saturar el diagrama solo se dibuja la línea en las tablas principales.
-* Los **cinco roles** (Administrador del Sistema, Administrador Escolar, Padre, Guardia y Cuidador Fijo) se guardan en `Usuario`, diferenciados por el campo `rol`.
-* `Cuidador` guarda a la persona que retira; si es fijo, `usuario_id` apunta a su cuenta en `Usuario`.
-* `institucion_id = 0` en `EventoAuditoria` indica un evento global (sin institución).
-* El módulo `chat` persiste notificaciones y mensajes. Las salas generales por institución están implementadas con historial en base de datos y entrega en tiempo real mediante WebSockets.
-
-| Módulo | Tablas |
-| --- | --- |
-| instituciones | Institucion, Curso, Puerta, TokenVerificacion |
-| cuentas | Usuario, Estudiante, RelacionPadreEstudiante |
-| autenticacion | TokenRecuperacion |
-| cuidadores | Cuidador, AutorizacionCuidador, PersonaBloqueada |
-| retiros | SesionSalida, PaseQR, PaseEstudiante, Retiro |
-| chat | Notificacion, SalaChat, SalaParticipante, MensajeChat |
-| auditoria | EventoAuditoria |
-
-Esta primera distribución describe el monolito histórico. `TokenVerificacion` permanece en su esquema legado, pero no forma parte del modelo objetivo porque el flujo acordado no verifica el correo antes de la aprobación.
-
-### Campos adicionales de chat
-
-| Tabla | Campos |
-| --- | --- |
-| `SalaChat` | `institucion_id`, `tipo`, `nombre`, `creada_en` |
-| `SalaParticipante` | `institucion_id`, `sala_id`, `usuario_id` |
-| `MensajeChat` | `institucion_id`, `sala_id`, `autor_id`, `contenido`, `enviado_en` |
-
-El chat visible usa salas generales por institución. Las salas privadas están modeladas, pero no se consideran un flujo de mensajería directa validado de extremo a extremo. Las notificaciones y mensajes se entregan en tiempo real mediante Django Channels y Redis.
-
----
-
-## BD pulida para migrar a microservicios (2do Bimestre)
-
-Esta versión define **21 tablas** distribuidas en nueve microservicios. Se elimina `TokenVerificacion`: el registro institucional y la cuenta del Administrador Escolar quedan pendientes; al aprobarlos el Administrador del Sistema, la cuenta se activa con las credenciales definidas en el formulario, sin verificación previa del correo. El cuidador temporal no tiene cuenta ni `PerfilPersona`; sus datos mínimos viven en `Cuidador`. Las imágenes se almacenan cifradas en Object Storage. La distribución de servicios se basa en dominios, no en un límite artificial de tablas por servicio.
+El modelo define **21 tablas** distribuidas en nueve microservicios. El registro institucional y la cuenta del Administrador Escolar quedan pendientes; al aprobarlos el Administrador del Sistema, la cuenta se activa con las credenciales definidas en el formulario, sin verificación previa del correo. El cuidador temporal no tiene cuenta ni `PerfilPersona`; sus datos mínimos viven en `Cuidador`. Las imágenes se almacenan cifradas en Object Storage. La distribución de servicios se basa en dominios, no en un límite artificial de tablas por servicio.
 
 ### Reglas de integridad y normalización aplicadas
 
