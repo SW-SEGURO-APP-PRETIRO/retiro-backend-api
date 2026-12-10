@@ -1,21 +1,15 @@
-# Documentación
+# Documentación del producto
 
-Documentos vigentes del repositorio. El [README principal](../README.md) explica cómo instalar y ejecutar el monolito.
+La [arquitectura](microservices-architecture.md), los [requisitos del sistema](system-requirements.md) y el [modelo de datos objetivo](database-model.md) definen el destino del producto. Los endpoints y eventos implementados se documentan en los servicios y contratos correspondientes; un plan antiguo no sustituye un contrato publicado.
 
-## Sistema actual
+## Equipo e integración
 
-- [Modelo legado del monolito](database-model-monolith.md): referencia del esquema anterior para la migración.
-- [Mapa de migración del monolito](monolith-migration-map.md): módulos, tablas, rutas, pruebas, acoplamientos y brechas frente al diseño objetivo.
-- [Guía del monolito legado](team-guide.md): cómo ejecutar y mantener el monolito mientras se conserva como referencia; no es la asignación del trabajo de microservicios.
-- [Plan de pruebas del bloque A](testing-block-a.md): autenticación, sesiones y permisos.
-- [Postman](postman/README.md): colección y preparación de pruebas A+B.
-- [Contrato JWT](../contracts/jwt.md): emisión, validación y claims entre componentes.
+- [Arquitectura de microservicios](microservices-architecture.md): propiedad de servicios, infraestructura, fases y criterios de integración.
+- [Contrato JWT](../contracts/jwt.md): emisión y validación de tokens entre servicios.
 
-## Diseño objetivo
+## Componentes backend
 
-- [Requisitos del sistema](system-requirements.md): reglas funcionales, roles y controles de seguridad.
-- [Modelo de datos objetivo](database-model.md): transición del esquema actual a las 21 tablas previstas para microservicios.
-- [Arquitectura de microservicios](microservices-architecture.md): fuente rectora para la asignación del equipo (sección 6), cómo organizar el trabajo, contratos, fases y criterios de terminado (sección 7).
-- [Plan de API y WebSockets](api-websocket-plan.md): endpoints y eventos propuestos para el monolito.
-
-Los documentos de diseño objetivo describen una evolución; no implican que esos flujos ya estén implementados en el monolito.
+- El README raíz documenta [cómo iniciar un microservicio y trabajar en su issue](../README.md#iniciar-un-microservicio).
+- [Plantilla de microservicio](../services/_plantilla/README.md)
+- [ms-auditoria](../services/ms-auditoria/README.md)
+- [ms-notificaciones](../services/ms-notificaciones/README.md)
