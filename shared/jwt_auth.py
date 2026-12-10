@@ -1,4 +1,4 @@
-"""Validación de JWT compartida por los 5 microservicios, según contracts/jwt.md.
+"""Validación de JWT compartida por los nueve microservicios, según contracts/jwt.md.
 
 Cada servicio solo necesita la llave PÚBLICA de ms-auth (JWT_PUBLIC_KEY en settings).
 Nunca llama a ms-auth para validar un token: todo se verifica localmente, en memoria.

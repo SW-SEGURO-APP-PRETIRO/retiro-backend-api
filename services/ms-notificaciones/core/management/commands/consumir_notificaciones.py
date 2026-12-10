@@ -2,7 +2,7 @@
 
 Correr con: python manage.py consumir_notificaciones
 
-Mensaje esperado (publicado por ms-retiros/ms-cuentas vía shared/event_bus.py):
+Mensaje esperado (publicado por los servicios productores del evento vía shared/event_bus.py):
     {
         "destinatario_ids": [123],       # id o lista de ids de usuario
         "institucion_id": 4,             # 0 o ausente si es un evento global
