@@ -724,6 +724,37 @@ table {
   font-variant-numeric: tabular-nums;
   text-align: left;
 }
+table.accounts-table {
+  min-width: 1180px;
+  table-layout: fixed;
+}
+table.accounts-table th:nth-child(1),
+table.accounts-table td:nth-child(1) {
+  width: 270px;
+}
+table.accounts-table th:nth-child(2),
+table.accounts-table td:nth-child(2) {
+  width: 145px;
+}
+table.accounts-table th:nth-child(3),
+table.accounts-table td:nth-child(3) {
+  width: 180px;
+}
+table.accounts-table th:nth-child(4),
+table.accounts-table td:nth-child(4) {
+  width: 190px;
+}
+table.accounts-table th:nth-child(5),
+table.accounts-table td:nth-child(5) {
+  width: 125px;
+}
+table.accounts-table th:nth-child(6),
+table.accounts-table td:nth-child(6) {
+  width: 270px;
+}
+table.accounts-table td {
+  max-width: none;
+}
 th {
   font-size: 11px;
   color: var(--muted);
