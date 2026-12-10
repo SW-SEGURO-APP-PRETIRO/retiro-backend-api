@@ -9,7 +9,7 @@ La [arquitectura](microservices-architecture.md), los [requisitos del sistema](s
 
 ## Componentes backend
 
-- El README raíz documenta [cómo iniciar un microservicio y trabajar en su issue](../README.md#iniciar-un-microservicio).
+- El [README raíz](../README.md#iniciar-un-microservicio) explica cómo iniciar un microservicio y trabajar en su issue.
 - [Plantilla de microservicio](../services/_plantilla/README.md)
 - [ms-auditoria](../services/ms-auditoria/README.md)
 - [ms-notificaciones](../services/ms-notificaciones/README.md)

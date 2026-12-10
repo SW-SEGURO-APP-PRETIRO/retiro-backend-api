@@ -13,7 +13,6 @@ La arquitectura, los requisitos funcionales y de seguridad, y el modelo objetivo
 - [Requisitos del sistema](docs/system-requirements.md)
 - [Modelo de datos objetivo](docs/database-model.md)
 - [Contrato JWT](contracts/jwt.md)
-- [Guía de arquitectura e integración](docs/microservices-architecture.md)
 - [Plantilla Django para nuevos servicios](services/_plantilla/README.md)
 
 ## Estado de implementación
@@ -43,8 +42,7 @@ Antes de programar, leer la asignación del issue y consultar:
 1. [Arquitectura de microservicios](docs/microservices-architecture.md): distribución de servicios y responsables (sección 6), integración GitHub y fases (sección 7).
 2. [Requisitos del sistema](docs/system-requirements.md): reglas funcionales y controles de seguridad.
 3. [Modelo de datos objetivo](docs/database-model.md): tablas propiedad de cada dominio.
-4. [Mapa de migración](docs/monolith-migration-map.md), si el archivo está disponible en la rama: código legado, huecos y diferencias.
-5. [Contrato JWT](contracts/jwt.md), README del servicio y issue asignado.
+4. [Contrato JWT](contracts/jwt.md), README del servicio y issue asignado.
 
 Los planes de API/WebSocket no reemplazan el OpenAPI publicado por cada servicio. No implementar ni consumir endpoints que no tengan contrato y responsable acordados.
 
