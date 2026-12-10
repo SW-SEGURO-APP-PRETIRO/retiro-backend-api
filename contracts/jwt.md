@@ -1,11 +1,11 @@
 # Contrato de JWT entre servicios
 
-Este documento es la referencia única para cómo se emite y se valida el JWT en los 5 microservicios (`ms-auth`, `ms-cuentas`, `ms-retiros`, `ms-notificaciones`, `ms-auditoria`). Nadie improvisa claims nuevos sin actualizar esto primero.
+Este documento es la referencia única para cómo se emite y se valida el JWT en los nueve microservicios de la arquitectura. Nadie improvisa claims nuevos sin actualizar esto primero.
 
 ## Quién emite, quién valida
 
 - **`ms-auth`** es el único servicio que firma tokens. Guarda la **llave privada** (nunca sale de `ms-auth`, va en su `.env`, nunca en el repo).
-- Los otros 4 servicios solo **validan** con la **llave pública**, que sí vive en el repo porque es pública: [`contracts/jwt_public.pem`](./jwt_public.pem) (la genera `ms-auth` y la commitea aquí cuando esté lista). La validación la hace, en los 5, la misma librería compartida `shared/jwt_auth.py` — no se reimplementa por servicio.
+- Los otros ocho servicios solo **validan** con la **llave pública**, que sí vive en el repo porque es pública: [`contracts/jwt_public.pem`](./jwt_public.pem) (la genera `ms-auth` y la commitea aquí cuando esté lista). La validación la hace la misma librería compartida `shared/jwt_auth.py` — no se reimplementa por servicio.
 - Algoritmo: **RS256** (asimétrico). Nunca HS256 — con HS256 cualquier servicio que valida también podría firmar, y no queremos que `ms-retiros` pueda emitir tokens como si fuera `ms-auth`.
 
 ## Dos tokens, no uno
@@ -40,7 +40,7 @@ El `refresh` token lleva los mismos claims más `"token_type": "refresh"`, y **n
 ## Dónde va el token
 
 - HTTP: header `Authorization: Bearer <access_token>`. Nunca en cookie, nunca en la URL.
-- WebSocket (`ms-notificaciones`): el navegador no puede mandar headers custom en el handshake, así que va como query string: `wss://.../ws/notificaciones?token=<access_token>`. El servidor lo valida igual que en HTTP, antes de aceptar la conexión.
+- WebSocket (`ms-notificaciones` y `ms-chat`): el navegador no puede mandar headers custom en el handshake, así que cada servicio recibe el token como query string en su endpoint WSS publicado. El servidor lo valida igual que en HTTP, antes de aceptar la conexión.
 
 ## Revocación inmediata (RS-17)
 
@@ -62,4 +62,4 @@ Para endpoints marcados como sensibles (aprobar cuidador, suspender institución
 
 ## Qué cambia si esto se actualiza
 
-Cualquier cambio a este contrato (un claim nuevo, un cambio de algoritmo, el tiempo de vida) se discute entre los 3 de backend antes de tocarlo, porque rompe a los otros 3 servicios en silencio si no se avisa.
+Cualquier cambio a este contrato (un claim nuevo, un cambio de algoritmo o el tiempo de vida) se coordina entre los responsables de `ms-auth`, los demás servicios backend y los clientes afectados antes de integrarlo.

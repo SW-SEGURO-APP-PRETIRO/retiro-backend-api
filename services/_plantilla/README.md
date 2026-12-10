@@ -1,6 +1,6 @@
 # Plantilla de microservicio (Django + DRF)
 
-Base para los 5 microservicios de `services/`. No se toca directamente: se copia.
+Plantilla reutilizable para los microservicios Django de `services/`. No se toca directamente: se copia.
 
 ## Cómo usar
 
@@ -9,8 +9,8 @@ Base para los 5 microservicios de `services/`. No se toca directamente: se copia
    `INSTALLED_APPS` y `ROOT_URLCONF`/`urls.py` en `config/`.
 3. Crear tu propio `.env` a partir de `.env.example`: cambiar `SERVICE_NAME` y `DB_NAME`
    (tu propia base; nadie más la usa).
-4. **No tocar** `shared/jwt_auth.py` ni `shared/event_bus.py` sin avisar a los otros 2 —
-   si cambia el contrato de JWT, cambia para los 5 servicios a la vez.
+4. **No tocar** `shared/jwt_auth.py` ni `shared/event_bus.py` sin coordinarlo con los
+   responsables de los servicios afectados: los cambios pueden impactar a varios consumidores.
 5. Escribir tus modelos en `models.py`, tus vistas en `views.py`, tus rutas en `urls.py`.
 6. Agregar el servicio a `docker-compose.yml` (build context: la raíz del repo, dockerfile:
    `services/<tu-servicio>/Dockerfile`) y su base + login en `sql-init/init-databases.sql`.

@@ -1,17 +1,19 @@
 # ms-notificaciones
 
-Microservicio de notificaciones, chat y presencia (HU-25, HU-26, HU-27, HU-28 del backlog
-de seguridad; el chat de salas es, además, requisito del bimestre de Aplicaciones Web
-Avanzadas — ya estaba implementado en el monolito, se portó aquí). Parte de la arquitectura
-de 5 microservicios de `retiro-backend-api`. Base de datos propia: `db_notificaciones`.
+Microservicio de notificaciones (HU-25, HU-26, HU-27 del backlog de seguridad), parte de la
+arquitectura objetivo de nueve microservicios de `retiro-backend-api`. Base de datos propia:
+`db_notificaciones`.
 
-Es el único de los 5 servicios que expone **WebSocket** (Django Channels), además de REST.
+El código actual aún contiene funcionalidades de chat y presencia que se portaron desde el
+monolito. Según la arquitectura objetivo, esas funcionalidades y sus datos deberán separarse
+en `ms-chat`; `ms-notificaciones` conserva la propiedad de las notificaciones y el despacho
+push. Hasta completar el traspaso, este servicio expone REST y WebSocket para las funciones
+que todavía conviven en su implementación.
 
-**Importante sobre el chat:** en el monolito, el chat podía mostrar nombres y roles porque
-`Usuario` e `Institucion` vivían en la misma base. Aquí `ms-notificaciones` **no tiene acceso**
-a esas tablas (viven en `ms-auth`/`ms-cuentas`, que todavía no existen), así que todo el chat
-trabaja solo con ids (`autor_id`, `destinatario_id`, `usuario_id`) — el frontend ya tiene el
-directorio de usuarios cargado (de ms-cuentas) y resuelve esos ids a nombres del lado cliente.
+**Importante sobre el chat actual:** el servicio no debe consultar tablas de otros dominios.
+Hasta completar su extracción a `ms-chat`, el chat trabaja solo con IDs (`autor_id`,
+`destinatario_id`, `usuario_id`); los clientes resuelven esos IDs usando los contratos de
+identidades publicados por backend.
 
 ## Endpoints
 
@@ -96,5 +98,5 @@ usuarios/instituciones).
 ## Pendiente (equipo, no individual)
 
 Agregar este servicio a `docker-compose.yml` (raíz del repo) y su base/login en
-`sql-init/init-databases.sql` — se hace junto con `ms-auth` y `ms-cuentas` cuando los 3
-servicios de la primera ola ya respondan en sus puertos.
+`sql-init/init-databases.sql`, coordinando la integración con la configuración común de
+infraestructura y el traspaso de chat a `ms-chat`.

@@ -1,4 +1,6 @@
-# Diagrama entidad-relación del sistema
+# Modelo de datos del monolito (legado)
+
+Este diagrama describe el esquema implementado en el monolito Django y sirve como referencia de migración. No es el modelo objetivo de microservicios; ese diseño está en [`database-model.md`](database-model.md). Los modelos y migraciones de `src/apps/` son la fuente de verdad del código.
 
 Las 20 tablas de negocio de los 7 módulos del monolito.
 
@@ -50,7 +52,7 @@ erDiagram
     Estudiante ||..o{ PersonaBloqueada : "estudiante_id"
     Cuidador ||..o{ SesionSalida : "cuidador_id"
     Cuidador ||..o{ PaseQR : "cuidador_id"
-    SesionSalida ||--o{ PaseQR : "sesion"
+    SesionSalida o|--o{ PaseQR : "sesion (solo QR DINAMICO)"
     PaseQR ||--o{ PaseEstudiante : "pase"
     Estudiante ||..o{ PaseEstudiante : "estudiante_id"
     PaseQR ||--o{ Retiro : "pase"
@@ -58,6 +60,11 @@ erDiagram
     Usuario ||..o{ Retiro : "guardia_id"
     Usuario ||..o{ Notificacion : "destinatario_id"
     Usuario ||..o{ EventoAuditoria : "actor_id"
+    Institucion ||..o{ SalaChat : "institucion_id"
+    SalaChat ||--o{ SalaParticipante : "sala"
+    SalaChat ||--o{ MensajeChat : "sala"
+    Usuario ||..o{ SalaParticipante : "usuario_id"
+    Usuario ||..o{ MensajeChat : "autor_id"
 
     Institucion {
         bigint id PK
@@ -98,6 +105,8 @@ erDiagram
         bigint id PK
         bigint institucion_id
         string correo UK
+        string password
+        datetime last_login
         string cedula
         string nombres
         string apellidos
@@ -191,7 +200,7 @@ erDiagram
         bigint institucion_id
         bigint cuidador_id
         string tipo
-        bigint sesion_id FK
+        bigint sesion_id FK "NULL para QR ESTATICO"
         string hash_token UK
         int numero_rotacion
         datetime creado_en

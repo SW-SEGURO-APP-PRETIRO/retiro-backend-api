@@ -1,7 +1,7 @@
 # ms-auditoria
 
 Microservicio de bitácora inmutable y no repudio (RS-19, RS-20, RS-21). Parte de la
-arquitectura de 5 microservicios de `retiro-backend-api`. Base de datos propia: `db_auditoria`.
+arquitectura objetivo de nueve microservicios de `retiro-backend-api`. Base de datos propia: `db_auditoria`.
 
 No expone endpoints de escritura: es un **consumidor** de eventos de RabbitMQ. Los demás
 microservicios publican eventos con `shared/event_bus.py` → `publicar("audit.events", {...})`,
@@ -36,5 +36,5 @@ reales. Cubren la cadena de hash, los triggers de inmutabilidad y el aislamiento
 ## Pendiente (equipo, no individual)
 
 Agregar este servicio a `docker-compose.yml` (raíz del repo) y su base/login en
-`sql-init/init-databases.sql` — se hace junto con `ms-auth` y `ms-cuentas` cuando los 3
-servicios de la primera ola ya respondan en sus puertos.
+`sql-init/init-databases.sql`, coordinando la integración con la configuración común de
+infraestructura y los responsables de los servicios dependientes.
