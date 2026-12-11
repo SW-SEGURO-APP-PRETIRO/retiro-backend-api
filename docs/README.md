@@ -2,6 +2,11 @@
 
 La [arquitectura](microservices-architecture.md), los [requisitos del sistema](system-requirements.md) y el [modelo de datos objetivo](database-model.md) definen el destino del producto. Los endpoints y eventos implementados se documentan en los servicios y contratos correspondientes; un plan antiguo no sustituye un contrato publicado.
 
+## Planificación
+
+- [Plan de épicas e issues backend](epics-and-issues-roadmap.md): servicios, contratos e infraestructura de este repositorio.
+- [Coordinación común de GitHub Projects e integración](project-coordination.md): Project de organización, contratos y dependencias de los tres repositorios.
+
 ## Equipo e integración
 
 - [Arquitectura de microservicios](microservices-architecture.md): propiedad de servicios, infraestructura, fases y criterios de integración.
