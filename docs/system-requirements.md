@@ -34,7 +34,7 @@ Desarrollar un ecosistema web y móvil distribuido en microservicios que permita
 
 ## 2. Evolución de la Arquitectura del Sistema (2do Bimestre)
 
-El sistema evoluciona de un monolito modular a una arquitectura distribuida de **9 microservicios autónomos** y **21 tablas** en **9 bases de datos lógicas aisladas** (*Database-per-Service*):
+El sistema evoluciona de un monolito modular a una arquitectura distribuida de **9 microservicios autónomos** y **23 tablas** en **9 bases de datos lógicas aisladas** (*Database-per-Service*):
 
 * **Aplicativo Móvil Nativo (`retiro-mobile-app` - Flutter / Dart):** Para Padres, Guardias y Cuidadores Fijos. Implementa bloqueo físico de capturas de pantalla (`FLAG_SECURE` / `flutter_windowmanager`), escaneo instantáneo de códigos QR (`mobile_scanner`), notificaciones push (FCM) y comunicación en tiempo real (`web_socket_channel` sobre `wss://`).
 * **Aplicativo Web Administrativo (`retiro-admin-web` - Vue.js 3 + Vite + Pinia):** Single Page Application (SPA) desacoplada para el **Administrador del Sistema** y el **Administrador Escolar**, enfocada en gestión institucional, asignaciones, aprobación de cuidadores, chat y revisión de bitácoras inmutables.
@@ -51,19 +51,23 @@ El sistema evoluciona de un monolito modular a una arquitectura distribuida de *
 1. **Gestión y segregación de cuentas (RBAC):** El sistema soporta cinco roles operativos (**Administrador del Sistema**, **Administrador Escolar**, **Padre**, **Guardia** y **Cuidador Fijo**) más la figura de **Cuidador Temporal** (sin cuenta ni perfil de acceso), asegurando que cada usuario gestione únicamente la información permitida a su rol e institución (`MembresiaInstitucion`).
 2. **Autenticación, 2FA y reautenticación:** Todos los usuarios con cuenta inician sesión mediante credenciales derivadas con **Argon2id** y un segundo factor obligatorio (**2FA TOTP**), recibiendo un **JWT firmado asimétricamente con RS256** validado de forma *stateless* en los microservicios. Acciones críticas (como autorizar o revocar cuidadores) exigen reautenticación temporal.
 3. **Gestión de cuidadores fijos y temporales:**
-   * **Cuidador Fijo:** El padre proporciona su correo para solicitar la autorización. Tras la aprobación, el sistema crea su cuenta en `ms-auth` y su perfil civil único en `ms-identidades` (`PerfilPersona`), y entrega una contraseña temporal de cambio obligatorio. Genera sus propios pases QR dinámicos desde la app móvil.
-   * **Cuidador Temporal:** No posee cuenta (`Usuario`), perfil (`PerfilPersona`) ni correo electrónico. El padre registra en `Cuidador` sus nombres, apellidos, número de documento y una foto del documento; no se solicita teléfono. La imagen se cifra antes de almacenarse y se comparte el QR por un canal externo (WhatsApp).
-   * **Límite de autorizaciones:** Cada estudiante puede tener como máximo **5 autorizaciones aprobadas y vigentes**. Las solicitudes pendientes, rechazadas, revocadas o vencidas no ocupan cupo (`RS-26`).
-   * El Administrador Escolar decide si aprueba o rechaza cada solicitud. El padre inicia la solicitud y puede revocar su autorización; el Administrador Escolar también puede revocarla. Una autorización corresponde a un cuidador y un estudiante.
-   * La autorización de un cuidador fijo permanece vigente hasta que el padre o el Administrador Escolar la revoque. La de un cuidador temporal cubre una sola salida grupal. `RECHAZADO` significa que la solicitud no fue aprobada; `REVOCADO` significa que una autorización aprobada fue cancelada.
+   * **Cuidador Fijo:** El padre lo registra con nombres, apellidos, número de documento, foto del documento en PNG y correo. No lo aprueba. El Administrador Escolar aprueba o rechaza. Tras la aprobación, el sistema crea su cuenta en `ms-auth` y su perfil en `ms-identidades`, y envía una contraseña temporal al correo. El fijo genera sus propios pases QR dinámicos. No tiene rango de fechas: puede ir cualquier día de clase hasta que el padre o el Administrador Escolar lo revoque.
+   * **Cuidador Temporal:** No posee cuenta, perfil, correo ni teléfono. El padre lo registra con los mismos datos civiles y la foto del documento en PNG, sin correo, elige un rango de 1 a 7 días y la autorización queda activa sin aprobación del colegio. La responsabilidad es del padre. El padre comparte un QR estático por el mecanismo de compartir del teléfono.
+   * **Padre que retira:** No es un cuidador y no ocupa cupo. Con el vínculo vigente que creó el colegio puede emitir un QR dinámico para sí mismo. La cédula y la foto de su documento las entrega en el colegio y las carga el Administrador Escolar. La foto del documento del estudiante también la entrega el padre y la sube el colegio.
+   * **Límite de autorizaciones:** Cada estudiante puede tener como máximo **5 autorizaciones delegadas aprobadas y vigentes** (fijos y temporales). El pase del propio padre no cuenta. Las solicitudes pendientes, rechazadas, revocadas o vencidas no ocupan cupo (`RS-26`). Revocar o llegar al fin del rango libera el cupo en ese momento.
+   * Una autorización corresponde a un cuidador y un estudiante. `RECHAZADO` solo aplica al fijo y significa que la solicitud no fue aprobada. `REVOCADO` significa que una autorización activa fue cancelada. El temporal nace `APROBADA`.
 4. **Generación de Pases QR dinámicos y estáticos (y pases grupales):**
-   * Los códigos son de un solo uso y están firmados con `HMAC-SHA256`. Un pase puede incluir uno o varios hermanos del mismo padre; cada estudiante debe tener su propia autorización (`PaseEstudiante.autorizacion_id`). Solo se agrupan estudiantes con la misma hora de salida; si difiere, se emiten pases separados.
-   * **Cuidador Temporal:** Al aprobarse la autorización, recibe un QR estático válido hasta la hora de salida más **20 minutos de holgura**. Es para una sola salida grupal.
-   * **Cuidador Fijo:** Utiliza un QR dinámico desde la app móvil que **rota cada 30 segundos** (controlado en Redis con TTL anti-replay, `RS-29`) y vence a los **20 minutos**. También se invalida al llegar la hora de salida más 20 minutos; aplica el límite que ocurra primero.
-   * El primer escaneo válido consume el QR inmediatamente. En una sola operación, el guardia ve al cuidador y los hijos incluidos, y registra un retiro individual por cada hijo efectivamente entregado. Se permite una entrega parcial: los hijos no entregados quedan pendientes y requieren un QR nuevo; el código consumido nunca se reactiva.
-   * Si se revoca una de las autorizaciones incluidas en un QR grupal, se invalida inmediatamente el QR completo y se puede emitir otro con los hijos que sigan autorizados. La autorización del hermano no revocado permanece vigente.
-5. **Validación en puerta y evidencia fotográfica:** Los guardias escanean el QR desde `retiro-mobile-app`. `ms-retiros` valida el token en Redis y verifica de forma resiliente (`pybreaker`) la autorización y ausencia de bloqueos (`PersonaBloqueada` en `ms-cuidadores`), vigencia del estudiante (`ms-estudiantes`) y puerta asignada (`ms-instituciones`). El guardia visualiza en memoria las fotografías descifradas al vuelo y captura la evidencia fotográfica de entrega, que se cifra con **Fernet** y se almacena en MinIO/S3 (`foto_entrega_key`).
-   * La foto del documento del cuidador temporal se conserva mientras exista al menos una autorización pendiente o vigente asociada a esa persona. Se elimina cuando todas sus autorizaciones se rechazan, revocan o completan; revocar una autorización no elimina la foto si otra sigue vigente. Las imágenes siempre se cifran en Object Storage.
+   * El QR no contiene nombres ni documentos. Contiene un token opaco aleatorio. La cámara común muestra esa cadena y nada más. La fila `PaseQR` guarda solo el hash del token. La firma `HMAC-SHA256` protege la autorización en el servidor; no va impresa como ficha del niño. Un pase puede incluir hermanos del mismo padre con la misma hora de salida; si la hora difiere, se emiten pases separados.
+   * **Salida normal (padre y cuidador fijo):** el QR dinámico se puede abrir ese día desde las 06:00 hasta la hora de salida del estudiante. Sigue vigente hasta esa hora más la holgura de la institución. La imagen rota cada 30 segundos. Abrirlo temprano no lo mata a los 20 minutos.
+   * **Salida anticipada (padre y cuidador fijo):** acción distinta, solo antes de la hora de salida. Dura 20 minutos desde que se genera y también rota cada 30 segundos.
+   * **Cuidador temporal:** el mismo QR estático vale cada día del rango, hasta la hora de salida más la holgura. No caduca a los 20 minutos de haberlo creado. El primer escaneo válido del día lo consume solo ese día; al día siguiente, dentro del rango, vuelve a servir.
+   * La holgura nace en **30 minutos** y el Administrador Escolar puede dejarla entre 15 y 45, con `step_up`. La hora de salida es la del curso, o la especial del estudiante si existe.
+   * En una sola operación el guardia ve solo lo básico y registra un retiro por cada hijo entregado. Se permite entrega parcial: los hijos no entregados quedan pendientes y requieren un pase nuevo ese día. El código de ese día no se reactiva.
+   * Si se revoca una autorización incluida en un QR grupal, se invalida el QR completo y se puede emitir otro con los hijos que sigan autorizados.
+5. **Validación en puerta y evidencia fotográfica:** Los guardias escanean desde `retiro-mobile-app`, con sesión `GUARDIA`. `POST /api/v1/retiros/validar/` resuelve el token y, solo entonces, devuelve los datos. Otro rol recibe rechazo. El guardia ve únicamente nombres, número de documento y foto del documento de quien retira y del estudiante. No ve teléfono, correo ni dirección. Esas fotos se descifran al vuelo y no se guardan en el teléfono. La captura de la entrega se cifra con **Fernet** (`foto_entrega_key`).
+   * La jornada la define el Administrador Escolar al agregar al guardia: hora de inicio, hora de fin y días, en un solo tramo. El escaneo solo procede dentro de esa jornada y de la vigencia del pase. Fuera de jornada se niega aunque el QR siga vigente.
+   * Un QR inválido se rechaza y no bloquea la cuenta del guardia ni el escaneo de otro QR válido. Un QR en la puerta equivocada no se consume. Tres inválidos en 10 minutos en la misma puerta avisan al Administrador Escolar; cinco, también al Administrador del Sistema.
+   * La foto del documento del fijo y del temporal se conserva mientras exista al menos una autorización pendiente o vigente. Se elimina cuando todas quedan rechazadas, revocadas o completadas. Las imágenes siempre se cifran en Object Storage.
    * La foto de perfil del estudiante se elimina al inactivarlo. La evidencia fotográfica de entrega se conserva según el plazo configurado por institución, con **90 días** por defecto. La evidencia del retiro solo puede verla el padre vinculado y el Administrador Escolar; el guardia la captura y el Administrador del Sistema no accede a ella.
    * Un estudiante solo puede tener un retiro registrado por día local, aunque se presenten pases distintos. Cada institución define su zona horaria, con `America/Guayaquil` como valor inicial.
 6. **Confirmación de entrega, notificaciones push y chat en tiempo real:** Al confirmarse el retiro en `db_retiros`, se publica el evento `retiro.confirmado` en RabbitMQ. `ms-notificaciones` envía de inmediato una alerta push sanitizada vía **Firebase Cloud Messaging (FCM)** al padre, mientras `ms-chat` mantiene canales de comunicación institucional en tiempo real sobre `wss://`.
@@ -82,20 +86,20 @@ El sistema evoluciona de un monolito modular a una arquitectura distribuida de *
 
 ### 4.2. Identidad y Acceso (FIA)
 
-* **FIA_AFL.1:** Bloqueo automático de cuentas tras intentos fallidos consecutivos de inicio de sesión (`RS-02`) y limitación de tasa (*rate limiting*) en el gateway Caddy.
+* **FIA_AFL.1:** Bloqueo temporal automático de cuentas (15 minutos) tras **3 intentos fallidos consecutivos** de inicio de sesión (`RS-02`) y limitación de tasa (*rate limiting*) en el gateway Caddy.
 * **FIA_ATD.1:** Separación estricta entre credenciales de acceso (`Usuario` en `db_auth`), identidad civil (`PerfilPersona` en `db_identidades`) y rol institucional (`MembresiaInstitucion`).
-* **FIA_SOS.1:** Validación estricta de complejidad de contraseñas (mínimo 10 caracteres, entropía verificada y almacenamiento irreversible con Argon2id).
+* **FIA_SOS.1:** Contraseña de 10 a 64 caracteres, sin obligar mayúscula, número ni símbolo; se rechazan claves comunes y las que contienen el correo o el nombre del colegio. Almacenamiento irreversible con Argon2id. La temporal la genera el sistema, caduca a las 72 horas y obliga a cambiarla y a enrolar TOTP en el primer ingreso. No hay caducidad periódica de la clave ya elegida.
 * **FIA_UAU.2:** Todo acceso exige autenticación previa; la firma RS256 del JWT se verifica localmente en cada microservicio mediante `shared/jwt_auth.py`.
 * **FIA_UAU.4:** Los códigos QR (TTL 30s en Redis) y tokens de recuperación (`TokenRecuperacion`, 15 min) son de un solo uso para evitar repetición o reutilización.
 * **FIA_UAU.5:** Segundo factor de autenticación (**2FA TOTP**, RFC 6238) obligatorio (`RS-03`).
-* **FIA_UAU.6:** Reautenticación forzada (contraseña y código TOTP) para operaciones sensibles como autorizar o revocar cuidadores.
+* **FIA_UAU.6:** Reautenticación con contraseña y TOTP (`step_up`) para operaciones sensibles. La marca dura 5 minutos desde la prueba y no se renueva al completar la acción. La pide el Administrador del Sistema al resolver una institución o una cuenta global; el Administrador Escolar al resolver cuidadores fijos, revocar, cambiar membresías, inactivar estudiantes, cambiar retención u holgura y añadir otro administrador; el padre al solicitar un fijo, crear un temporal o revocar. Mostrar el QR del día, escanear y confirmar la entrega no la piden.
 * **FIA_UAU.7:** Respuestas genéricas e idénticas ante fallos de autenticación para evitar enumeración de usuarios.
-* **FIA_USB.1:** Vinculación estricta del sujeto autenticado mediante los *claims* verificados del JWT RS256 (`usuario_id`, `perfil_id`, `institucion_id`, `rol`), ignorando identificadores arbitrarios enviados en el cuerpo de la petición.
+* **FIA_USB.1:** Vinculación estricta del sujeto autenticado mediante los *claims* verificados del JWT RS256 (`sub` como `usuario_id`, `perfil_id`, `institucion_id`, `rol`), ignorando identificadores arbitrarios enviados en el cuerpo de la petición.
 
 ### 4.3. Protección de Datos (FDP)
 
 * **FDP_ACC.2 / FDP_ACF.1 / FDP_ETC.2:** Control de acceso estricto por institución y rol: el padre solo visualiza a sus hijos; el guardia solo visualiza la foto y nombre tras escanear un QR válido en su puerta y horario. Cumpliendo **FDP_ETC.2**, las notificaciones enviadas a plataformas externas (FCM) contienen únicamente descriptores generales sin nombres ni datos sensibles de menores.
-* **FDP_ITC.1:** Validación, sanitización exhaustiva y reprocesamiento de imágenes cargadas al sistema (extensión, cabecera MIME y tamaño máximo de 5 MB) antes de cifrarlas y subirlas a MinIO/S3.
+* **FDP_ITC.1:** Toda imagen se rechaza si supera 5 MB (5.242.880 bytes), si está vacía, si no decodifica, si un lado mide menos de 200 px o si supera 20 megapíxeles. Manda la cabecera mágica, no la extensión. Se recodifica sin metadatos y después se cifra con Fernet. El padre y el estudiante aceptan PNG o JPEG, porque el archivo lo sube el colegio. El cuidador fijo o temporal solo acepta PNG (`.png`, `image/png`, cabecera `89 50 4E 47`), porque lo sube el padre desde la aplicación. La evidencia del guardia acepta PNG o JPEG con el mismo tope.
 * **FDP_RIP.1:** Bloqueo de capturas de pantalla (`FLAG_SECURE`) y prohibición de almacenamiento persistente de fotografías o datos de menores en la caché del dispositivo del guardia.
 * **FDP_ROL.1:** Operaciones críticas procesadas como transacciones atómicas ACID dentro de cada microservicio. `Retiro` conserva unicidad por estudiante y pase, además de impedir más de un retiro por estudiante y día local (`institucion_id` + estudiante + fecha local).
 * **FDP_SDC.1 / FDP_SDI.2:** Cifrado en reposo en Object Storage y validación de firma `HMAC-SHA256` en `AutorizacionCuidador` y `PaseQR`; si la firma no coincide, se deniega el retiro y se emite alerta de seguridad.
@@ -103,12 +107,12 @@ El sistema evoluciona de un monolito modular a una arquitectura distribuida de *
 
 ### 4.4. Gestión de la Seguridad (FMT)
 
-* **FMT_MSA.1:** Segregación de autoridades: el padre solicita la autorización de un cuidador; el Administrador Escolar aprueba o rechaza la solicitud. El padre y el Administrador Escolar pueden revocar una autorización aprobada, siempre para un estudiante específico. El Administrador del Sistema aprueba instituciones y gestiona cuentas globales.
+* **FMT_MSA.1:** Segregación de autoridades: el padre registra al cuidador fijo y el Administrador Escolar lo aprueba o rechaza. El temporal lo activa el padre, sin aprobación previa del colegio. El padre y el Administrador Escolar pueden revocar una autorización, siempre para un estudiante específico. El primer Administrador Escolar nace en la postulación; los siguientes los crea él desde el panel. El Administrador del Sistema aprueba instituciones y puede bloquear o sustituir cuentas globales.
 * **FMT_MSA.2:** Validación estricta de esquemas y reglas de negocio mediante serializadores DRF (rechazo de fechas pasadas, puertas inactivas o personas en `PersonaBloqueada`).
 * **FMT_MSA.3:** Principio de denegación por defecto: toda institución postulante y la cuenta de su Administrador Escolar permanecen pendientes hasta aprobación explícita del Administrador del Sistema. Al aprobarse, se activa la cuenta con las credenciales definidas en el formulario. La cuenta de un cuidador fijo se crea tras la aprobación de su autorización y recibe una contraseña temporal de cambio obligatorio; los cuidadores temporales no tienen cuenta.
 * **FMT_MTD.1 / FMT_MTD.2:** Imposición en backend del límite de 5 autorizaciones aprobadas y vigentes por estudiante (`RS-26`); las solicitudes pendientes no ocupan cupo. Se restringe el acceso directo a bases de datos entre servicios.
-* **FMT_REV.1:** La revocación afecta solo la autorización del estudiante seleccionado. Si estaba incluida en un QR grupal activo, se invalida ese QR completo y se emite uno nuevo solo para los hermanos que sigan autorizados. El Administrador Escolar también puede bloquear cuentas; en ese caso se invalidan sus pases activos.
-* **FMT_SAE.1:** El QR estático temporal vence a la hora de salida programada más 20 minutos. El QR dinámico fijo vence a los 20 minutos o al llegar a ese límite de salida, lo que ocurra primero; rota cada 30 segundos. Todo QR se consume con el primer escaneo válido.
+* **FMT_REV.1:** La revocación afecta solo la autorización del estudiante seleccionado. Si estaba incluida en un QR grupal activo, se invalida ese QR completo y se emite uno nuevo solo para los hermanos que sigan autorizados. El Administrador del Sistema puede bloquear cuentas globales en `ms-auth` (revocando sus `jti` en Redis e invalidando sus pases); el Administrador Escolar puede desactivar membresías institucionales (`MembresiaInstitucion`) dentro de su propio plantel y revocar autorizaciones, lo que también invalida los pases activos asociados.
+* **FMT_SAE.1:** El QR dinámico de salida normal y el estático temporal vencen a la hora de salida más la holgura institucional (30 minutos por defecto, configurable de 15 a 45). El dinámico de salida anticipada vence a los 20 minutos de generarse. El dinámico rota cada 30 segundos. El estático de un temporal vale una vez por estudiante y por día dentro de su rango, y al día siguiente vuelve a servir hasta el fin del rango.
 * **FMT_SMF.1 / FMT_SMR.1:** Definición cerrada de los cinco roles con cuenta (Administrador del Sistema, Administrador Escolar, Guardia, Padre, Cuidador Fijo) sin funciones ocultas.
 
 ### 4.5. Registro y Vigilancia (FAU)
@@ -120,7 +124,7 @@ El sistema evoluciona de un monolito modular a una arquitectura distribuida de *
 
 ---
 
-## 5. Microservicios del Sistema (9 Servicios y 21 Tablas)
+## 5. Microservicios del Sistema (9 Servicios y 23 Tablas)
 
 | Microservicio | Base de Datos | Tablas | Responsabilidad Principal |
 | :--- | :--- | :--- | :--- |
@@ -130,8 +134,8 @@ El sistema evoluciona de un monolito modular a una arquitectura distribuida de *
 | **`ms-estudiantes`** | `db_estudiantes` | `Estudiante`, `RelacionPadreEstudiante` (2) | Padrón estudiantil, fotografías en MinIO/S3 (`foto_key`) y vínculos legales de patria potestad/custodia. |
 | **`ms-cuidadores`** | `db_cuidadores` | `Cuidador`, `AutorizacionCuidador`, `PersonaBloqueada` (3) | Registro de cuidadores fijos y temporales (sin duplicar perfil ni correo), firmas HMAC-SHA256, límite de 5 autorizaciones vigentes por estudiante y listas de bloqueo. |
 | **`ms-retiros`** | `db_retiros` | `SesionSalida`, `PaseQR`, `PaseEstudiante`, `Retiro` (4) | Emisión/validación de pases QR (30s en Redis), retiros grupales de hermanos, captura de evidencia cifrada con Fernet y registro atómico ACID. |
-| **`ms-notificaciones`** | `db_notificaciones` | `Notificacion` (1) | Consumidor RabbitMQ de eventos de dominio, historial de alertas y despacho Push sanitizado vía FCM (`FDP_ETC.2`). |
-| **`ms-chat`** | `db_chat` | `SalaChat`, `SalaParticipante`, `MensajeChat` (3) | Mensajería institucional en tiempo real full-duplex sobre WebSockets (`WSS` / Django Channels / Redis Pub/Sub). |
+| **`ms-notificaciones`** | `db_notificaciones` | `Notificacion`, `DispositivoFCM` (2) | Consumidor RabbitMQ de eventos de dominio, historial de alertas, registro de tokens FCM y despacho Push sanitizado (`FDP_ETC.2`). |
+| **`ms-chat`** | `db_chat` | `SalaChat`, `SalaParticipante`, `MensajeChat`, `LecturaMensajeChat` (4) | Mensajería institucional en tiempo real full-duplex sobre WebSockets (`WSS` / Django Channels / Redis Pub/Sub) y estado de lectura por participante. |
 | **`ms-auditoria`** | `db_auditoria` | `EventoAuditoria` (1) | Consumidor RabbitMQ de eventos y persistencia en bitácora inmutable con hash-chain SHA-256. |
 
 ---
@@ -166,7 +170,7 @@ github.com/SW-SEGURO-APP-PRETIRO/
 │   ├── Dockerfile
 │   ├── .env.production
 │   └── .github/workflows/deploy.yml
-└── retiro-mobile-app/                 [Aplicación Móvil Operativa - Flutter]
+└── retiro-mobile-app/                 [Cliente Flutter propuesto; aún sin aplicación]
     ├── lib/                           [Dart: Padres, Guardias, Cuidadores Fijos]
     ├── pubspec.yaml
     ├── android/app/build.gradle
@@ -182,16 +186,16 @@ github.com/SW-SEGURO-APP-PRETIRO/
 El panel escolar permite gestionar y supervisar la operación completa de su propia institución (con aislamiento estricto por `institucion_id`):
 
 * **Resumen:** Ver el estado general del colegio, revisar solicitudes pendientes, alertas y novedades, e identificar estudiantes sin representante asignado.
-* **Estudiantes (`ms-estudiantes`):** Registrar, editar, activar o desactivar estudiantes; asociarlos a un curso; definir fecha de nacimiento, fotografía (`foto_key`) y horario especial de salida.
-* **Padres y representantes (`ms-identidades` / `ms-auth`):** Crear y actualizar cuentas de representantes; consultar sus datos de contacto y estado.
-* **Guardias (`ms-identidades` / `ms-instituciones`):** Registrar guardias, asignarlos a una puerta específica y activar o desactivar sus cuentas.
+* **Estudiantes (`ms-estudiantes`):** Registrar, editar, activar o desactivar estudiantes; asociarlos a un curso; definir fecha de nacimiento, horario especial de salida y la foto del documento (`foto_key`) que el padre entregó en el colegio.
+* **Padres y representantes (`ms-identidades` / `ms-auth`):** Crear y actualizar cuentas de representantes. La cédula y la foto del documento son obligatorias: el padre las entrega en el colegio y el administrador las carga. El sistema envía la clave temporal al correo.
+* **Guardias (`ms-identidades` / `ms-instituciones`):** Al registrar un guardia, el administrador escolar asigna la puerta y la jornada en el mismo paso: hora de inicio, hora de fin y días. Fuera de ese tramo no puede escanear.
 * **Asignaciones (`ms-estudiantes`):** Vincular estudiantes con sus padres o representantes legales y revisar o revocar vínculos incorrectos.
-* **Cuidadores (`ms-cuidadores`):** Revisar solicitudes de autorización (fijos y temporales), aprobar, rechazar o revocar accesos de cuidadores, y verificar quién solicitó el permiso y para qué estudiante.
+* **Cuidadores (`ms-cuidadores`):** Aprobar o rechazar solo solicitudes de cuidadores fijos, y revocar fijos o temporales. El temporal no entra a la bandeja de aprobación.
 * **Cursos y horarios (`ms-instituciones`):** Crear y editar cursos, configurar la hora normal de salida y activar o desactivar cursos.
 * **Puertas (`ms-instituciones`):** Registrar puertas de salida, activarlas o desactivarlas y relacionarlas con guardias.
 * **Bitácora operativa (`ms-auditoria`):** Consultar eventos operativos de su institución (retiros, aprobaciones, asignaciones) en modo estrictamente de solo lectura.
-* **Notificaciones y Chat (`ms-notificaciones` / `ms-chat`):** Consultar alertas y solicitudes recibidas, marcar notificaciones como leídas y comunicarse mediante las salas institucionales en tiempo real.
-* **Mi institución (`ms-instituciones`):** Consultar y actualizar nombre, RUC, dirección, teléfono y responsable del colegio.
+* **Notificaciones y Chat (`ms-notificaciones` / `ms-chat`):** Consultar alertas y solicitudes recibidas, marcar notificaciones como leídas y comunicarse mediante las salas institucionales en tiempo real. (El Administrador del Sistema no accede a chats operativos escolares).
+* **Mi institución (`ms-instituciones`):** Consultar y actualizar nombre, RUC, dirección, teléfono, responsable, zona horaria y días de retención (30 a 365, nace en 90). La holgura del QR se ajusta entre 15 y 45 minutos, con `step_up`.
 * **Seguridad (`ms-auth`):** Iniciar y cerrar sesión con 2FA, cambiar contraseña temporal y recuperar la cuenta mediante token de un solo uso.
 
 ### 7.2. Funcionalidades del Administrador del Sistema (`retiro-admin-web`)

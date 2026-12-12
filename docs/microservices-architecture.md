@@ -25,7 +25,7 @@ La nueva arquitectura se rige bajo principios formales de diseño de software y 
 | Componente / Capa | Tecnología Seleccionada | Alternativa Validada | Responsabilidad Principal | Requisitos Cubiertos (Web Avanzadas & DSS / CC) |
 | :--- | :--- | :--- | :--- | :--- |
 | **Frontend Web Administrativo** | Vue.js 3 (Vite + Pinia + Vue Router) | React 18+ (Vite + Zustand + React Router) | Panel para Administrador del Sistema y Administrador Escolar, gestión institucional y visualización de auditoría. | SPA desacoplada, enrutamiento en cliente, optimización Lighthouse (>90), protección XSS mediante sanitización automática, CSP y JWT stateless. |
-| **Aplicación Móvil Operativa** | Flutter (Dart) | React Native (Expo) | Aplicación nativa multiplataforma para Guardias (lectura QR) y Padres de Familia (generación de pases y monitoreo en vivo). | *flutter_windowmanager* (FLAG_SECURE contra captura de pantalla RS-24), *mobile_scanner* (decodificación instantánea de QR) y *web_socket_channel* (WSS en tiempo real). |
+| **Cliente móvil operativo (objetivo)** | Flutter (Dart) | React Native (Expo) | Aplicación nativa multiplataforma para Padres, Guardias y Cuidadores Fijos; los flujos dependen de APIs publicadas. | *flutter_windowmanager* (FLAG_SECURE contra captura de pantalla RS-24), *mobile_scanner* (decodificación instantánea de QR) y *web_socket_channel* (WSS en tiempo real). |
 | **API Gateway / Proxy Inverso** | Caddy v2 | Nginx / Traefik | Enrutamiento perimetral unificado, terminación TLS automática y rate limiting contra denegación de servicio. | Punto de entrada único HTTPS/WSS, enrutamiento hacia `/api/*` y `/ws/*`, mitigación DoS (R4), HSTS, cabeceras seguras (`X-Frame-Options`, `X-Content-Type-Options`). |
 | **Backend de Microservicios** | Python 3.12 + Django + Django REST Framework (DRF) | FastAPI + SQLAlchemy | Ejecución de lógica de dominio distribuida, serialización segura y gestión de APIs REST y ASGI. | *drf-spectacular* (OpenAPI 3.0 / Swagger automáticos), *Django Channels* / *Daphne* (servidor ASGI para WebSocket en chat), validación estricta de payloads (`FPT_TDC.1`). |
 | **Persistencia por Servicio** | Microsoft SQL Server 2022 Express / Dev | PostgreSQL 16 | Almacenamiento relacional transaccional ACID con 9 bases de datos lógicas independientes. | Aislamiento Database-per-Service (*db_auth*, *db_instituciones*, *db_identidades*, *db_estudiantes*, *db_cuidadores*, *db_retiros*, *db_notificaciones*, *db_chat*, *db_auditoria*), usuarios con principio de mínimo privilegio, cifrado en tránsito (TLS). |
@@ -36,9 +36,9 @@ La nueva arquitectura se rige bajo principios formales de diseño de software y 
 | **Observabilidad y Salud** | Prometheus + Grafana + Endpoints `/health` | Elastic Stack (ELK) / Datadog | Recolección de métricas de telemetría operativa, paneles visuales de rendimiento y bitácoras estructuradas. | Integración con *django-prometheus* (monitoreo de latencia y tasas de error HTTP), tableros Grafana, logs estructurados JSON sanitizados sin credenciales (`FAU_GEN.1`). |
 | **Contenerización y CI/CD** | Docker Compose + GitHub Actions | Podman + GitLab CI | Empaquetamiento desacoplado en contenedores y automatización de pruebas y compilación continua. | Un Dockerfile optimizado por microservicio, pipeline automatizado de validación con *pytest*, linters de seguridad (*bandit*) y compilación de imágenes para despliegue Cloud. |
 
-## 3. Arquitectura de los 9 Microservicios y Distribución de las 21 Tablas
+## 3. Arquitectura de los 9 Microservicios y Distribución de las 23 Tablas
 
-El modelo relacional global está compuesto por **21 tablas**, distribuidas en nueve microservicios por responsabilidad de dominio. El número de tablas por servicio no es un criterio de diseño ni una cuota. Las transacciones ACID solo abarcan datos propiedad de un mismo servicio.
+El modelo relacional global está compuesto por **23 tablas**, distribuidas en nueve microservicios por responsabilidad de dominio. El número de tablas por servicio no es un criterio de diseño ni una cuota. Las transacciones ACID solo abarcan datos propiedad de un mismo servicio.
 
 ```text
 +---------------------------------------------------------------------------------------------------------------------------------------------------+
@@ -49,7 +49,7 @@ El modelo relacional global está compuesto por **21 tablas**, distribuidas en n
 +--------------+  +-----------------+  +--------------+  +--------------+  +---------------+  +--------------+  +-----------------+  +--------+  +---------+
 |   ms-auth    |  |ms-instituciones |  |ms-identidades|  |ms-estudiantes|  | ms-cuidadores |  |  ms-retiros  |  |ms-notificaciones|  |ms-chat |  |ms-audit.|
 |   db_auth    |  |db_instituciones |  |db_identidades|  |db_estudiantes|  | db_cuidadores |  |  db_retiros  |  |db_notificaciones|  |db_chat |  |db_audit |
-|   2 Tablas   |  |    3 Tablas     |  |   2 Tablas   |  |   2 Tablas   |  |   3 Tablas    |  |   4 Tablas   |  |     1 Tabla     |  |3 Tablas|  | 1 Tabla |
+|   2 Tablas   |  |    3 Tablas     |  |   2 Tablas   |  |   2 Tablas   |  |   3 Tablas    |  |   4 Tablas   |  |    2 Tablas     |  |4 Tablas|  | 1 Tabla |
 +--------------+  +-----------------+  +--------------+  +--------------+  +---------------+  +--------------+  +-----------------+  +--------+  +---------+
        |                                                                                             |                   ^               ^          ^
        |                                                                                             +--[ RabbitMQ ]-----+---------------+----------+
@@ -64,7 +64,7 @@ El modelo relacional global está compuesto por **21 tablas**, distribuidas en n
   2. `TokenRecuperacion`: Token criptográfico unívoco, `usuario_id`, vigencia temporal, estado de utilización.
 * **Responsabilidades de Seguridad y Reglas de Negocio:**
   * **RS-01:** Derivación robusta de contraseñas utilizando el algoritmo Argon2id (`FCS_COP.1`) con parámetros de memoria y costo computacional ajustados contra ataques de fuerza bruta.
-  * **RS-02:** Detección de anomalías de ingreso y bloqueo temporal/definitivo tras 5 intentos fallidos consecutivos de autenticación.
+  * **RS-02:** Detección de anomalías de ingreso y bloqueo temporal de 15 minutos (o definitivo por administración) tras **3 intentos fallidos consecutivos** de autenticación (`FIA_AFL.1`).
   * **RS-03:** Factor Doble de Autenticación (2FA) obligatorio basado en algoritmos TOTP (RFC 6238).
   * **RS-07:** Generación y validación de tokens de recuperación de credenciales de un solo uso (*Single-Use Tokens*) con expiración de 15 minutos e invalidación inmediata tras consumo.
   * Emisión de tokens JSON Web Tokens (JWT) firmados asimétricamente (algoritmo RS256 con clave privada) para autorización stateless en el resto del ecosistema.
@@ -105,8 +105,8 @@ El modelo relacional global está compuesto por **21 tablas**, distribuidas en n
 
 * **Base de Datos Asignada:** `db_cuidadores` (Usuario de BD: `usr_cuidadores`)
 * **Tablas (3):**
-  1. `Cuidador`: Clasificación (`FIJO` | `TEMPORAL`). El fijo referencia `PerfilPersona`; el temporal no tiene cuenta ni perfil y conserva nombres, apellidos, número de documento y `foto_documento_key` cifrada. No se solicita correo ni teléfono al temporal.
-  2. `AutorizacionCuidador`: Vínculo entre un cuidador y un estudiante, solicitado por el padre y aprobado/rechazado por el Administrador Escolar. Cada estudiante tiene su propia autorización. Las de cuidador fijo duran hasta revocación; las temporales cubren una salida grupal.
+  1. `Cuidador`: Clasificación (`FIJO` | `TEMPORAL`). El fijo referencia `PerfilPersona`. El temporal no tiene cuenta ni perfil. Los dos conservan nombres, apellidos, número de documento y `foto_documento_key` cifrada. Esa foto la sube el padre y solo se acepta PNG de hasta 5 MB. No se solicita correo ni teléfono al temporal. `es_titular` identifica el pase del propio padre, no crea otra cuenta y usa la foto que el colegio cargó en `PerfilPersona`.
+  2. `AutorizacionCuidador`: Vínculo entre un cuidador y un estudiante. El fijo lo registra el padre y lo aprueba o rechaza el Administrador Escolar; dura hasta revocación. El temporal lo activa el padre, con `fecha_inicio` y `fecha_fin` de 1 a 7 días, sin aprobación previa.
   3. `PersonaBloqueada`: Registro de impedimentos de retiro y medidas cautelares judiciales o administrativas.
 * **Responsabilidades de Seguridad y Reglas de Negocio:**
   * **RS-25:** Firma criptográfica de autorizaciones delegadas mediante HMAC-SHA256, con claves fuera de la base de datos.
@@ -115,22 +115,24 @@ El modelo relacional global está compuesto por **21 tablas**, distribuidas en n
 ### 3.6. MS 6: `ms-retiros` (Servicio de Operaciones de Retiro y Despacho)
 
 * **Base de Datos Asignada:** `db_retiros` (Usuario de BD: `usr_retiros`)
-* **Tablas (4 - Excepción justificada por atomicidad transaccional ACID en puerta):**
-  1. `SesionSalida`: Apertura y control de turnos de despacho escolar por puerta y guardia responsable.
-  2. `PaseQR`: Código de un solo uso, estático para temporales o dinámico para fijos. El estático se emite al aprobar la autorización y vence a la hora de salida + 20 minutos; el dinámico rota cada 30 segundos y vence a los 20 minutos o al límite de salida, lo que ocurra primero.
+* **Tablas (4):**
+  1. `SesionSalida`: Sesión del QR dinámico de un padre o cuidador fijo. No guarda la puerta ni la jornada del guardia; esa jornada vive en `MembresiaInstitucion`.
+  2. `PaseQR`: Token opaco. El QR muestra el token y la base guarda `hash_token`. Estático para temporales, válido cada día del rango hasta la hora de salida más la holgura. Dinámico para el padre y el fijo: rota cada 30 segundos y, en salida normal, vence a la hora de salida más la holgura; en salida anticipada, a los 20 minutos.
   3. `PaseEstudiante`: Asocia los estudiantes incluidos en un QR grupal a sus autorizaciones individuales. Solo se agrupan hermanos del mismo padre con la misma hora de salida.
   4. `Retiro`: Evento individual de entrega por estudiante, con `UNIQUE(pase_id, estudiante_id)` y unicidad adicional por estudiante y día local. Guarda `foto_entrega_key` cifrada y `fecha_hora`.
 * **Responsabilidades de Seguridad y Reglas de Negocio:**
-  * **RS-29:** El QR dinámico del cuidador fijo rota cada 30 segundos en Redis. El primer escaneo válido consume inmediatamente el pase; una lectura inicia el retiro grupal y se registra una fila `Retiro` por cada estudiante efectivamente entregado. Se permite entrega parcial; los estudiantes pendientes requieren otro QR. Hermanos con horas de salida distintas requieren pases separados.
-  * La autorización de un cuidador fijo permanece vigente hasta revocarse. La de un cuidador temporal cubre una sola salida grupal. `RECHAZADO` significa solicitud no aprobada; `REVOCADO`, autorización aprobada cancelada. El Administrador Escolar aprueba/rechaza; el padre y el Administrador Escolar pueden revocar.
+  * **RS-29:** El QR dinámico del padre y del cuidador fijo rota cada 30 segundos en Redis. El primer escaneo válido del día consume ese día; una lectura inicia el retiro y se registra una fila `Retiro` por cada estudiante entregado. Se permite entrega parcial; los estudiantes pendientes requieren otro pase ese día. Hermanos con horas de salida distintas requieren pases separados. El estático temporal vuelve a servir al día siguiente dentro de su rango.
+  * La autorización de un cuidador fijo permanece vigente hasta revocarse. La temporal cubre los días elegidos, una salida por día. `RECHAZADO` es una solicitud fija no aprobada; `REVOCADO`, un permiso cancelado. El Administrador Escolar aprueba o rechaza solo al fijo; el padre activa al temporal. El padre y el Administrador Escolar pueden revocar.
   * Un estudiante solo puede tener un retiro por día local, aunque se usen pases distintos. El día se calcula con la zona horaria configurada para la institución.
-  * Todas las imágenes se cifran con Fernet antes de almacenarse. La foto del documento del cuidador temporal se conserva mientras exista al menos una autorización pendiente o vigente asociada a esa persona y se elimina cuando todas se rechazan, revocan o completan. La foto de perfil del estudiante se elimina al inactivarlo. La evidencia de entrega se configura por institución, con 90 días por defecto; solo el padre vinculado y el Administrador Escolar pueden verla. El Administrador del Sistema no accede a evidencia operativa.
+  * Todas las imágenes se cifran con Fernet antes de almacenarse. La foto del documento del fijo y del temporal se conserva mientras exista una autorización pendiente o vigente y se elimina cuando todas se rechazan, revocan o completan. La foto del estudiante se elimina al inactivarlo. La evidencia de entrega se configura por institución, de 30 a 365 días y 90 por defecto; solo el padre vinculado y el Administrador Escolar pueden verla. El Administrador del Sistema no accede a evidencia operativa.
+  * El contenido del QR es un token opaco. Una cámara común muestra esa cadena. Los nombres y documentos solo los devuelve `POST /api/v1/retiros/validar/` a un `GUARDIA` autenticado.
 
 ### 3.7. MS 7: `ms-notificaciones` (Servicio de Alertas y Notificaciones Push)
 
 * **Base de Datos Asignada:** `db_notificaciones` (Usuario de BD: `usr_notificaciones`)
-* **Tablas (1):**
+* **Tablas (2):**
   1. `Notificacion`: Histórico de alertas emitidas (tipo, título, cuerpo sanitizado, fecha y estado de lectura).
+  2. `DispositivoFCM`: Tokens de Firebase Cloud Messaging registrados por `usuario_id` para despacho push móvil.
 * **Responsabilidades de Seguridad y Reglas de Negocio:**
   * Consumo asíncrono de eventos de dominio desde RabbitMQ (`retiro.confirmado`, `pase.emitido`, alertas de seguridad) para generar alertas persistentes y despachar notificaciones Push hacia Firebase Cloud Messaging (FCM).
   * **FDP_ETC.2:** Las cargas útiles de notificaciones enviadas a plataformas externas (FCM/APNs) contienen únicamente descriptores de alerta generales, sin nombres, identificadores personales ni detalles sensibles de los menores.
@@ -139,13 +141,14 @@ El modelo relacional global está compuesto por **21 tablas**, distribuidas en n
 ### 3.8. MS 8: `ms-chat` (Servicio de Mensajería Institucional en Tiempo Real)
 
 * **Base de Datos Asignada:** `db_chat` (Usuario de BD: `usr_chat`)
-* **Tablas (3):**
-  1. `SalaChat`: Sala de mensajería bidireccional vinculada a una institución o evento de entrega.
-  2. `SalaParticipante`: Miembros asignados a una sala de chat con control de presencia.
-  3. `MensajeChat`: Carga útil del mensaje, emisor, estampa de tiempo y estado de entrega.
+* **Tablas (4):**
+  1. `SalaChat`: Sala de mensajería bidireccional vinculada a una institución o conversación privada.
+  2. `SalaParticipante`: Miembros asignados a una sala de chat.
+  3. `MensajeChat`: Carga útil del mensaje, emisor, estampa de tiempo y retención controlada (90 días).
+  4. `LecturaMensajeChat`: Confirmación de lectura por participante (`mensaje_id`, `usuario_id`, `leido_en`).
 * **Responsabilidades de Seguridad y Reglas de Negocio:**
-  * Canal de comunicación full-duplex sobre WebSockets seguros (WSS) ejecutado sobre servidor ASGI (*Django Channels / Daphne*), autenticado mediante JWT RS256 en el handshake y respaldado por Redis Pub/Sub.
-  * Persistencia transaccional de mensajería con sanitización de entrada contra XSS y política de retención controlada.
+  * Canal de comunicación full-duplex sobre WebSockets seguros (WSS) ejecutado sobre servidor ASGI (*Django Channels / Daphne*), autenticado mediante JWT RS256 en el primer mensaje de aplicación y respaldado por Redis Pub/Sub.
+  * Persistencia transaccional de mensajería con sanitización de entrada contra XSS y política de retención controlada. El `ADMIN_SISTEMA` no accede a chats operativos escolares.
 
 ### 3.9. MS 9: `ms-auditoria` (Servicio de Bitácora Inmutable y No Repudio)
 
@@ -153,10 +156,10 @@ El modelo relacional global está compuesto por **21 tablas**, distribuidas en n
 * **Tablas (1):**
   1. `EventoAuditoria`: Identificador autoincremental secuencial estricto, estampa de tiempo UTC, `usuario_id` actuante, IP de origen, tipo de evento, detalle técnico en formato JSON, `hash_anterior` (SHA-256) y `hash_propio` (SHA-256).
 * **Responsabilidades de Seguridad y Reglas de Negocio:**
-  * **RS-19, RS-20, RS-21:** Implementación de una bitácora inmutable de solo-adición (*Append-Only*). Cada nuevo registro computa su propio hash criptográfico SHA-256 incluyendo dentro de la función de resumen el hash del registro precedente:
+* **RS-19, RS-20, RS-21:** Implementación de una bitácora inmutable de solo-adición (*Append-Only*). Cada nuevo registro computa su propio hash criptográfico SHA-256 usando `(institucion_id, secuencia)` antes del `INSERT` (para no requerir `UPDATE` posterior) e incluyendo el hash del registro precedente:
 
 $$
-\text{hash\_propio} = \text{SHA256}(\text{id} + \text{timestamp} + \text{usuario\_id} + \text{evento} + \text{payload} + \text{hash\_anterior})
+\text{hash\_propio} = \text{SHA256}(\text{institucion\_id} + \text{secuencia} + \text{fecha.isoformat()} + \text{actor\_id} + \text{categoria} + \text{tipo} + \text{resultado} + \text{ip\_origen} + \text{detalle\_json} + \text{hash\_anterior})
 $$
 
   * Garantía de integridad referencial criptográfica (Blockchain liviano/Hash-chain): cualquier alteración manual de filas históricas invalida toda la cadena posterior, evidenciando intentos de alteración interna.
@@ -172,7 +175,7 @@ El ecosistema completo se organiza bajo la organización de GitHub `SW-SEGURO-AP
 
 ```text
 github.com/SW-SEGURO-APP-PRETIRO/
-├── retiro-backend-api/                [Microservicios Django + Gateway + BD]
+├── retiro-backend-api/                [Estructura objetivo: microservicios Django + Gateway + BD]
 │   ├── docker-compose.yml
 │   ├── .env.example
 │   ├── gateway/
@@ -180,7 +183,7 @@ github.com/SW-SEGURO-APP-PRETIRO/
 │   ├── shared/                        [Librería compartida: JWT validator, event bus]
 │   │   ├── jwt_auth.py
 │   │   └── event_bus.py
-│   ├── services/                      [9 Microservicios independientes]
+│   ├── services/                      [Objetivo: 9 microservicios; actualmente existen 2]
 │   │   ├── ms-auth/                   [Identidad, Argon2id, TOTP, emisión RS256]
 │   │   ├── ms-instituciones/          [Instituciones, cursos, puertas físicas]
 │   │   ├── ms-identidades/            [Perfiles civiles únicos, membresías y roles RBAC]
@@ -194,15 +197,15 @@ github.com/SW-SEGURO-APP-PRETIRO/
 │   │   └── init-databases.sql         [Aislamiento de las 9 DBs en SQL Server]
 │   └── .github/workflows/ci.yml       [Pipeline pruebas automáticas con pytest]
 ├── retiro-admin-web/                  [Frontend Administrativo Web]
-│   ├── src/                           [Vue.js 3 + Vite + Pinia + Vue Router]
-│   ├── Dockerfile                     [Servidor estático Caddy / Nginx]
-│   ├── .env.production                [VITE_API_BASE_URL=https://...]
-│   └── .github/workflows/deploy.yml   [Pipeline de CI/CD para Cloudflare Pages / Vercel]
-└── retiro-mobile-app/                 [Aplicación Móvil Operativa]
-    ├── lib/                           [Flutter / Dart: Guardias, Padres, Cuidadores]
-    ├── pubspec.yaml
-    ├── android/app/build.gradle
-    └── .github/workflows/build-apk.yml [Pipeline de compilación automática de APK Release]
+│   ├── src/                           [Propuesto: Vue.js 3 + Vite + Pinia + Vue Router]
+│   ├── Dockerfile                     [Propuesto: servidor estático]
+│   ├── configuración por ambiente     [Pendiente de definir]
+│   └── .github/workflows/             [Pendiente]
+└── retiro-mobile-app/                  [Cliente Flutter propuesto; aún sin aplicación]
+    ├── lib/                           [Propuesto: flujos de Padres, Guardias y Cuidador Fijo]
+    ├── pubspec.yaml                   [Pendiente]
+    ├── android/app/build.gradle       [Pendiente]
+    └── .github/workflows/             [Pendiente]
 ```
 
 La articulación entre los tres repositorios en desarrollo y producción se basa en tres pilares:
@@ -216,7 +219,7 @@ La articulación entre los tres repositorios en desarrollo y producción se basa
 Para erradicar la saturación sobre `ms-auth`, se descartan las llamadas síncronas de validación de tokens en cada petición HTTP entrante. En su lugar:
 
 * `ms-auth` firma los JWT utilizando su clave privada (RSA-256).
-* Los microservicios restantes (`ms-instituciones`, `ms-identidades`, `ms-estudiantes`, `ms-cuidadores`, `ms-retiros`, etc.) incorporan un módulo compartido (`shared/jwt_auth.py`) que valida la firma de manera local e instantánea en memoria utilizando la clave pública expuesta por variables de entorno o mediante un endpoint JWKS local.
+* Los microservicios restantes (`ms-instituciones`, `ms-identidades`, `ms-estudiantes`, `ms-cuidadores`, `ms-retiros`, etc.) incorporan un módulo compartido (`shared/jwt_auth.py`) que valida la firma de manera local e instantánea en memoria utilizando la clave pública montada como secreto/volumen de solo lectura (`JWT_PUBLIC_KEY_PATH`, sin versionar llaves en Git ni romper `.gitignore`) o inyectada por variable de entorno.
 * Esta validación descentralizada otorga autonomía total y una latencia de verificación cercana a $0\text{ ms}$.
 
 ### 4.3. Operación Ultra-Ligera de `ms-auditoria`
@@ -226,7 +229,8 @@ Al requerir una sola entidad relacional (`EventoAuditoria`), `ms-auditoria` no e
 * Se ejecuta como un microproceso asíncrono que consume continuamente la cola `audit.events` de RabbitMQ.
 * Cuando un microservicio ejecuta una acción relevante, emite un mensaje JSON al bus y continúa su ejecución de inmediato.
 * `ms-auditoria` toma el mensaje en segundo plano, extrae el último hash registrado y efectúa el cálculo criptográfico antes de persistir la fila.
-* Únicamente expone un endpoint REST protegido de solo-lectura (`GET /api/v1/auditoria/`) con paginación optimizada, reservado exclusivamente a usuarios con rol de Administrador del Sistema y Administrador Escolar (con vistas filtradas por alcance según RS-21).
+* **Objetivo RS-21:** exponer lectura paginada, con el Administrador Escolar limitado a su institución y el Administrador del Sistema limitado a eventos técnicos/globales.
+* **Estado implementado:** `AuditoriaListView` limita al Administrador Escolar a eventos `OPERATIVA` de su institución. `ADMIN_SISTEMA` solo consulta eventos `TECNICA` de cualquier institución y eventos globales (`institucion_id = 0`); las pruebas cubren ambos filtros.
 
 ### 4.4. Consolidación de Base de Datos para Desarrollo y Pruebas
 
@@ -306,13 +310,13 @@ Con este esquema, el motor unificado de SQL Server consume únicamente **$\sim 2
    * `ms-auditoria` consume el mensaje desde su cola, computa el hash SHA-256 encadenado y lo registra de forma inmutable en `db_auditoria`.
    * `ms-notificaciones` consume el mensaje para despachar una alerta push inmediata mediante Firebase Cloud Messaging al dispositivo del padre de familia, mientras que `ms-chat` gestiona en paralelo los eventos de mensajería y salas WSS en tiempo real de la institución.
 
-## 5. Plan de Despliegue Gratuito en Producción para Pruebas en Clase (Finales de Enero 2027)
+## 5. Propuesta de despliegue para pruebas en clase (finales de enero de 2027)
 
-Para garantizar que el sistema pueda someterse a pruebas concurrentes en vivo por parte de todos los estudiantes y docentes durante la sustentación de finales de enero de 2027 sin incurrir en costos económicos ni suspensiones repentinas, se ha diseñado un plan de infraestructura 100% gratuito basado en recursos de alta disponibilidad y activación cronometrada.
+Esta sección es una propuesta de planificación, no infraestructura desplegada ni una garantía de costo cero. Las cuotas, precios, disponibilidad regional y condiciones de los proveedores deben verificarse de nuevo antes de elegir o aprovisionar servicios.
 
 ### 5.1. El Problema del Límite de 30 Días y Estrategia de Activación Escalonada
 
-Muchos proveedores de nube comercial ofrecen créditos promocionales o pruebas gratuitas cuya validez caduca estrictamente a los 30 días calendario de su suscripción. Si una prueba de 30 días se activa hoy (7 de diciembre de 2026), los servicios asociados expirarán irreversiblemente alrededor del 6 de enero de 2027, semanas antes de las defensas orales y pruebas en clase previstas para finales de enero de 2027 (fecha estimada sujeta al calendario académico oficial).
+Algunos proveedores ofrecen créditos promocionales o pruebas con vigencia limitada. Como ejemplo fechado, una prueba de 30 días activada el 7 de diciembre de 2026 vencería alrededor del 6 de enero de 2027, antes de las pruebas en clase previstas para finales de enero de 2027 (fecha estimada, sujeta al calendario académico oficial). Esta fecha de ejemplo no representa la fecha actual de revisión.
 
 Para eludir este riesgo crítico de indisponibilidad prematura, el equipo adopta una estrategia técnica estricta basada en dos directrices:
 
@@ -359,7 +363,7 @@ Las cinco personas de **Desarrollo de Software Seguro** trabajan en el backend: 
 | **Claudio Peñaherrera** | **Desarrollo de Software Seguro** | [`retiro-backend-api`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api) | Responsable de `ms-identidades` (`db_identidades`, perfiles y membresías RBAC) y `ms-cuidadores` (`db_cuidadores`, autorizaciones y personas bloqueadas). |
 | **Génesis Vásconez** | **Desarrollo de Software Seguro** | [`retiro-backend-api`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api) | Responsable de `ms-chat` (`db_chat`, Django Channels, WebSockets WSS, salas y presencia). El alcance incluye separar y portar a este servicio la funcionalidad de chat que actualmente está dentro de `ms-notificaciones`; no modifica el alcance de Eve en notificaciones. |
 | **Christian Puchaicela** | **Aplicaciones Web Avanzadas** | [`retiro-admin-web`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-admin-web) | Responsable de las pantallas web administrativas para el Administrador del Sistema y el Administrador Escolar, en Vue.js 3, Vite, Pinia y Vue Router. Integra APIs mediante contratos publicados por backend. |
-| **Esteban** | **Aplicaciones Web Avanzadas** | [`retiro-mobile-app`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-mobile-app) | Responsable de las pantallas y flujos móviles para Padres y Guardias en Flutter, incluido el escaneo de QR y el consumo de APIs/WSS definidos por backend. |
+| **Esteban** | **Aplicaciones Web Avanzadas** | [`retiro-mobile-app`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-mobile-app) | Responsable de los flujos móviles previstos para Padres, Guardias y Cuidadores Fijos en Flutter, incluido el escaneo de QR y el consumo de APIs/WSS definidos por backend. El issue padre móvil #1 y el roadmap contemplan ese alcance. |
 
 ### 6.1. Responsabilidades transversales y coordinación
 
@@ -367,22 +371,22 @@ Las cinco personas de **Desarrollo de Software Seguro** trabajan en el backend: 
 * **Infraestructura backend:** se coordina entre las cinco personas de Desarrollo de Software Seguro; las decisiones de Compose, SQL Server, Redis, RabbitMQ, MinIO, Caddy y CI/CD se documentan y revisan como trabajo compartido en `retiro-backend-api`, no se asignan como sustituto del trabajo de servicios.
 * **Bases de datos y APIs:** la persona responsable de cada microservicio define su esquema, migraciones, endpoints y pruebas; las referencias a otras bases son por ID y se validan mediante APIs/eventos.
 * **Contratos:** cualquier cambio de JWT, eventos RabbitMQ o contratos OpenAPI se revisa con los servicios y clientes afectados antes de integrarlo.
-* **Límite entre notificaciones y chat:** `ms-notificaciones` conserva la propiedad de `Notificacion` y el despacho push. `ms-chat` es propietario de `SalaChat`, `SalaParticipante`, `MensajeChat`, WebSockets de chat y presencia. La extracción del chat desde el código existente debe coordinarse entre Eve y Génesis.
+* **Límite entre notificaciones y chat:** `ms-notificaciones` conserva la propiedad de `Notificacion`, `DispositivoFCM` y el despacho push. `ms-chat` es propietario de `SalaChat`, `SalaParticipante`, `MensajeChat`, `LecturaMensajeChat`, WebSockets de chat y presencia. La extracción del chat desde el código existente debe coordinarse entre Eve y Génesis.
 * **Alcance de esta distribución:** asignar responsables no significa que los nueve microservicios ya estén creados. La implementación se hará en issues por servicio; este documento fija propiedad y coordinación.
 
 ## 7. Plan de trabajo en GitHub e integración de los tres repositorios
 
 ### 7.1. Estado observado en GitHub
 
-Revisión de los repositorios públicos de `SW-SEGURO-APP-PRETIRO` en sus ramas `main`, issues, pull requests y workflows de Actions, el 9 de diciembre de 2026 (hora local):
+Revisión de los repositorios públicos de `SW-SEGURO-APP-PRETIRO` en sus ramas `main`, issues, pull requests y workflows de Actions, el 11 de diciembre de 2026 (hora local):
 
 | Repositorio | Estado observado | Trabajo abierto observado |
 |---|---|---|
-| [`retiro-backend-api`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api) | Contiene el monolito y los servicios iniciales `ms-auditoria` y `ms-notificaciones`; la documentación de esos servicios indica que aún falta incorporarlos al Compose raíz. Los cambios de auditoría, notificaciones y utilidades compartidas llegaron a `main` mediante PRs. | Cinco issues abiertos para servicios backend: [#5 ms-chat](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/5), [#6 ms-auth y ms-retiros](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/6), [#7 ms-auditoria y ms-notificaciones](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/7), [#8 ms-instituciones y ms-estudiantes](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/8) y [#9 ms-identidades y ms-cuidadores](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/9). |
-| [`retiro-admin-web`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-admin-web) | En `main` solo se encontró un README inicial; no hay todavía una aplicación Vue ni un workflow publicado. | [#1 SPA administrativa Vue 3](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-admin-web/issues/1). |
-| [`retiro-mobile-app`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-mobile-app) | En `main` solo se encontró un README inicial; no hay todavía una aplicación Flutter ni un workflow publicado. | [#1 aplicación móvil Flutter](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-mobile-app/issues/1). |
+| [`retiro-backend-api`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api) | `main` contiene `ms-auditoria` y `ms-notificaciones`; conserva `src/apps/`, `src/config/` y `src/shared/` temporalmente como referencia de migración, pero no las pantallas heredadas (`src/templates/`, `src/static/`) ni el arranque del monolito en la raíz. El Compose levanta dependencias compartidas, no los microservicios; las rutas reales del Gateway y `sql-init/` siguen pendientes. | Cinco issues abiertos para servicios backend: [#5 ms-chat](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/5), [#6 ms-auth y ms-retiros](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/6), [#7 ms-auditoria y ms-notificaciones](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/7), [#8 ms-instituciones y ms-estudiantes](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/8) y [#9 ms-identidades y ms-cuidadores](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/9). |
+| [`retiro-admin-web`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-admin-web) | `main` contiene README y planificación; todavía no hay código de la SPA ni workflow de Actions. | [#1 SPA administrativa Vue 3](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-admin-web/issues/1), abierto. |
+| [`retiro-mobile-app`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-mobile-app) | `main` contiene README y planificación; todavía no hay código Flutter ni workflow de Actions. El issue #1 y el roadmap incluyen Padres, Guardias y Cuidador Fijo. | [#1 aplicación móvil Flutter](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-mobile-app/issues/1), abierto. |
 
-En la revisión no aparecieron workflows de GitHub Actions en ninguno de los tres repositorios ni pull requests abiertos. Por tanto, las rutas de CI/CD descritas en otras secciones son objetivos, no automatizaciones que ya estén operativas. La lista anterior es una fotografía del estado observado; debe revisarse antes de convertirla en fechas o compromisos de entrega.
+En la revisión no aparecieron workflows de GitHub Actions ni pull requests abiertos en ninguno de los tres repositorios. Por tanto, las rutas de CI/CD descritas en otras secciones son objetivos, no automatizaciones ya operativas. No se pudo verificar el estado del GitHub Project por falta de permisos de lectura; su existencia/configuración queda sin confirmar. La tabla es una fotografía al 11 de diciembre y debe revisarse antes de convertirla en fechas o compromisos de entrega.
 
 ### 7.2. Cómo organizar el trabajo en GitHub
 
