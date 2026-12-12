@@ -59,8 +59,12 @@ SPECTACULAR_SETTINGS = {
     "TITLE": f"Retiro Escolar Seguro · {SERVICE_NAME}",
 }
 
-with open(env("JWT_PUBLIC_KEY_PATH")) as _f:
-    JWT_PUBLIC_KEY = _f.read()
+_jwt_public_key_path = env("JWT_PUBLIC_KEY_PATH", default="")
+if _jwt_public_key_path:
+    with open(_jwt_public_key_path, encoding="utf-8") as _f:
+        JWT_PUBLIC_KEY = _f.read()
+else:
+    JWT_PUBLIC_KEY = env("JWT_PUBLIC_KEY").replace("\\n", "\n")
 
 REDIS_URL = env("REDIS_URL")
 RABBITMQ_URL = env("RABBITMQ_URL")

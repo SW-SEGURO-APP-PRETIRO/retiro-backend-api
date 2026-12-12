@@ -29,3 +29,23 @@ def test_institucion_id_no_numerico_devuelve_400_en_vez_de_explotar():
     assert valor is None
     assert error is not None
     assert error.status_code == 400
+
+
+def test_admin_sistema_recibe_403_en_endpoints_de_chat():
+    from rest_framework.test import force_authenticate
+
+    from core.views import SalaChatListCreateView, UsuariosConectadosView
+
+    class _Admin:
+        is_authenticated = True
+        id = "9"
+        rol = "ADMIN_SISTEMA"
+        institucion_id = None
+
+    req_salas = _factory.get("/api/v1/chat/salas/")
+    force_authenticate(req_salas, user=_Admin())
+    assert SalaChatListCreateView.as_view()(req_salas).status_code == 403
+
+    req_conectados = _factory.get("/api/v1/chat/conectados/?institucion_id=4")
+    force_authenticate(req_conectados, user=_Admin())
+    assert UsuariosConectadosView.as_view()(req_conectados).status_code == 403

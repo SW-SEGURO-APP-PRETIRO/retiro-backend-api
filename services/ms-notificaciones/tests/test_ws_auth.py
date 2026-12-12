@@ -52,6 +52,16 @@ async def test_token_sin_claims_obligatorios_no_autentica():
 async def test_token_con_rol_o_institucion_invalidos_no_autentica():
     assert await _usuario_desde_token(_token(rol=["ADMIN_SISTEMA"])) is None
     assert await _usuario_desde_token(_token(institucion_id="4")) is None
+    assert await _usuario_desde_token(_token(perfil_id="45")) is None
+
+
+@pytest.mark.asyncio
+async def test_token_con_perfil_id_propaga_identidad(monkeypatch):
+    monkeypatch.setattr(ws_auth, "_jti_revocado", lambda jti: False)
+    usuario = await _usuario_desde_token(_token(perfil_id=45))
+    assert usuario is not None
+    assert usuario.usuario_id == "1"
+    assert usuario.perfil_id == 45
 
 
 @pytest.mark.asyncio

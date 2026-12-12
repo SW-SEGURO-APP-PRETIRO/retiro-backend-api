@@ -62,6 +62,10 @@ def _usuario_desde_token(token: str | None) -> Usuario | None:
     elif not isinstance(institucion_id, int) or isinstance(institucion_id, bool):
         return None
 
+    perfil_id = claims.get("perfil_id")
+    if perfil_id is not None and (not isinstance(perfil_id, int) or isinstance(perfil_id, bool)):
+        return None
+
     if not claims["jti"] or _jti_revocado(claims["jti"]):
         return None
     return Usuario(claims)

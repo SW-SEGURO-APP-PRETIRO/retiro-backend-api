@@ -183,6 +183,20 @@ async def test_mensaje_de_sala_general_no_llega_a_otra_institucion():
 
 
 @pytest.mark.asyncio
+async def test_admin_sistema_no_recibe_chat_ni_presencia_escolar():
+    comunicador, _ = await _conectar(_UsuarioFalso(id=9, rol="ADMIN_SISTEMA", institucion_id=None))
+    try:
+        comunicador_escolar, _ = await _conectar(_UsuarioFalso(id=2, rol="PADRE", institucion_id=4))
+        try:
+            await _enviar_mensaje(_UsuarioFalso(id=2, institucion_id=4), institucion_id=4, contenido="Hola colegio")
+            assert await comunicador.receive_nothing(timeout=0.2)
+        finally:
+            await comunicador_escolar.disconnect()
+    finally:
+        await comunicador.disconnect()
+
+
+@pytest.mark.asyncio
 async def test_chat_leer_avisa_el_estado_de_entrega_a_la_sala():
     """Estado de entrega (documento de arquitectura 3.4): marcar "chat.leer" por
     WebSocket avisa en vivo a los demás de la sala."""

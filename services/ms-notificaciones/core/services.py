@@ -215,17 +215,12 @@ def _asegurar_sala_general(institucion_id) -> SalaChat:
 
 
 def listar_salas_de(user, institucion_id=None):
-    """Salas Generales visibles para el usuario (HU-27/HU-28 dependen de esto para el chat).
+    """Salas Generales visibles para el usuario (HU-27/HU-28).
 
-    ADMIN_SISTEMA: si pasa `institucion_id`, la crea/devuelve; si no, devuelve las que ya
-    existen (no se enumeran todas las instituciones: ms-notificaciones no tiene ese catálogo).
-    Los demás: solo la General de su propia institución.
+    Aislamiento estricto: ADMIN_SISTEMA es global y no accede a chats operativos de colegios.
+    Los roles escolares solo acceden a la sala General de su propia institución.
     """
-    if user.rol == ADMIN_SISTEMA:
-        if institucion_id:
-            return [_asegurar_sala_general(institucion_id)]
-        return list(SalaChat.objects.filter(tipo=SalaChat.Tipo.GENERAL).order_by("institucion_id", "id"))
-    if not user.institucion_id:
+    if user.rol == ADMIN_SISTEMA or not user.institucion_id:
         return []
     return [_asegurar_sala_general(user.institucion_id)]
 
@@ -246,19 +241,20 @@ def adjuntar_ultimo_mensaje(salas: list[SalaChat]) -> None:
 
 
 def usuario_puede_acceder_sala(user, sala) -> bool:
+    if user.rol == ADMIN_SISTEMA:
+        return False
     if sala.tipo == SalaChat.Tipo.GENERAL:
-        if user.rol == ADMIN_SISTEMA:
-            return True
         return bool(user.institucion_id and sala.institucion_id == user.institucion_id)
     return SalaParticipante.objects.filter(sala=sala, usuario_id=user.id).exists()
 
 
 def crear_o_obtener_sala_privada(user, destinatario_id, nombre="", institucion_id=None) -> SalaChat:
+    if user.rol == ADMIN_SISTEMA or not user.institucion_id:
+        raise PermissionError("El Administrador del Sistema no participa en chats escolares.")
     if destinatario_id == user.id:
         raise ValueError("No puedes iniciar una conversación privada contigo mismo.")
 
-    inst_id = institucion_id if user.rol == ADMIN_SISTEMA else user.institucion_id
-    inst_id = GLOBAL if inst_id is None else inst_id
+    inst_id = user.institucion_id
 
     mis_salas = set(SalaParticipante.objects.filter(usuario_id=user.id).values_list("sala_id", flat=True))
     sus_salas = set(SalaParticipante.objects.filter(usuario_id=destinatario_id).values_list("sala_id", flat=True))
@@ -283,6 +279,8 @@ def listar_contactos_chat(user) -> list[int]:
     Sin acceso a la tabla Usuario no hay nombres/roles que mostrar aquí: el frontend ya
     tiene el directorio de usuarios publicado por backend y resuelve esos ids a nombres.
     """
+    if user.rol == ADMIN_SISTEMA:
+        return []
     mis_salas = SalaParticipante.objects.filter(usuario_id=user.id).values_list("sala_id", flat=True)
     ids = (
         SalaParticipante.objects.filter(sala_id__in=mis_salas)
@@ -294,17 +292,21 @@ def listar_contactos_chat(user) -> list[int]:
 
 
 def _resolver_sala(user, sala_id=None, institucion_id=None) -> SalaChat | None:
+    if user.rol == ADMIN_SISTEMA:
+        return None
     if sala_id is not None:
         return SalaChat.objects.filter(pk=sala_id).first()
-    inst_id = institucion_id if user.rol == ADMIN_SISTEMA else user.institucion_id
+    inst_id = user.institucion_id
     if not inst_id:
         return None
     return SalaChat.objects.filter(institucion_id=inst_id, tipo=SalaChat.Tipo.GENERAL).first()
 
 
 def listar_mensajes_sala(user, sala_id=None, institucion_id=None, limite=100):
+    if user.rol == ADMIN_SISTEMA:
+        raise LookupError("La sala no existe o no tienes acceso.")
     if sala_id is None:
-        inst_id = institucion_id if user.rol == ADMIN_SISTEMA else user.institucion_id
+        inst_id = user.institucion_id
         sala = _asegurar_sala_general(inst_id) if inst_id else None
     else:
         sala = _resolver_sala(user, sala_id=sala_id)
@@ -319,8 +321,10 @@ def listar_mensajes_sala(user, sala_id=None, institucion_id=None, limite=100):
 
 
 def enviar_mensaje_sala(user, sala_id=None, institucion_id=None, contenido="") -> MensajeChat:
+    if user.rol == ADMIN_SISTEMA:
+        raise LookupError("La sala no existe o no tienes acceso.")
     if sala_id is None:
-        inst_id = institucion_id if user.rol == ADMIN_SISTEMA else user.institucion_id
+        inst_id = user.institucion_id
         if not inst_id:
             raise LookupError("No se especificó una institución para la sala general.")
         sala = _asegurar_sala_general(inst_id)
@@ -410,11 +414,11 @@ def emitir_lectura_mensaje_sync(mensaje: MensajeChat, usuario_id) -> None:
 def _destinos_mensaje_chat(sala) -> list[str]:
     """A quién avisarle en vivo: evita depender de la tabla Usuario (que no existe aquí).
 
-    Sala GENERAL: todos los conectados de la institución (ya están en `grupo_presencia`)
-    más los ADMIN_SISTEMA. Sala PRIVADA: solo sus participantes (`grupo_usuario`).
+    Sala GENERAL: solo los conectados de la institución (aislamiento estricto;
+    ADMIN_SISTEMA no recibe mensajes de chats escolares). Sala PRIVADA: solo sus participantes.
     """
     if sala.tipo == SalaChat.Tipo.GENERAL:
-        return [grupo_presencia(sala.institucion_id), GRUPO_ADMIN_SISTEMA]
+        return [grupo_presencia(sala.institucion_id)]
     participantes = SalaParticipante.objects.filter(sala=sala).values_list("usuario_id", flat=True)
     return [grupo_usuario(uid) for uid in participantes]
 
@@ -453,10 +457,9 @@ def usuarios_conectados(user, institucion_id=None):
     import redis
     from django.conf import settings
 
-    if user.rol != ADMIN_SISTEMA:
-        institucion_id = user.institucion_id
-    if not institucion_id:
+    if user.rol == ADMIN_SISTEMA or not user.institucion_id:
         return True, []
+    institucion_id = user.institucion_id
     try:
         cliente = redis.Redis.from_url(
             settings.REDIS_URL, decode_responses=True, socket_timeout=2, socket_connect_timeout=2

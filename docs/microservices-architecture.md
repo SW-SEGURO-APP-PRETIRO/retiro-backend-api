@@ -36,9 +36,9 @@ La nueva arquitectura se rige bajo principios formales de diseño de software y 
 | **Observabilidad y Salud** | Prometheus + Grafana + Endpoints `/health` | Elastic Stack (ELK) / Datadog | Recolección de métricas de telemetría operativa, paneles visuales de rendimiento y bitácoras estructuradas. | Integración con *django-prometheus* (monitoreo de latencia y tasas de error HTTP), tableros Grafana, logs estructurados JSON sanitizados sin credenciales (`FAU_GEN.1`). |
 | **Contenerización y CI/CD** | Docker Compose + GitHub Actions | Podman + GitLab CI | Empaquetamiento desacoplado en contenedores y automatización de pruebas y compilación continua. | Un Dockerfile optimizado por microservicio, pipeline automatizado de validación con *pytest*, linters de seguridad (*bandit*) y compilación de imágenes para despliegue Cloud. |
 
-## 3. Arquitectura de los 9 Microservicios y Distribución de las 21 Tablas
+## 3. Arquitectura de los 9 Microservicios y Distribución de las 23 Tablas
 
-El modelo relacional global está compuesto por **21 tablas**, distribuidas en nueve microservicios por responsabilidad de dominio. El número de tablas por servicio no es un criterio de diseño ni una cuota. Las transacciones ACID solo abarcan datos propiedad de un mismo servicio.
+El modelo relacional global está compuesto por **23 tablas**, distribuidas en nueve microservicios por responsabilidad de dominio. El número de tablas por servicio no es un criterio de diseño ni una cuota. Las transacciones ACID solo abarcan datos propiedad de un mismo servicio.
 
 ```text
 +---------------------------------------------------------------------------------------------------------------------------------------------------+
@@ -49,7 +49,7 @@ El modelo relacional global está compuesto por **21 tablas**, distribuidas en n
 +--------------+  +-----------------+  +--------------+  +--------------+  +---------------+  +--------------+  +-----------------+  +--------+  +---------+
 |   ms-auth    |  |ms-instituciones |  |ms-identidades|  |ms-estudiantes|  | ms-cuidadores |  |  ms-retiros  |  |ms-notificaciones|  |ms-chat |  |ms-audit.|
 |   db_auth    |  |db_instituciones |  |db_identidades|  |db_estudiantes|  | db_cuidadores |  |  db_retiros  |  |db_notificaciones|  |db_chat |  |db_audit |
-|   2 Tablas   |  |    3 Tablas     |  |   2 Tablas   |  |   2 Tablas   |  |   3 Tablas    |  |   4 Tablas   |  |     1 Tabla     |  |3 Tablas|  | 1 Tabla |
+|   2 Tablas   |  |    3 Tablas     |  |   2 Tablas   |  |   2 Tablas   |  |   3 Tablas    |  |   4 Tablas   |  |    2 Tablas     |  |4 Tablas|  | 1 Tabla |
 +--------------+  +-----------------+  +--------------+  +--------------+  +---------------+  +--------------+  +-----------------+  +--------+  +---------+
        |                                                                                             |                   ^               ^          ^
        |                                                                                             +--[ RabbitMQ ]-----+---------------+----------+
@@ -64,7 +64,7 @@ El modelo relacional global está compuesto por **21 tablas**, distribuidas en n
   2. `TokenRecuperacion`: Token criptográfico unívoco, `usuario_id`, vigencia temporal, estado de utilización.
 * **Responsabilidades de Seguridad y Reglas de Negocio:**
   * **RS-01:** Derivación robusta de contraseñas utilizando el algoritmo Argon2id (`FCS_COP.1`) con parámetros de memoria y costo computacional ajustados contra ataques de fuerza bruta.
-  * **RS-02:** Detección de anomalías de ingreso y bloqueo temporal/definitivo tras 5 intentos fallidos consecutivos de autenticación.
+  * **RS-02:** Detección de anomalías de ingreso y bloqueo temporal de 15 minutos (o definitivo por administración) tras **3 intentos fallidos consecutivos** de autenticación (`FIA_AFL.1`).
   * **RS-03:** Factor Doble de Autenticación (2FA) obligatorio basado en algoritmos TOTP (RFC 6238).
   * **RS-07:** Generación y validación de tokens de recuperación de credenciales de un solo uso (*Single-Use Tokens*) con expiración de 15 minutos e invalidación inmediata tras consumo.
   * Emisión de tokens JSON Web Tokens (JWT) firmados asimétricamente (algoritmo RS256 con clave privada) para autorización stateless en el resto del ecosistema.
@@ -129,8 +129,9 @@ El modelo relacional global está compuesto por **21 tablas**, distribuidas en n
 ### 3.7. MS 7: `ms-notificaciones` (Servicio de Alertas y Notificaciones Push)
 
 * **Base de Datos Asignada:** `db_notificaciones` (Usuario de BD: `usr_notificaciones`)
-* **Tablas (1):**
+* **Tablas (2):**
   1. `Notificacion`: Histórico de alertas emitidas (tipo, título, cuerpo sanitizado, fecha y estado de lectura).
+  2. `DispositivoFCM`: Tokens de Firebase Cloud Messaging registrados por `usuario_id` para despacho push móvil.
 * **Responsabilidades de Seguridad y Reglas de Negocio:**
   * Consumo asíncrono de eventos de dominio desde RabbitMQ (`retiro.confirmado`, `pase.emitido`, alertas de seguridad) para generar alertas persistentes y despachar notificaciones Push hacia Firebase Cloud Messaging (FCM).
   * **FDP_ETC.2:** Las cargas útiles de notificaciones enviadas a plataformas externas (FCM/APNs) contienen únicamente descriptores de alerta generales, sin nombres, identificadores personales ni detalles sensibles de los menores.
@@ -139,13 +140,14 @@ El modelo relacional global está compuesto por **21 tablas**, distribuidas en n
 ### 3.8. MS 8: `ms-chat` (Servicio de Mensajería Institucional en Tiempo Real)
 
 * **Base de Datos Asignada:** `db_chat` (Usuario de BD: `usr_chat`)
-* **Tablas (3):**
-  1. `SalaChat`: Sala de mensajería bidireccional vinculada a una institución o evento de entrega.
-  2. `SalaParticipante`: Miembros asignados a una sala de chat con control de presencia.
-  3. `MensajeChat`: Carga útil del mensaje, emisor, estampa de tiempo y estado de entrega.
+* **Tablas (4):**
+  1. `SalaChat`: Sala de mensajería bidireccional vinculada a una institución o conversación privada.
+  2. `SalaParticipante`: Miembros asignados a una sala de chat.
+  3. `MensajeChat`: Carga útil del mensaje, emisor, estampa de tiempo y retención controlada (90 días).
+  4. `LecturaMensajeChat`: Confirmación de lectura por participante (`mensaje_id`, `usuario_id`, `leido_en`).
 * **Responsabilidades de Seguridad y Reglas de Negocio:**
-  * Canal de comunicación full-duplex sobre WebSockets seguros (WSS) ejecutado sobre servidor ASGI (*Django Channels / Daphne*), autenticado mediante JWT RS256 en el handshake y respaldado por Redis Pub/Sub.
-  * Persistencia transaccional de mensajería con sanitización de entrada contra XSS y política de retención controlada.
+  * Canal de comunicación full-duplex sobre WebSockets seguros (WSS) ejecutado sobre servidor ASGI (*Django Channels / Daphne*), autenticado mediante JWT RS256 en el primer mensaje de aplicación y respaldado por Redis Pub/Sub.
+  * Persistencia transaccional de mensajería con sanitización de entrada contra XSS y política de retención controlada. El `ADMIN_SISTEMA` no accede a chats operativos escolares.
 
 ### 3.9. MS 9: `ms-auditoria` (Servicio de Bitácora Inmutable y No Repudio)
 
@@ -153,10 +155,10 @@ El modelo relacional global está compuesto por **21 tablas**, distribuidas en n
 * **Tablas (1):**
   1. `EventoAuditoria`: Identificador autoincremental secuencial estricto, estampa de tiempo UTC, `usuario_id` actuante, IP de origen, tipo de evento, detalle técnico en formato JSON, `hash_anterior` (SHA-256) y `hash_propio` (SHA-256).
 * **Responsabilidades de Seguridad y Reglas de Negocio:**
-  * **RS-19, RS-20, RS-21:** Implementación de una bitácora inmutable de solo-adición (*Append-Only*). Cada nuevo registro computa su propio hash criptográfico SHA-256 incluyendo dentro de la función de resumen el hash del registro precedente:
+* **RS-19, RS-20, RS-21:** Implementación de una bitácora inmutable de solo-adición (*Append-Only*). Cada nuevo registro computa su propio hash criptográfico SHA-256 usando `(institucion_id, secuencia)` antes del `INSERT` (para no requerir `UPDATE` posterior) e incluyendo el hash del registro precedente:
 
 $$
-\text{hash\_propio} = \text{SHA256}(\text{id} + \text{timestamp} + \text{usuario\_id} + \text{evento} + \text{payload} + \text{hash\_anterior})
+\text{hash\_propio} = \text{SHA256}(\text{institucion\_id} + \text{secuencia} + \text{fecha.isoformat()} + \text{actor\_id} + \text{tipo} + \text{detalle\_json} + \text{hash\_anterior})
 $$
 
   * Garantía de integridad referencial criptográfica (Blockchain liviano/Hash-chain): cualquier alteración manual de filas históricas invalida toda la cadena posterior, evidenciando intentos de alteración interna.
@@ -216,7 +218,7 @@ La articulación entre los tres repositorios en desarrollo y producción se basa
 Para erradicar la saturación sobre `ms-auth`, se descartan las llamadas síncronas de validación de tokens en cada petición HTTP entrante. En su lugar:
 
 * `ms-auth` firma los JWT utilizando su clave privada (RSA-256).
-* Los microservicios restantes (`ms-instituciones`, `ms-identidades`, `ms-estudiantes`, `ms-cuidadores`, `ms-retiros`, etc.) incorporan un módulo compartido (`shared/jwt_auth.py`) que valida la firma de manera local e instantánea en memoria utilizando la clave pública expuesta por variables de entorno o mediante un endpoint JWKS local.
+* Los microservicios restantes (`ms-instituciones`, `ms-identidades`, `ms-estudiantes`, `ms-cuidadores`, `ms-retiros`, etc.) incorporan un módulo compartido (`shared/jwt_auth.py`) que valida la firma de manera local e instantánea en memoria utilizando la clave pública montada como secreto/volumen de solo lectura (`JWT_PUBLIC_KEY_PATH`, sin versionar llaves en Git ni romper `.gitignore`) o inyectada por variable de entorno.
 * Esta validación descentralizada otorga autonomía total y una latencia de verificación cercana a $0\text{ ms}$.
 
 ### 4.3. Operación Ultra-Ligera de `ms-auditoria`
@@ -368,7 +370,7 @@ Las cinco personas de **Desarrollo de Software Seguro** trabajan en el backend: 
 * **Infraestructura backend:** se coordina entre las cinco personas de Desarrollo de Software Seguro; las decisiones de Compose, SQL Server, Redis, RabbitMQ, MinIO, Caddy y CI/CD se documentan y revisan como trabajo compartido en `retiro-backend-api`, no se asignan como sustituto del trabajo de servicios.
 * **Bases de datos y APIs:** la persona responsable de cada microservicio define su esquema, migraciones, endpoints y pruebas; las referencias a otras bases son por ID y se validan mediante APIs/eventos.
 * **Contratos:** cualquier cambio de JWT, eventos RabbitMQ o contratos OpenAPI se revisa con los servicios y clientes afectados antes de integrarlo.
-* **Límite entre notificaciones y chat:** `ms-notificaciones` conserva la propiedad de `Notificacion` y el despacho push. `ms-chat` es propietario de `SalaChat`, `SalaParticipante`, `MensajeChat`, WebSockets de chat y presencia. La extracción del chat desde el código existente debe coordinarse entre Eve y Génesis.
+* **Límite entre notificaciones y chat:** `ms-notificaciones` conserva la propiedad de `Notificacion`, `DispositivoFCM` y el despacho push. `ms-chat` es propietario de `SalaChat`, `SalaParticipante`, `MensajeChat`, `LecturaMensajeChat`, WebSockets de chat y presencia. La extracción del chat desde el código existente debe coordinarse entre Eve y Génesis.
 * **Alcance de esta distribución:** asignar responsables no significa que los nueve microservicios ya estén creados. La implementación se hará en issues por servicio; este documento fija propiedad y coordinación.
 
 ## 7. Plan de trabajo en GitHub e integración de los tres repositorios

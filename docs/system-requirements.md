@@ -34,7 +34,7 @@ Desarrollar un ecosistema web y móvil distribuido en microservicios que permita
 
 ## 2. Evolución de la Arquitectura del Sistema (2do Bimestre)
 
-El sistema evoluciona de un monolito modular a una arquitectura distribuida de **9 microservicios autónomos** y **21 tablas** en **9 bases de datos lógicas aisladas** (*Database-per-Service*):
+El sistema evoluciona de un monolito modular a una arquitectura distribuida de **9 microservicios autónomos** y **23 tablas** en **9 bases de datos lógicas aisladas** (*Database-per-Service*):
 
 * **Aplicativo Móvil Nativo (`retiro-mobile-app` - Flutter / Dart):** Para Padres, Guardias y Cuidadores Fijos. Implementa bloqueo físico de capturas de pantalla (`FLAG_SECURE` / `flutter_windowmanager`), escaneo instantáneo de códigos QR (`mobile_scanner`), notificaciones push (FCM) y comunicación en tiempo real (`web_socket_channel` sobre `wss://`).
 * **Aplicativo Web Administrativo (`retiro-admin-web` - Vue.js 3 + Vite + Pinia):** Single Page Application (SPA) desacoplada para el **Administrador del Sistema** y el **Administrador Escolar**, enfocada en gestión institucional, asignaciones, aprobación de cuidadores, chat y revisión de bitácoras inmutables.
@@ -82,7 +82,7 @@ El sistema evoluciona de un monolito modular a una arquitectura distribuida de *
 
 ### 4.2. Identidad y Acceso (FIA)
 
-* **FIA_AFL.1:** Bloqueo automático de cuentas tras intentos fallidos consecutivos de inicio de sesión (`RS-02`) y limitación de tasa (*rate limiting*) en el gateway Caddy.
+* **FIA_AFL.1:** Bloqueo temporal automático de cuentas (15 minutos) tras **3 intentos fallidos consecutivos** de inicio de sesión (`RS-02`) y limitación de tasa (*rate limiting*) en el gateway Caddy.
 * **FIA_ATD.1:** Separación estricta entre credenciales de acceso (`Usuario` en `db_auth`), identidad civil (`PerfilPersona` en `db_identidades`) y rol institucional (`MembresiaInstitucion`).
 * **FIA_SOS.1:** Validación estricta de complejidad de contraseñas (mínimo 10 caracteres, entropía verificada y almacenamiento irreversible con Argon2id).
 * **FIA_UAU.2:** Todo acceso exige autenticación previa; la firma RS256 del JWT se verifica localmente en cada microservicio mediante `shared/jwt_auth.py`.
@@ -90,7 +90,7 @@ El sistema evoluciona de un monolito modular a una arquitectura distribuida de *
 * **FIA_UAU.5:** Segundo factor de autenticación (**2FA TOTP**, RFC 6238) obligatorio (`RS-03`).
 * **FIA_UAU.6:** Reautenticación forzada (contraseña y código TOTP) para operaciones sensibles como autorizar o revocar cuidadores.
 * **FIA_UAU.7:** Respuestas genéricas e idénticas ante fallos de autenticación para evitar enumeración de usuarios.
-* **FIA_USB.1:** Vinculación estricta del sujeto autenticado mediante los *claims* verificados del JWT RS256 (`usuario_id`, `perfil_id`, `institucion_id`, `rol`), ignorando identificadores arbitrarios enviados en el cuerpo de la petición.
+* **FIA_USB.1:** Vinculación estricta del sujeto autenticado mediante los *claims* verificados del JWT RS256 (`sub` como `usuario_id`, `perfil_id`, `institucion_id`, `rol`), ignorando identificadores arbitrarios enviados en el cuerpo de la petición.
 
 ### 4.3. Protección de Datos (FDP)
 
@@ -107,7 +107,7 @@ El sistema evoluciona de un monolito modular a una arquitectura distribuida de *
 * **FMT_MSA.2:** Validación estricta de esquemas y reglas de negocio mediante serializadores DRF (rechazo de fechas pasadas, puertas inactivas o personas en `PersonaBloqueada`).
 * **FMT_MSA.3:** Principio de denegación por defecto: toda institución postulante y la cuenta de su Administrador Escolar permanecen pendientes hasta aprobación explícita del Administrador del Sistema. Al aprobarse, se activa la cuenta con las credenciales definidas en el formulario. La cuenta de un cuidador fijo se crea tras la aprobación de su autorización y recibe una contraseña temporal de cambio obligatorio; los cuidadores temporales no tienen cuenta.
 * **FMT_MTD.1 / FMT_MTD.2:** Imposición en backend del límite de 5 autorizaciones aprobadas y vigentes por estudiante (`RS-26`); las solicitudes pendientes no ocupan cupo. Se restringe el acceso directo a bases de datos entre servicios.
-* **FMT_REV.1:** La revocación afecta solo la autorización del estudiante seleccionado. Si estaba incluida en un QR grupal activo, se invalida ese QR completo y se emite uno nuevo solo para los hermanos que sigan autorizados. El Administrador Escolar también puede bloquear cuentas; en ese caso se invalidan sus pases activos.
+* **FMT_REV.1:** La revocación afecta solo la autorización del estudiante seleccionado. Si estaba incluida en un QR grupal activo, se invalida ese QR completo y se emite uno nuevo solo para los hermanos que sigan autorizados. El Administrador del Sistema puede bloquear cuentas globales en `ms-auth` (revocando sus `jti` en Redis e invalidando sus pases); el Administrador Escolar puede desactivar membresías institucionales (`MembresiaInstitucion`) dentro de su propio plantel y revocar autorizaciones, lo que también invalida los pases activos asociados.
 * **FMT_SAE.1:** El QR estático temporal vence a la hora de salida programada más 20 minutos. El QR dinámico fijo vence a los 20 minutos o al llegar a ese límite de salida, lo que ocurra primero; rota cada 30 segundos. Todo QR se consume con el primer escaneo válido.
 * **FMT_SMF.1 / FMT_SMR.1:** Definición cerrada de los cinco roles con cuenta (Administrador del Sistema, Administrador Escolar, Guardia, Padre, Cuidador Fijo) sin funciones ocultas.
 
@@ -120,7 +120,7 @@ El sistema evoluciona de un monolito modular a una arquitectura distribuida de *
 
 ---
 
-## 5. Microservicios del Sistema (9 Servicios y 21 Tablas)
+## 5. Microservicios del Sistema (9 Servicios y 23 Tablas)
 
 | Microservicio | Base de Datos | Tablas | Responsabilidad Principal |
 | :--- | :--- | :--- | :--- |
@@ -130,8 +130,8 @@ El sistema evoluciona de un monolito modular a una arquitectura distribuida de *
 | **`ms-estudiantes`** | `db_estudiantes` | `Estudiante`, `RelacionPadreEstudiante` (2) | Padrón estudiantil, fotografías en MinIO/S3 (`foto_key`) y vínculos legales de patria potestad/custodia. |
 | **`ms-cuidadores`** | `db_cuidadores` | `Cuidador`, `AutorizacionCuidador`, `PersonaBloqueada` (3) | Registro de cuidadores fijos y temporales (sin duplicar perfil ni correo), firmas HMAC-SHA256, límite de 5 autorizaciones vigentes por estudiante y listas de bloqueo. |
 | **`ms-retiros`** | `db_retiros` | `SesionSalida`, `PaseQR`, `PaseEstudiante`, `Retiro` (4) | Emisión/validación de pases QR (30s en Redis), retiros grupales de hermanos, captura de evidencia cifrada con Fernet y registro atómico ACID. |
-| **`ms-notificaciones`** | `db_notificaciones` | `Notificacion` (1) | Consumidor RabbitMQ de eventos de dominio, historial de alertas y despacho Push sanitizado vía FCM (`FDP_ETC.2`). |
-| **`ms-chat`** | `db_chat` | `SalaChat`, `SalaParticipante`, `MensajeChat` (3) | Mensajería institucional en tiempo real full-duplex sobre WebSockets (`WSS` / Django Channels / Redis Pub/Sub). |
+| **`ms-notificaciones`** | `db_notificaciones` | `Notificacion`, `DispositivoFCM` (2) | Consumidor RabbitMQ de eventos de dominio, historial de alertas, registro de tokens FCM y despacho Push sanitizado (`FDP_ETC.2`). |
+| **`ms-chat`** | `db_chat` | `SalaChat`, `SalaParticipante`, `MensajeChat`, `LecturaMensajeChat` (4) | Mensajería institucional en tiempo real full-duplex sobre WebSockets (`WSS` / Django Channels / Redis Pub/Sub) y estado de lectura por participante. |
 | **`ms-auditoria`** | `db_auditoria` | `EventoAuditoria` (1) | Consumidor RabbitMQ de eventos y persistencia en bitácora inmutable con hash-chain SHA-256. |
 
 ---
@@ -190,7 +190,7 @@ El panel escolar permite gestionar y supervisar la operación completa de su pro
 * **Cursos y horarios (`ms-instituciones`):** Crear y editar cursos, configurar la hora normal de salida y activar o desactivar cursos.
 * **Puertas (`ms-instituciones`):** Registrar puertas de salida, activarlas o desactivarlas y relacionarlas con guardias.
 * **Bitácora operativa (`ms-auditoria`):** Consultar eventos operativos de su institución (retiros, aprobaciones, asignaciones) en modo estrictamente de solo lectura.
-* **Notificaciones y Chat (`ms-notificaciones` / `ms-chat`):** Consultar alertas y solicitudes recibidas, marcar notificaciones como leídas y comunicarse mediante las salas institucionales en tiempo real.
+* **Notificaciones y Chat (`ms-notificaciones` / `ms-chat`):** Consultar alertas y solicitudes recibidas, marcar notificaciones como leídas y comunicarse mediante las salas institucionales en tiempo real. (El Administrador del Sistema no accede a chats operativos escolares).
 * **Mi institución (`ms-instituciones`):** Consultar y actualizar nombre, RUC, dirección, teléfono y responsable del colegio.
 * **Seguridad (`ms-auth`):** Iniciar y cerrar sesión con 2FA, cambiar contraseña temporal y recuperar la cuenta mediante token de un solo uso.
 

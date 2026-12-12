@@ -15,11 +15,9 @@ Hasta completar su extracción a `ms-chat`, el chat trabaja solo con IDs (`autor
 `destinatario_id`, `usuario_id`); los clientes resuelven esos IDs usando los contratos de
 identidades publicados por backend.
 
-**Desviación del modelo objetivo:** el código actual contiene `SalaChat`, `SalaParticipante`,
-`MensajeChat`, `LecturaMensajeChat` y `DispositivoFCM`, además de `Notificacion`. El modelo
-objetivo asigna solo `Notificacion` a `ms-notificaciones` y tres tablas a `ms-chat`; no incluye
-`LecturaMensajeChat` ni `DispositivoFCM`. La extracción del chat y la decisión sobre persistir
-tokens FCM deben reconciliarse con el modelo antes de considerar cerrado el esquema.
+**Estado respecto al modelo oficial (23 tablas):** `Notificacion` y `DispositivoFCM` pertenecen oficialmente a `ms-notificaciones` (2 tablas), mientras que `SalaChat`, `SalaParticipante`, `MensajeChat` y `LecturaMensajeChat` pertenecen oficialmente a `ms-chat` (4 tablas) y permanecen aquí de forma temporal hasta completar su extracción coordinada hacia `ms-chat`.
+
+**Aislamiento de chat:** los endpoints `/api/v1/chat/*` y eventos de salas/presencia escolar están restringidos a roles escolares (`ADMIN_ESCOLAR`, `PADRE`, `GUARDIA`, `CUIDADOR_FIJO`). `ADMIN_SISTEMA` recibe `403` por aislamiento operativo.
 
 ## Endpoints
 
@@ -71,12 +69,9 @@ sin tocar código.
   reenvían en vivo a los administradores conectados (HU-27). Comando:
   `python manage.py consumir_alertas`.
 
-## Estado de lectura de mensajes (tabla transitoria)
+## Estado de lectura de mensajes (`LecturaMensajeChat`)
 
-La implementación actual usa `LecturaMensajeChat`, una fila por lector, y el serializer
-expone quién leyó el mensaje. Se marca por REST (`POST /api/v1/chat/mensajes/<id>/leido/`)
-o por WebSocket (`{"evento": "chat.leer", "mensaje_id": ...}`). Esta tabla no pertenece al
-modelo objetivo de 21 tablas; decidir su destino al extraer chat a `ms-chat`.
+La implementación usa `LecturaMensajeChat` (incorporada oficialmente como tabla de `ms-chat` dentro del modelo aprobado de 23 tablas), con una fila por lector, y el serializer expone quién leyó el mensaje. Se marca por REST (`POST /api/v1/chat/mensajes/<id>/leido/`) o por WebSocket (`{"evento": "chat.leer", "mensaje_id": ...}`). Se migrará junto con las demás tablas de chat al crear `ms-chat`.
 
 ## Correr en local (sin Docker)
 

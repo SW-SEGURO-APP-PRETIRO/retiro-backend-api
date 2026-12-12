@@ -1,8 +1,8 @@
 # Modelo de datos objetivo para microservicios
 
-## Modelo aprobado: 21 tablas en nueve servicios
+## Modelo aprobado: 23 tablas en nueve servicios
 
-El modelo define **21 tablas** distribuidas en nueve microservicios. El registro institucional y la cuenta del Administrador Escolar quedan pendientes; al aprobarlos el Administrador del Sistema, la cuenta se activa con las credenciales definidas en el formulario, sin verificación previa del correo. El cuidador temporal no tiene cuenta ni `PerfilPersona`; sus datos mínimos viven en `Cuidador`. Las imágenes se almacenan cifradas en Object Storage. La distribución de servicios se basa en dominios, no en un límite artificial de tablas por servicio.
+El modelo define **23 tablas** distribuidas en nueve microservicios. El registro institucional y la cuenta del Administrador Escolar quedan pendientes; al aprobarlos el Administrador del Sistema, la cuenta se activa con las credenciales definidas en el formulario, sin verificación previa del correo. El cuidador temporal no tiene cuenta ni `PerfilPersona`; sus datos mínimos viven en `Cuidador`. Las imágenes se almacenan cifradas en Object Storage. La distribución de servicios se basa en dominios, no en un límite artificial de tablas por servicio.
 
 ### Reglas de integridad y normalización aplicadas
 
@@ -26,8 +26,8 @@ El modelo define **21 tablas** distribuidas en nueve microservicios. El registro
 | **MS Estudiantes (`ms-estudiantes`)** | `Estudiante`, `RelacionPadreEstudiante` | Padrón y vínculos padre-estudiante administrados por el colegio. No se almacenan documentos legales de respaldo en esta versión. `Estudiante` usa `foto_key`, eliminada al inactivarlo. |
 | **MS Cuidadores (`ms-cuidadores`)** | `Cuidador`, `AutorizacionCuidador`, `PersonaBloqueada` | `Cuidador.perfil_id` solo aplica a FIJOS. TEMPORALES guardan nombres, apellidos, documento y `foto_documento_key` cifrada, sin cuenta, perfil, teléfono ni correo. |
 | **MS Retiros y QR (`ms-retiros`)** | `SesionSalida`, `PaseQR`, `PaseEstudiante`, `Retiro` | `PaseEstudiante.autorizacion_id` mantiene autorización individual por hijo. Un QR grupal puede abarcar hermanos con la misma hora de salida; el primer escaneo válido lo consume y permite registrar retiros parciales, uno por hijo entregado. `Retiro` impone unicidad por pase/estudiante y por estudiante/día local; almacena `foto_entrega_key` cifrada y `fecha_hora`. |
-| **MS Notificaciones (`ms-notificaciones`)** | `Notificacion` | Desacoplado de chat (1 tabla) para gestión de alertas push sanitizadas (FCM / `FDP_ETC.2`) e historial de lectura por `destinatario_id`. |
-| **MS Chat (`ms-chat`)** | `SalaChat`, `SalaParticipante`, `MensajeChat` | Microservicio dedicado en tiempo real (3 tablas) sobre WebSockets seguros (WSS) y Redis Pub/Sub, desacoplado por `institucion_id` y `usuario_id`. |
+| **MS Notificaciones (`ms-notificaciones`)** | `Notificacion`, `DispositivoFCM` | Desacoplado de chat (2 tablas) para gestión de alertas push sanitizadas (FCM / `FDP_ETC.2`), registro de tokens de dispositivos móviles e historial de lectura por `destinatario_id`. |
+| **MS Chat (`ms-chat`)** | `SalaChat`, `SalaParticipante`, `MensajeChat`, `LecturaMensajeChat` | Microservicio dedicado en tiempo real (4 tablas) sobre WebSockets seguros (WSS) y Redis Pub/Sub, con estado de lectura por participante y desacoplado por `institucion_id` y `usuario_id`. El `ADMIN_SISTEMA` no participa en chats escolares. |
 | **MS Auditoría (`ms-auditoria`)** | `EventoAuditoria` | Bitácora inmutable de solo-adición (1 tabla) con encadenamiento SHA-256 (`hash_anterior` / `hash_propio`). |
 
 ```mermaid
@@ -64,13 +64,16 @@ erDiagram
     PerfilPersona ||..o{ Retiro : "guardia_perfil_id"
 
     Usuario ||..o{ Notificacion : "destinatario_id"
+    Usuario ||..o{ DispositivoFCM : "usuario_id"
     Usuario ||..o{ EventoAuditoria : "actor_id"
 
     Institucion ||..o{ SalaChat : "institucion_id"
     SalaChat ||--o{ SalaParticipante : "sala_id"
     SalaChat ||--o{ MensajeChat : "sala_id"
+    MensajeChat ||--o{ LecturaMensajeChat : "mensaje_id"
     Usuario ||..o{ SalaParticipante : "usuario_id"
     Usuario ||..o{ MensajeChat : "autor_id"
+    Usuario ||..o{ LecturaMensajeChat : "usuario_id"
 
     Usuario {
         bigint id PK
@@ -253,6 +256,12 @@ erDiagram
         datetime creada_en
         datetime leida_en
     }
+    DispositivoFCM {
+        bigint id PK
+        bigint usuario_id
+        string token UK
+        datetime actualizado_en
+    }
     EventoAuditoria {
         bigint id PK
         bigint institucion_id
@@ -260,6 +269,7 @@ erDiagram
         string categoria
         string tipo
         bigint actor_id
+        string ip_origen
         string resultado
         text detalle
         datetime fecha
@@ -286,5 +296,11 @@ erDiagram
         bigint autor_id
         text contenido
         datetime enviado_en
+    }
+    LecturaMensajeChat {
+        bigint id PK
+        bigint mensaje_id FK
+        bigint usuario_id
+        datetime leido_en
     }
 ```

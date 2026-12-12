@@ -7,6 +7,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from shared.jwt_auth import RolePermission
+
 from core.serializers import (
     CrearSalaPrivadaSerializer,
     DispositivoFCMSerializer,
@@ -93,10 +95,13 @@ class MarcarTodasLeidasView(APIView):
         return Response({"actualizadas": actualizadas})
 
 
+ROLES_CHAT_ESCOLAR = RolePermission("ADMIN_ESCOLAR", "PADRE", "GUARDIA", "CUIDADOR_FIJO")
+
+
 class SalaChatListCreateView(APIView):
     """GET lista mis salas generales; POST inicia/recupera una conversación privada."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, ROLES_CHAT_ESCOLAR]
 
     def get(self, request):
         institucion_id, error = _institucion_id_de_query(request)
@@ -116,6 +121,8 @@ class SalaChatListCreateView(APIView):
                 serializer.validated_data["nombre"],
                 institucion_id=serializer.validated_data["institucion_id"],
             )
+        except PermissionError as exc:
+            return Response({"detalle": str(exc)}, status=403)
         except ValueError as exc:
             return Response({"detalle": str(exc)}, status=409)
         return Response(SalaChatSerializer(sala).data, status=201)
@@ -124,7 +131,7 @@ class SalaChatListCreateView(APIView):
 class SalaMensajesView(APIView):
     """GET/POST sobre una sala específica (general o privada) por su id."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, ROLES_CHAT_ESCOLAR]
 
     def get(self, request, sala_id):
         try:
@@ -148,7 +155,7 @@ class SalaMensajesView(APIView):
 class SalaGeneralMensajesView(APIView):
     """Atajo a la sala general: GET/POST con `institucion_id` como query/body param."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, ROLES_CHAT_ESCOLAR]
 
     def get(self, request):
         institucion_id, error = _institucion_id_de_query(request)
@@ -179,7 +186,7 @@ class SalaGeneralMensajesView(APIView):
 class ContactosChatView(APIView):
     """GET /api/v1/chat/contactos/ — ids de usuarios con los que ya comparto una sala (HU-28)."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, ROLES_CHAT_ESCOLAR]
 
     def get(self, request):
         return Response({"contactos": listar_contactos_chat(request.user)})
@@ -188,7 +195,7 @@ class ContactosChatView(APIView):
 class UsuariosConectadosView(APIView):
     """GET /api/v1/chat/conectados/ — quién está en línea en mi institución (HU-28)."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, ROLES_CHAT_ESCOLAR]
 
     def get(self, request):
         institucion_id, error = _institucion_id_de_query(request)
@@ -202,7 +209,7 @@ class MarcarMensajeLeidoView(APIView):
     """POST /api/v1/chat/mensajes/<id>/leido/ — estado de entrega (documento de
     arquitectura 3.4). Lo avisa en vivo a la sala vía Channels."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, ROLES_CHAT_ESCOLAR]
 
     def post(self, request, mensaje_id):
         try:

@@ -207,13 +207,11 @@ class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
         await self.send_json({"evento": "presencia.cambio", "usuario_id": event["usuario_id"], "conectado": event["conectado"]})
 
     async def _anunciar_presencia(self, conectado):
-        destinos = [GRUPO_ADMIN_SISTEMA]
-        if self.grupo_presencia:
-            destinos.append(self.grupo_presencia)
+        if not self.grupo_presencia:
+            return
         mensaje = {"type": "presencia.cambio", "usuario_id": self.usuario.id, "conectado": conectado}
         try:
-            for grupo in destinos:
-                await self.channel_layer.group_send(grupo, mensaje)
+            await self.channel_layer.group_send(self.grupo_presencia, mensaje)
         except Exception:  # noqa: BLE001 - la presencia es accesoria: nunca cierra el socket
             logger.warning("No se pudo anunciar el cambio de presencia.", exc_info=True)
 

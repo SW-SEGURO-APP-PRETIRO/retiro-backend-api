@@ -42,13 +42,16 @@ def test_listar_salas_de_es_idempotente():
     assert primera.pk == segunda.pk
 
 
-def test_admin_sistema_sin_institucion_no_crea_salas_al_listar():
-    assert listar_salas_de(_U(9, rol="ADMIN_SISTEMA", institucion_id=None)) == []
-
-
-def test_admin_sistema_puede_pedir_la_general_de_una_institucion():
-    salas = listar_salas_de(_U(9, rol="ADMIN_SISTEMA", institucion_id=None), institucion_id=4)
-    assert len(salas) == 1 and salas[0].institucion_id == 4
+def test_admin_sistema_no_accede_a_salas_escolares():
+    admin = _U(9, rol="ADMIN_SISTEMA", institucion_id=None)
+    assert listar_salas_de(admin) == []
+    assert listar_salas_de(admin, institucion_id=4) == []
+    with pytest.raises(LookupError):
+        listar_mensajes_sala(admin, institucion_id=4)
+    with pytest.raises(LookupError):
+        enviar_mensaje_sala(admin, institucion_id=4, contenido="Intento indebido")
+    with pytest.raises(PermissionError):
+        crear_o_obtener_sala_privada(admin, destinatario_id=1)
 
 
 def test_enviar_y_listar_mensajes_de_la_sala_general():
@@ -179,7 +182,7 @@ def test_adjuntar_ultimo_mensaje_evita_una_consulta_por_sala():
     adjuntar_ultimo_mensaje en vez de consultar por cada sala."""
     enviar_mensaje_sala(_U(1, institucion_id=4), institucion_id=4, contenido="Hola")
     enviar_mensaje_sala(_U(1, institucion_id=7), institucion_id=7, contenido="Hola 7")
-    salas = listar_salas_de(_U(9, rol="ADMIN_SISTEMA", institucion_id=None))
+    salas = list(SalaChat.objects.order_by("id"))
     assert len(salas) >= 2
     adjuntar_ultimo_mensaje(salas)
     from core.serializers import SalaChatSerializer
