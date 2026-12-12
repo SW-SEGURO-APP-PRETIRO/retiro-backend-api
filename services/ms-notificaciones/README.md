@@ -15,6 +15,12 @@ Hasta completar su extracción a `ms-chat`, el chat trabaja solo con IDs (`autor
 `destinatario_id`, `usuario_id`); los clientes resuelven esos IDs usando los contratos de
 identidades publicados por backend.
 
+**Desviación del modelo objetivo:** el código actual contiene `SalaChat`, `SalaParticipante`,
+`MensajeChat`, `LecturaMensajeChat` y `DispositivoFCM`, además de `Notificacion`. El modelo
+objetivo asigna solo `Notificacion` a `ms-notificaciones` y tres tablas a `ms-chat`; no incluye
+`LecturaMensajeChat` ni `DispositivoFCM`. La extracción del chat y la decisión sobre persistir
+tokens FCM deben reconciliarse con el modelo antes de considerar cerrado el esquema.
+
 ## Endpoints
 
 - `GET /health` — sin autenticación, para checks de infraestructura.
@@ -29,9 +35,13 @@ identidades publicados por backend.
 - `POST /api/v1/chat/mensajes/<id>/leido/` — marca un mensaje como leído (estado de entrega).
 - `GET /api/v1/chat/contactos/` — ids de usuarios con quienes ya comparto alguna sala.
 - `GET /api/v1/chat/conectados/` — quién está en línea en mi institución (HU-28).
-- `WS /ws/notificaciones/?token=<access_token>` — notificaciones en vivo (HU-25), chat en vivo,
-  alertas de actividad sospechosa a administradores (HU-27) y presencia (HU-28). El JWT va en
-  el query string porque el navegador no puede mandar headers en el handshake WS.
+- `WS /ws/notificaciones/` — notificaciones en vivo, chat y presencia transitorios. Abrir la
+  conexión sin token en la URL y enviar como primer mensaje
+  `{"evento":"auth","access_token":"<access_token>"}`. El servidor valida el JWT antes de
+  unirse a grupos o iniciar presencia y responde `{"evento":"auth.ok"}`. Token inválido,
+  primer evento distinto o vencimiento del plazo de 5 segundos cierra con código `4001`.
+  No incluir tokens en URLs ni registros. El contrato completo está en
+  [`contracts/jwt.md`](../../contracts/jwt.md).
 
 ## Push de Firebase Cloud Messaging (HU-25)
 
@@ -44,7 +54,7 @@ Redis/RabbitMQ reales. En cuanto exista el proyecto de Firebase, solo hay que ap
 esa variable al archivo de credenciales (service account JSON) y empieza a funcionar,
 sin tocar código.
 
-## Sanitización y retención (documento de arquitectura, sección 3.4)
+## Sanitización y retención actuales
 
 - **Cuerpo sanitizado:** `titulo`/`mensaje` de `Notificacion` y `contenido` de `MensajeChat`
   pasan por `strip_tags()` antes de guardarse (RS-23, XSS) — ver `core/services._sanitizar`.
@@ -61,13 +71,12 @@ sin tocar código.
   reenvían en vivo a los administradores conectados (HU-27). Comando:
   `python manage.py consumir_alertas`.
 
-## Estado de entrega de mensajes (documento de arquitectura, sección 3.4)
+## Estado de lectura de mensajes (tabla transitoria)
 
-Cada `MensajeChat` sabe quién lo ha leído (`LecturaMensajeChat`, una fila por lector; si no
-hay fila, para ese participante el mensaje sigue "entregado, no leído"). El autor no
-necesita marcarlo. Se consulta vía el campo `leido_por` del serializer, se marca por REST
-(`POST /api/v1/chat/mensajes/<id>/leido/`) o por WebSocket (`{"evento": "chat.leer",
-"mensaje_id": ...}`), y se avisa en vivo a la sala con el evento `chat.leido`.
+La implementación actual usa `LecturaMensajeChat`, una fila por lector, y el serializer
+expone quién leyó el mensaje. Se marca por REST (`POST /api/v1/chat/mensajes/<id>/leido/`)
+o por WebSocket (`{"evento": "chat.leer", "mensaje_id": ...}`). Esta tabla no pertenece al
+modelo objetivo de 21 tablas; decidir su destino al extraer chat a `ms-chat`.
 
 ## Correr en local (sin Docker)
 
@@ -87,8 +96,9 @@ export PYTHONPATH="<ruta a la raíz del repo>"
 python -m pytest
 ```
 
-Corren contra SQLite en memoria, un `CHANNEL_LAYERS` en memoria y un Redis falso
-(`tests/conftest.py`) — no necesitan SQL Server, Redis, RabbitMQ ni Firebase reales.
+Corren contra SQLite en memoria, un `CHANNEL_LAYERS` en memoria, un Redis falso
+(`tests/conftest.py`) y llaves RS256 efímeras generadas para pruebas; no necesitan SQL Server,
+Redis, RabbitMQ, Firebase ni llaves locales reales.
 Cubren la creación/emisión de notificaciones, el marcado de leídas, el push de FCM
 (con y sin dispositivo registrado), la sanitización de texto, la purga por retención,
 las salas de chat (general y privada, con y sin acceso), los contactos, y el consumer

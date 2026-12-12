@@ -2,6 +2,8 @@
 
 Este documento es la referencia única para cómo se emite y se valida el JWT en los nueve microservicios de la arquitectura. Nadie improvisa claims nuevos sin actualizar esto primero.
 
+> **Estado:** contrato objetivo; `ms-auth` aún no está implementado y las rutas HTTP de ejemplo no son endpoints publicados. `ms-notificaciones` ya valida el JWT de WSS en el primer mensaje de aplicación, sin incluirlo en la URL.
+
 ## Quién emite, quién valida
 
 - **`ms-auth`** es el único servicio que firma tokens. Guarda la **llave privada** (nunca sale de `ms-auth`, va en su `.env`, nunca en el repo).
@@ -40,7 +42,8 @@ El `refresh` token lleva los mismos claims más `"token_type": "refresh"`, y **n
 ## Dónde va el token
 
 - HTTP: header `Authorization: Bearer <access_token>`. Nunca en cookie, nunca en la URL.
-- WebSocket (`ms-notificaciones` y `ms-chat`): el navegador no puede mandar headers custom en el handshake, así que cada servicio recibe el token como query string en su endpoint WSS publicado. El servidor lo valida igual que en HTTP, antes de aceptar la conexión.
+- WebSocket de `ms-notificaciones`: conectar a `wss://<gateway>/ws/notificaciones/` sin token en la URL. Como primer mensaje de aplicación, enviar `{"evento":"auth","access_token":"<access_token>"}`. El servidor valida firma RS256, expiración, rol, institución y revocación antes de añadir la conexión a grupos o iniciar presencia; responde `{"evento":"auth.ok"}` si es válido. Un token inválido, otro primer evento o no autenticarse en 5 segundos cierra la conexión con código `4001`. El transporte puede aceptarse antes de ese mensaje, pero no se entregan eventos ni se registra presencia antes de autenticar. No registrar el mensaje de autenticación ni el token.
+- Este flujo está implementado para el endpoint transitorio de `ms-notificaciones`; `ms-chat` aún no existe. Al extraer chat, conservar este mecanismo o coordinar un cambio de contrato antes de actualizar los clientes.
 
 ## Revocación inmediata (RS-17)
 

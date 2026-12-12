@@ -27,46 +27,31 @@ from core.services import (
     marcar_leida,
     marcar_mensaje_leido,
 )
+from core.ws_auth import _usuario_desde_token
 
 logger = logging.getLogger(__name__)
 
 CODIGO_NO_AUTENTICADO = 4001
+AUTH_TIMEOUT_SECONDS = 5
 PRESENCIA_TTL = 120
 MAX_BYTES_MENSAJE = 4096
 
 
 class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
     async def connect(self):
-        self.usuario = self.scope.get("user")
+        self.usuario = None
         self._redis = None
-        if self.usuario is None:
-            await self.close(code=CODIGO_NO_AUTENTICADO)
-            return
-
-        self.grupos = [grupo_usuario(self.usuario.id)]
-        if self.usuario.rol == ADMIN_SISTEMA:
-            self.grupos.append(GRUPO_ADMIN_SISTEMA)
-        elif self.usuario.rol == "ADMIN_ESCOLAR" and self.usuario.institucion_id:
-            self.grupos.append(grupo_admin_escolar(self.usuario.institucion_id))
-
-        self.grupo_presencia = grupo_presencia(self.usuario.institucion_id) if self.usuario.institucion_id else None
-        if self.grupo_presencia:
-            self.grupos.append(self.grupo_presencia)
-
-        for grupo in self.grupos:
-            await self.channel_layer.group_add(grupo, self.channel_name)
-
+        self.grupos = []
+        self.grupo_presencia = None
+        self._tareas_presencia = []
         await self.accept()
-        # En segundo plano: si Redis está lento/caído, no debe retrasar la entrega de
-        # mensajes normales (notificaciones, chat) mientras tanto. Se guarda la
-        # referencia (y se espera en disconnect) para que una desconexión rápida no
-        # borre la presencia ANTES de que esto termine de escribirla.
-        self._tareas_presencia = [
-            asyncio.create_task(self._guardar_presencia()),
-            asyncio.create_task(self._anunciar_presencia(conectado=True)),
-        ]
+        self._auth_timeout_task = asyncio.create_task(self._cerrar_si_no_autenticado())
 
     async def disconnect(self, close_code):
+        auth_timeout = getattr(self, "_auth_timeout_task", None)
+        if auth_timeout is not None and not auth_timeout.done():
+            auth_timeout.cancel()
+
         usuario = getattr(self, "usuario", None)
         if usuario is None:
             return
@@ -102,14 +87,25 @@ class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
         try:
             contenido = json.loads(text_data)
         except ValueError:
+            if self.usuario is None:
+                await self.close(code=CODIGO_NO_AUTENTICADO)
+                return
             await self._error("JSON_INVALIDO")
             return
         await self.receive_json(contenido)
 
     async def receive_json(self, content, **kwargs):
         if not isinstance(content, dict):
+            if self.usuario is None:
+                await self.close(code=CODIGO_NO_AUTENTICADO)
+                return
             await self._error("MENSAJE_INVALIDO")
             return
+
+        if self.usuario is None:
+            await self._autenticar(content)
+            return
+
         evento = content.get("evento")
 
         if evento == "ping":
@@ -147,6 +143,46 @@ class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
                 logger.warning("No se pudo emitir el estado de entrega en tiempo real.", exc_info=True)
         else:
             await self._error("EVENTO_DESCONOCIDO")
+
+    async def _autenticar(self, content):
+        if content.get("evento") != "auth":
+            await self.close(code=CODIGO_NO_AUTENTICADO)
+            return
+
+        usuario = await _usuario_desde_token(content.get("access_token"))
+        if usuario is None:
+            await self.close(code=CODIGO_NO_AUTENTICADO)
+            return
+
+        self.usuario = usuario
+        auth_timeout = getattr(self, "_auth_timeout_task", None)
+        if auth_timeout is not None and not auth_timeout.done():
+            auth_timeout.cancel()
+
+        self.grupos = [grupo_usuario(self.usuario.id)]
+        if self.usuario.rol == ADMIN_SISTEMA:
+            self.grupos.append(GRUPO_ADMIN_SISTEMA)
+        elif self.usuario.rol == "ADMIN_ESCOLAR" and self.usuario.institucion_id:
+            self.grupos.append(grupo_admin_escolar(self.usuario.institucion_id))
+
+        self.grupo_presencia = grupo_presencia(self.usuario.institucion_id) if self.usuario.institucion_id else None
+        if self.grupo_presencia:
+            self.grupos.append(self.grupo_presencia)
+
+        for grupo in self.grupos:
+            await self.channel_layer.group_add(grupo, self.channel_name)
+
+        await self.send_json({"evento": "auth.ok"})
+        # La presencia empieza después de autenticar y registrar los grupos.
+        self._tareas_presencia = [
+            asyncio.create_task(self._guardar_presencia()),
+            asyncio.create_task(self._anunciar_presencia(conectado=True)),
+        ]
+
+    async def _cerrar_si_no_autenticado(self):
+        await asyncio.sleep(AUTH_TIMEOUT_SECONDS)
+        if self.usuario is None:
+            await self.close(code=CODIGO_NO_AUTENTICADO)
 
     async def notificacion_mensaje(self, event):
         por_usuario = event["por_usuario"]

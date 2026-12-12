@@ -1,17 +1,12 @@
-"""Autenticación JWT del handshake WebSocket (core/ws_auth.py). Antes de esta
-revisión no existía ningún test de este módulo: los tests del consumer inyectan
-scope["user"] directamente, sin pasar por el middleware real."""
+"""Validación JWT del primer mensaje de autenticación WebSocket."""
 import time
-from pathlib import Path
 
 import jwt
 import pytest
+from django.conf import settings
 
 from core import ws_auth
 from core.ws_auth import _jti_revocado, _usuario_desde_token
-
-_CLAVE_PRIVADA_PATH = Path(__file__).resolve().parents[3] / "shared" / "keys" / "jwt_private.pem"
-_CLAVE_PRIVADA = _CLAVE_PRIVADA_PATH.read_text()
 
 pytestmark = pytest.mark.django_db
 
@@ -26,11 +21,12 @@ def _token(**extra) -> str:
         "exp": int(time.time()) + 300,
     }
     claims.update(extra)
-    return jwt.encode(claims, _CLAVE_PRIVADA, algorithm="RS256")
+    return jwt.encode(claims, settings.TEST_JWT_PRIVATE_KEY, algorithm="RS256")
 
 
 @pytest.mark.asyncio
-async def test_token_valido_autentica_al_usuario():
+async def test_token_valido_autentica_al_usuario(monkeypatch):
+    monkeypatch.setattr(ws_auth, "_jti_revocado", lambda jti: False)
     usuario = await _usuario_desde_token(_token())
     assert usuario is not None
     assert usuario.id == "1"
@@ -45,6 +41,17 @@ async def test_token_invalido_no_autentica():
 @pytest.mark.asyncio
 async def test_token_de_refresh_no_autentica():
     assert await _usuario_desde_token(_token(token_type="refresh")) is None
+
+
+@pytest.mark.asyncio
+async def test_token_sin_claims_obligatorios_no_autentica():
+    assert await _usuario_desde_token(_token(jti=None)) is None
+
+
+@pytest.mark.asyncio
+async def test_token_con_rol_o_institucion_invalidos_no_autentica():
+    assert await _usuario_desde_token(_token(rol=["ADMIN_SISTEMA"])) is None
+    assert await _usuario_desde_token(_token(institucion_id="4")) is None
 
 
 @pytest.mark.asyncio

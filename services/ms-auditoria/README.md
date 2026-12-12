@@ -10,8 +10,9 @@ y este servicio los encadena con hash SHA-256 antes de guardarlos.
 ## Endpoints
 
 - `GET /health` — sin autenticación, para checks de infraestructura.
-- `GET /api/v1/auditoria/` — solo lectura, paginado. Requiere JWT con rol `ADMIN_SISTEMA`
-  (ve todo) o `ADMIN_ESCOLAR` (filtrado por su `institucion_id`).
+- `GET /api/v1/auditoria/` — solo lectura, paginado. `ADMIN_ESCOLAR` ve únicamente eventos
+  `OPERATIVA` de su institución. `ADMIN_SISTEMA` ve eventos `TECNICA` de cualquier institución
+  y eventos globales (`institucion_id = 0`); no puede consultar operaciones de una institución.
 
 ## Correr en local (sin Docker)
 
@@ -30,8 +31,9 @@ export PYTHONPATH="<ruta a la raíz del repo>"
 python -m pytest
 ```
 
-Corren contra SQLite en memoria (`tests/settings.py`), no necesitan SQL Server ni RabbitMQ
-reales. Cubren la cadena de hash, los triggers de inmutabilidad y el aislamiento por institución.
+Corren contra SQLite en memoria (`tests/settings.py`), no necesitan SQL Server, RabbitMQ,
+credenciales ni una llave JWT local. Cubren la cadena de hash, los triggers de inmutabilidad,
+el aislamiento por institución y los filtros de acceso a la vista.
 
 ## Pendiente (equipo, no individual)
 

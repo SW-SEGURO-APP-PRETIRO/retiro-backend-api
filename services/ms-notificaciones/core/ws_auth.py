@@ -1,23 +1,16 @@
-"""Autenticación JWT para el handshake WebSocket (HU-25 a HU-28).
-
-El monolito usaba sesiones de Django (AuthMiddlewareStack), que no aplica aquí: todo
-el proyecto se autentica con JWT (shared/jwt_auth.py). El navegador no puede mandar
-un header Authorization en la conexión WS, así que el token viaja en el query string:
-    wss://.../ws/notificaciones/?token=<access_token>
-"""
+"""Valida los JWT enviados en el primer mensaje de una conexión WebSocket."""
 import logging
-from urllib.parse import parse_qs
 
 import jwt
 import redis
 from channels.db import database_sync_to_async
-from channels.middleware import BaseMiddleware
 from django.conf import settings
 
 from shared.jwt_auth import Usuario
 
 logger = logging.getLogger(__name__)
 
+ROLES_VALIDOS = {"ADMIN_SISTEMA", "ADMIN_ESCOLAR", "PADRE", "GUARDIA", "CUIDADOR_FIJO"}
 _redis = None
 
 
@@ -44,25 +37,31 @@ def _jti_revocado(jti: str) -> bool:
 
 
 @database_sync_to_async
-def _usuario_desde_token(token: str) -> Usuario | None:
+def _usuario_desde_token(token: str | None) -> Usuario | None:
+    if not isinstance(token, str) or not token:
+        return None
     try:
-        claims = jwt.decode(token, settings.JWT_PUBLIC_KEY, algorithms=["RS256"])
+        claims = jwt.decode(
+            token,
+            settings.JWT_PUBLIC_KEY,
+            algorithms=["RS256"],
+            options={"require": ["exp", "sub", "rol", "jti", "token_type"]},
+        )
     except jwt.InvalidTokenError:
         return None
-    if claims.get("token_type") != "access":
+    rol = claims.get("rol")
+    if claims["token_type"] != "access" or not isinstance(rol, str) or rol not in ROLES_VALIDOS:
         return None
-    if _jti_revocado(claims["jti"]):
+    if not isinstance(claims["sub"], str) or not claims["sub"] or not isinstance(claims["jti"], str):
+        return None
+
+    institucion_id = claims.get("institucion_id")
+    if rol == "ADMIN_SISTEMA":
+        if institucion_id is not None:
+            return None
+    elif not isinstance(institucion_id, int) or isinstance(institucion_id, bool):
+        return None
+
+    if not claims["jti"] or _jti_revocado(claims["jti"]):
         return None
     return Usuario(claims)
-
-
-class JWTAuthMiddleware(BaseMiddleware):
-    async def __call__(self, scope, receive, send):
-        query = parse_qs((scope.get("query_string") or b"").decode())
-        token = query.get("token", [None])[0]
-        scope["user"] = await _usuario_desde_token(token) if token else None
-        return await super().__call__(scope, receive, send)
-
-
-def JWTAuthMiddlewareStack(inner):
-    return JWTAuthMiddleware(inner)

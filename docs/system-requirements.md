@@ -166,7 +166,7 @@ github.com/SW-SEGURO-APP-PRETIRO/
 │   ├── Dockerfile
 │   ├── .env.production
 │   └── .github/workflows/deploy.yml
-└── retiro-mobile-app/                 [Aplicación Móvil Operativa - Flutter]
+└── retiro-mobile-app/                 [Cliente Flutter propuesto; aún sin aplicación]
     ├── lib/                           [Dart: Padres, Guardias, Cuidadores Fijos]
     ├── pubspec.yaml
     ├── android/app/build.gradle

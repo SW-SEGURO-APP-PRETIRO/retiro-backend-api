@@ -25,7 +25,7 @@ La nueva arquitectura se rige bajo principios formales de diseño de software y 
 | Componente / Capa | Tecnología Seleccionada | Alternativa Validada | Responsabilidad Principal | Requisitos Cubiertos (Web Avanzadas & DSS / CC) |
 | :--- | :--- | :--- | :--- | :--- |
 | **Frontend Web Administrativo** | Vue.js 3 (Vite + Pinia + Vue Router) | React 18+ (Vite + Zustand + React Router) | Panel para Administrador del Sistema y Administrador Escolar, gestión institucional y visualización de auditoría. | SPA desacoplada, enrutamiento en cliente, optimización Lighthouse (>90), protección XSS mediante sanitización automática, CSP y JWT stateless. |
-| **Aplicación Móvil Operativa** | Flutter (Dart) | React Native (Expo) | Aplicación nativa multiplataforma para Guardias (lectura QR) y Padres de Familia (generación de pases y monitoreo en vivo). | *flutter_windowmanager* (FLAG_SECURE contra captura de pantalla RS-24), *mobile_scanner* (decodificación instantánea de QR) y *web_socket_channel* (WSS en tiempo real). |
+| **Cliente móvil operativo (objetivo)** | Flutter (Dart) | React Native (Expo) | Aplicación nativa multiplataforma para Padres, Guardias y Cuidadores Fijos; los flujos dependen de APIs publicadas. | *flutter_windowmanager* (FLAG_SECURE contra captura de pantalla RS-24), *mobile_scanner* (decodificación instantánea de QR) y *web_socket_channel* (WSS en tiempo real). |
 | **API Gateway / Proxy Inverso** | Caddy v2 | Nginx / Traefik | Enrutamiento perimetral unificado, terminación TLS automática y rate limiting contra denegación de servicio. | Punto de entrada único HTTPS/WSS, enrutamiento hacia `/api/*` y `/ws/*`, mitigación DoS (R4), HSTS, cabeceras seguras (`X-Frame-Options`, `X-Content-Type-Options`). |
 | **Backend de Microservicios** | Python 3.12 + Django + Django REST Framework (DRF) | FastAPI + SQLAlchemy | Ejecución de lógica de dominio distribuida, serialización segura y gestión de APIs REST y ASGI. | *drf-spectacular* (OpenAPI 3.0 / Swagger automáticos), *Django Channels* / *Daphne* (servidor ASGI para WebSocket en chat), validación estricta de payloads (`FPT_TDC.1`). |
 | **Persistencia por Servicio** | Microsoft SQL Server 2022 Express / Dev | PostgreSQL 16 | Almacenamiento relacional transaccional ACID con 9 bases de datos lógicas independientes. | Aislamiento Database-per-Service (*db_auth*, *db_instituciones*, *db_identidades*, *db_estudiantes*, *db_cuidadores*, *db_retiros*, *db_notificaciones*, *db_chat*, *db_auditoria*), usuarios con principio de mínimo privilegio, cifrado en tránsito (TLS). |
@@ -172,7 +172,7 @@ El ecosistema completo se organiza bajo la organización de GitHub `SW-SEGURO-AP
 
 ```text
 github.com/SW-SEGURO-APP-PRETIRO/
-├── retiro-backend-api/                [Microservicios Django + Gateway + BD]
+├── retiro-backend-api/                [Estructura objetivo: microservicios Django + Gateway + BD]
 │   ├── docker-compose.yml
 │   ├── .env.example
 │   ├── gateway/
@@ -180,7 +180,7 @@ github.com/SW-SEGURO-APP-PRETIRO/
 │   ├── shared/                        [Librería compartida: JWT validator, event bus]
 │   │   ├── jwt_auth.py
 │   │   └── event_bus.py
-│   ├── services/                      [9 Microservicios independientes]
+│   ├── services/                      [Objetivo: 9 microservicios; actualmente existen 2]
 │   │   ├── ms-auth/                   [Identidad, Argon2id, TOTP, emisión RS256]
 │   │   ├── ms-instituciones/          [Instituciones, cursos, puertas físicas]
 │   │   ├── ms-identidades/            [Perfiles civiles únicos, membresías y roles RBAC]
@@ -194,15 +194,15 @@ github.com/SW-SEGURO-APP-PRETIRO/
 │   │   └── init-databases.sql         [Aislamiento de las 9 DBs en SQL Server]
 │   └── .github/workflows/ci.yml       [Pipeline pruebas automáticas con pytest]
 ├── retiro-admin-web/                  [Frontend Administrativo Web]
-│   ├── src/                           [Vue.js 3 + Vite + Pinia + Vue Router]
-│   ├── Dockerfile                     [Servidor estático Caddy / Nginx]
-│   ├── .env.production                [VITE_API_BASE_URL=https://...]
-│   └── .github/workflows/deploy.yml   [Pipeline de CI/CD para Cloudflare Pages / Vercel]
-└── retiro-mobile-app/                 [Aplicación Móvil Operativa]
-    ├── lib/                           [Flutter / Dart: Guardias, Padres, Cuidadores]
-    ├── pubspec.yaml
-    ├── android/app/build.gradle
-    └── .github/workflows/build-apk.yml [Pipeline de compilación automática de APK Release]
+│   ├── src/                           [Propuesto: Vue.js 3 + Vite + Pinia + Vue Router]
+│   ├── Dockerfile                     [Propuesto: servidor estático]
+│   ├── configuración por ambiente     [Pendiente de definir]
+│   └── .github/workflows/             [Pendiente]
+└── retiro-mobile-app/                  [Cliente Flutter propuesto; aún sin aplicación]
+    ├── lib/                           [Propuesto: flujos de Padres, Guardias y Cuidador Fijo]
+    ├── pubspec.yaml                   [Pendiente]
+    ├── android/app/build.gradle       [Pendiente]
+    └── .github/workflows/             [Pendiente]
 ```
 
 La articulación entre los tres repositorios en desarrollo y producción se basa en tres pilares:
@@ -226,7 +226,8 @@ Al requerir una sola entidad relacional (`EventoAuditoria`), `ms-auditoria` no e
 * Se ejecuta como un microproceso asíncrono que consume continuamente la cola `audit.events` de RabbitMQ.
 * Cuando un microservicio ejecuta una acción relevante, emite un mensaje JSON al bus y continúa su ejecución de inmediato.
 * `ms-auditoria` toma el mensaje en segundo plano, extrae el último hash registrado y efectúa el cálculo criptográfico antes de persistir la fila.
-* Únicamente expone un endpoint REST protegido de solo-lectura (`GET /api/v1/auditoria/`) con paginación optimizada, reservado exclusivamente a usuarios con rol de Administrador del Sistema y Administrador Escolar (con vistas filtradas por alcance según RS-21).
+* **Objetivo RS-21:** exponer lectura paginada, con el Administrador Escolar limitado a su institución y el Administrador del Sistema limitado a eventos técnicos/globales.
+* **Estado implementado:** `AuditoriaListView` limita al Administrador Escolar a eventos `OPERATIVA` de su institución. `ADMIN_SISTEMA` solo consulta eventos `TECNICA` de cualquier institución y eventos globales (`institucion_id = 0`); las pruebas cubren ambos filtros.
 
 ### 4.4. Consolidación de Base de Datos para Desarrollo y Pruebas
 
@@ -306,13 +307,13 @@ Con este esquema, el motor unificado de SQL Server consume únicamente **$\sim 2
    * `ms-auditoria` consume el mensaje desde su cola, computa el hash SHA-256 encadenado y lo registra de forma inmutable en `db_auditoria`.
    * `ms-notificaciones` consume el mensaje para despachar una alerta push inmediata mediante Firebase Cloud Messaging al dispositivo del padre de familia, mientras que `ms-chat` gestiona en paralelo los eventos de mensajería y salas WSS en tiempo real de la institución.
 
-## 5. Plan de Despliegue Gratuito en Producción para Pruebas en Clase (Finales de Enero 2027)
+## 5. Propuesta de despliegue para pruebas en clase (finales de enero de 2027)
 
-Para garantizar que el sistema pueda someterse a pruebas concurrentes en vivo por parte de todos los estudiantes y docentes durante la sustentación de finales de enero de 2027 sin incurrir en costos económicos ni suspensiones repentinas, se ha diseñado un plan de infraestructura 100% gratuito basado en recursos de alta disponibilidad y activación cronometrada.
+Esta sección es una propuesta de planificación, no infraestructura desplegada ni una garantía de costo cero. Las cuotas, precios, disponibilidad regional y condiciones de los proveedores deben verificarse de nuevo antes de elegir o aprovisionar servicios.
 
 ### 5.1. El Problema del Límite de 30 Días y Estrategia de Activación Escalonada
 
-Muchos proveedores de nube comercial ofrecen créditos promocionales o pruebas gratuitas cuya validez caduca estrictamente a los 30 días calendario de su suscripción. Si una prueba de 30 días se activa hoy (7 de diciembre de 2026), los servicios asociados expirarán irreversiblemente alrededor del 6 de enero de 2027, semanas antes de las defensas orales y pruebas en clase previstas para finales de enero de 2027 (fecha estimada sujeta al calendario académico oficial).
+Algunos proveedores ofrecen créditos promocionales o pruebas con vigencia limitada. Como ejemplo fechado, una prueba de 30 días activada el 7 de diciembre de 2026 vencería alrededor del 6 de enero de 2027, antes de las pruebas en clase previstas para finales de enero de 2027 (fecha estimada, sujeta al calendario académico oficial). Esta fecha de ejemplo no representa la fecha actual de revisión.
 
 Para eludir este riesgo crítico de indisponibilidad prematura, el equipo adopta una estrategia técnica estricta basada en dos directrices:
 
@@ -359,7 +360,7 @@ Las cinco personas de **Desarrollo de Software Seguro** trabajan en el backend: 
 | **Claudio Peñaherrera** | **Desarrollo de Software Seguro** | [`retiro-backend-api`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api) | Responsable de `ms-identidades` (`db_identidades`, perfiles y membresías RBAC) y `ms-cuidadores` (`db_cuidadores`, autorizaciones y personas bloqueadas). |
 | **Génesis Vásconez** | **Desarrollo de Software Seguro** | [`retiro-backend-api`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api) | Responsable de `ms-chat` (`db_chat`, Django Channels, WebSockets WSS, salas y presencia). El alcance incluye separar y portar a este servicio la funcionalidad de chat que actualmente está dentro de `ms-notificaciones`; no modifica el alcance de Eve en notificaciones. |
 | **Christian Puchaicela** | **Aplicaciones Web Avanzadas** | [`retiro-admin-web`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-admin-web) | Responsable de las pantallas web administrativas para el Administrador del Sistema y el Administrador Escolar, en Vue.js 3, Vite, Pinia y Vue Router. Integra APIs mediante contratos publicados por backend. |
-| **Esteban** | **Aplicaciones Web Avanzadas** | [`retiro-mobile-app`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-mobile-app) | Responsable de las pantallas y flujos móviles para Padres y Guardias en Flutter, incluido el escaneo de QR y el consumo de APIs/WSS definidos por backend. |
+| **Esteban** | **Aplicaciones Web Avanzadas** | [`retiro-mobile-app`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-mobile-app) | Responsable de los flujos móviles previstos para Padres, Guardias y Cuidadores Fijos en Flutter, incluido el escaneo de QR y el consumo de APIs/WSS definidos por backend. El issue padre móvil #1 y el roadmap contemplan ese alcance. |
 
 ### 6.1. Responsabilidades transversales y coordinación
 
@@ -374,15 +375,15 @@ Las cinco personas de **Desarrollo de Software Seguro** trabajan en el backend: 
 
 ### 7.1. Estado observado en GitHub
 
-Revisión de los repositorios públicos de `SW-SEGURO-APP-PRETIRO` en sus ramas `main`, issues, pull requests y workflows de Actions, el 9 de diciembre de 2026 (hora local):
+Revisión de los repositorios públicos de `SW-SEGURO-APP-PRETIRO` en sus ramas `main`, issues, pull requests y workflows de Actions, el 11 de diciembre de 2026 (hora local):
 
 | Repositorio | Estado observado | Trabajo abierto observado |
 |---|---|---|
-| [`retiro-backend-api`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api) | Contiene el monolito y los servicios iniciales `ms-auditoria` y `ms-notificaciones`; la documentación de esos servicios indica que aún falta incorporarlos al Compose raíz. Los cambios de auditoría, notificaciones y utilidades compartidas llegaron a `main` mediante PRs. | Cinco issues abiertos para servicios backend: [#5 ms-chat](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/5), [#6 ms-auth y ms-retiros](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/6), [#7 ms-auditoria y ms-notificaciones](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/7), [#8 ms-instituciones y ms-estudiantes](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/8) y [#9 ms-identidades y ms-cuidadores](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/9). |
-| [`retiro-admin-web`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-admin-web) | En `main` solo se encontró un README inicial; no hay todavía una aplicación Vue ni un workflow publicado. | [#1 SPA administrativa Vue 3](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-admin-web/issues/1). |
-| [`retiro-mobile-app`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-mobile-app) | En `main` solo se encontró un README inicial; no hay todavía una aplicación Flutter ni un workflow publicado. | [#1 aplicación móvil Flutter](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-mobile-app/issues/1). |
+| [`retiro-backend-api`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api) | `main` contiene `ms-auditoria` y `ms-notificaciones`; conserva `src/apps/`, `src/config/` y `src/shared/` temporalmente como referencia de migración, pero no las pantallas heredadas (`src/templates/`, `src/static/`) ni el arranque del monolito en la raíz. El Compose levanta dependencias compartidas, no los microservicios; las rutas reales del Gateway y `sql-init/` siguen pendientes. | Cinco issues abiertos para servicios backend: [#5 ms-chat](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/5), [#6 ms-auth y ms-retiros](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/6), [#7 ms-auditoria y ms-notificaciones](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/7), [#8 ms-instituciones y ms-estudiantes](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/8) y [#9 ms-identidades y ms-cuidadores](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues/9). |
+| [`retiro-admin-web`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-admin-web) | `main` contiene README y planificación; todavía no hay código de la SPA ni workflow de Actions. | [#1 SPA administrativa Vue 3](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-admin-web/issues/1), abierto. |
+| [`retiro-mobile-app`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-mobile-app) | `main` contiene README y planificación; todavía no hay código Flutter ni workflow de Actions. El issue #1 y el roadmap incluyen Padres, Guardias y Cuidador Fijo. | [#1 aplicación móvil Flutter](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-mobile-app/issues/1), abierto. |
 
-En la revisión no aparecieron workflows de GitHub Actions en ninguno de los tres repositorios ni pull requests abiertos. Por tanto, las rutas de CI/CD descritas en otras secciones son objetivos, no automatizaciones que ya estén operativas. La lista anterior es una fotografía del estado observado; debe revisarse antes de convertirla en fechas o compromisos de entrega.
+En la revisión no aparecieron workflows de GitHub Actions ni pull requests abiertos en ninguno de los tres repositorios. Por tanto, las rutas de CI/CD descritas en otras secciones son objetivos, no automatizaciones ya operativas. No se pudo verificar el estado del GitHub Project por falta de permisos de lectura; su existencia/configuración queda sin confirmar. La tabla es una fotografía al 11 de diciembre y debe revisarse antes de convertirla en fechas o compromisos de entrega.
 
 ### 7.2. Cómo organizar el trabajo en GitHub
 

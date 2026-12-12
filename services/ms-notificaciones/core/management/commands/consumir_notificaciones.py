@@ -8,7 +8,7 @@ Mensaje esperado (publicado por los servicios productores del evento vía shared
         "institucion_id": 4,             # 0 o ausente si es un evento global
         "tipo": "retiro.confirmado",
         "titulo": "Retiro confirmado",
-        "mensaje": "Tu hijo fue retirado por María Pérez a las 14:05.",
+        "mensaje": "Se confirmó un retiro autorizado.",
         "referencia": "retiro:789",      # opcional
         "emisor_id": null                # opcional
     }

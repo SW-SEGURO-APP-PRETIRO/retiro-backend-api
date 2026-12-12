@@ -69,7 +69,7 @@ No ejecutar `docker compose up <servicio>` hasta que el servicio esté registrad
 - `ms-auth` es el emisor JWT RS256; los otros servicios validan usando clave pública. Coordinar cualquier cambio a claims, expiración o autenticación con todos los consumidores y clientes.
 - Publicar OpenAPI de rutas reales con permisos, payloads, errores y paginación. Web y móvil no deben inventar contratos.
 - Para eventos RabbitMQ, acordar versión, productor, consumidores, identificador idempotente, payload, reintentos y comportamiento ante fallos. El helper compartido no es por sí mismo una especificación de eventos ni garantiza entrega transaccional.
-- Resolver la transición del monolito (sesiones Django) a microservicios (JWT) antes de conectar clientes a autenticación. Resolver también el mecanismo seguro de autenticación WSS: el contrato JWT actual describe token en query string, lo que requiere decisión coordinada antes de que un cliente implemente ese flujo.
+- Resolver la transición del monolito (sesiones Django) a microservicios (JWT) antes de conectar clientes a autenticación. El endpoint WSS transitorio de `ms-notificaciones` autentica con el primer mensaje de aplicación, no con un token en URL; el protocolo y sus límites están en [`contracts/jwt.md`](contracts/jwt.md). `ms-chat` debe conservarlo o coordinar un cambio antes de integrar clientes.
 - La integración no está completa hasta que el flujo real pase por el Gateway y las pruebas de contrato/integración cubran productores, consumidores y cliente afectado.
 
 ### Ramas e issues backend

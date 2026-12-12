@@ -1,16 +1,18 @@
 """Pruebas del WebSocket de notificaciones y presencia (HU-25, HU-27, HU-28).
 
-La autenticación JWT del handshake (core/ws_auth.py) se prueba por separado: aquí se
-inyecta scope["user"] directamente, como lo dejaría el middleware ya resuelto.
+La autenticación se simula en la frontera de validación JWT, y cada conexión usa el
+protocolo real de primer mensaje antes de recibir notificaciones o presencia.
 """
 import pytest
 from channels.db import database_sync_to_async
 from channels.testing import WebsocketCommunicator
 
+from core import consumers
 from core.consumers import NotificacionesConsumer
 from core.services import crear_y_emitir_notificacion, enviar_mensaje_sala
 
 pytestmark = pytest.mark.django_db(transaction=True)
+_USUARIOS_POR_TOKEN = {}
 
 
 class _UsuarioFalso:
@@ -22,20 +24,69 @@ class _UsuarioFalso:
         self.institucion_id = institucion_id
 
 
+@pytest.fixture(autouse=True)
+def simular_validacion_jwt(monkeypatch):
+    _USUARIOS_POR_TOKEN.clear()
+
+    async def autenticar(token):
+        return _USUARIOS_POR_TOKEN.get(token)
+
+    monkeypatch.setattr(consumers, "_usuario_desde_token", autenticar)
+    yield
+    _USUARIOS_POR_TOKEN.clear()
+
+
 async def _conectar(usuario):
     comunicador = WebsocketCommunicator(NotificacionesConsumer.as_asgi(), "/ws/notificaciones/")
-    comunicador.scope["user"] = usuario
     conectado, _ = await comunicador.connect()
+    token = f"token-{id(usuario)}"
+    _USUARIOS_POR_TOKEN[token] = usuario
+    await comunicador.send_json_to({"evento": "auth", "access_token": token})
+    assert await comunicador.receive_json_from() == {"evento": "auth.ok"}
     return comunicador, conectado
 
 
 @pytest.mark.asyncio
-async def test_sin_usuario_rechaza_la_conexion():
+async def test_autenticacion_debe_ser_el_primer_mensaje():
     comunicador = WebsocketCommunicator(NotificacionesConsumer.as_asgi(), "/ws/notificaciones/")
-    comunicador.scope["user"] = None
-    conectado, codigo = await comunicador.connect()
-    assert conectado is False
-    assert codigo == 4001
+    conectado, _ = await comunicador.connect()
+    assert conectado is True
+    await comunicador.send_json_to({"evento": "ping"})
+    cierre = await comunicador.receive_output()
+    assert cierre == {"type": "websocket.close", "code": 4001}
+
+
+@pytest.mark.asyncio
+async def test_json_invalido_antes_de_autenticarse_cierra_la_conexion():
+    comunicador = WebsocketCommunicator(NotificacionesConsumer.as_asgi(), "/ws/notificaciones/")
+    conectado, _ = await comunicador.connect()
+    assert conectado is True
+    await comunicador.send_to(text_data="{")
+    cierre = await comunicador.receive_output()
+    assert cierre == {"type": "websocket.close", "code": 4001}
+
+
+@pytest.mark.asyncio
+async def test_token_en_query_string_no_autentica():
+    comunicador = WebsocketCommunicator(
+        NotificacionesConsumer.as_asgi(),
+        "/ws/notificaciones/?token=token-valido",
+    )
+    conectado, _ = await comunicador.connect()
+    assert conectado is True
+    await comunicador.send_json_to({"evento": "ping"})
+    cierre = await comunicador.receive_output()
+    assert cierre == {"type": "websocket.close", "code": 4001}
+
+
+@pytest.mark.asyncio
+async def test_cierra_si_no_se_autentica_en_el_plazo(monkeypatch):
+    monkeypatch.setattr(consumers, "AUTH_TIMEOUT_SECONDS", 0)
+    comunicador = WebsocketCommunicator(NotificacionesConsumer.as_asgi(), "/ws/notificaciones/")
+    conectado, _ = await comunicador.connect()
+    assert conectado is True
+    cierre = await comunicador.receive_output()
+    assert cierre == {"type": "websocket.close", "code": 4001}
 
 
 @pytest.mark.asyncio
