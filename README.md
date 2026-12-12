@@ -19,7 +19,7 @@ La arquitectura, los requisitos funcionales y de seguridad, y el modelo objetivo
 
 En este repositorio existen `ms-auditoria` y `ms-notificaciones`; el resto de los servicios y la integración completa siguen el alcance de los [issues backend #5–#9](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues). No asumir que una ruta, evento o flujo descrito en la arquitectura ya está implementado: integrar únicamente con OpenAPI y contratos publicados por cada servicio.
 
-El directorio `src/` aún contiene código Django anterior a la arquitectura objetivo. Cada responsable debe migrar o reimplementar las reglas de su dominio y retirar únicamente el código que ya tenga reemplazo verificado. No borrar `src/` ni código compartido antes de comprobar los flujos sustitutos, las dependencias y las pruebas de integración.
+El directorio `src/` conserva el monolito como referencia de migración en `main`. Cada responsable puede consultar y adaptar el código, las reglas de negocio, los modelos, las validaciones y las pruebas de su dominio para implementarlos en el microservicio asignado. No importar `src/` como dependencia de ejecución ni copiar el monolito completo. Las plantillas y recursos web antiguos ayudan a identificar los flujos, pero la nueva SPA se implementa en `retiro-admin-web` con Vue. Retirar código de `src/` únicamente cuando el reemplazo del dominio y sus pruebas estén verificados.
 
 ## Repositorios del producto
 
@@ -29,7 +29,9 @@ El directorio `src/` aún contiene código Django anterior a la arquitectura obj
 
 ## Desarrollo y contribución
 
-Usar el README de cada servicio para sus comandos y pruebas. Los cambios se hacen en ramas vinculadas a issues y se integran mediante Pull Request con las pruebas del dominio afectado.
+El directorio `services/_plantilla/` es el scaffold Django reutilizable; no copiar el proyecto monolítico para crear servicios. El Compose raíz inicia dependencias compartidas de desarrollo, no los microservicios: cada servicio se incorpora cuando su configuración, base de datos, rutas de Gateway y pruebas estén listas.
+
+Para iniciar las dependencias, copia `.env.example` a `.env`, reemplaza los valores de ejemplo y ejecuta `docker compose up -d`. Usa el README de cada servicio para sus comandos y pruebas. Los cambios se hacen en ramas vinculadas a issues y se integran mediante Pull Request con las pruebas del dominio afectado.
 
 Al completar cada issue, su responsable también debe retirar los archivos y dependencias obsoletos de su dominio, después de que las pruebas propias y de integración confirmen el reemplazo. Coordinar cambios en componentes compartidos y registrar cualquier excepción o dependencia pendiente en el issue correspondiente.
 

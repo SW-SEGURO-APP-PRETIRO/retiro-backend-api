@@ -363,6 +363,7 @@ Las cinco personas de **Desarrollo de Software Seguro** trabajan en el backend: 
 
 ### 6.1. Responsabilidades transversales y coordinación
 
+* **Migración desde el monolito:** `retiro-backend-api/src/` se conserva en `main` como referencia de migración. Cada responsable puede consultar y adaptar el código, reglas de negocio, modelos, validaciones y pruebas del dominio asignado para implementarlos en su microservicio; no se debe importar `src/` como dependencia de ejecución ni copiar el monolito completo. Las plantillas y recursos de interfaz existentes sirven para entender los flujos, pero la nueva SPA se implementa en `retiro-admin-web` con Vue. Retirar código de `src/` únicamente cuando el reemplazo del dominio y sus pruebas estén verificados.
 * **Infraestructura backend:** se coordina entre las cinco personas de Desarrollo de Software Seguro; las decisiones de Compose, SQL Server, Redis, RabbitMQ, MinIO, Caddy y CI/CD se documentan y revisan como trabajo compartido en `retiro-backend-api`, no se asignan como sustituto del trabajo de servicios.
 * **Bases de datos y APIs:** la persona responsable de cada microservicio define su esquema, migraciones, endpoints y pruebas; las referencias a otras bases son por ID y se validan mediante APIs/eventos.
 * **Contratos:** cualquier cambio de JWT, eventos RabbitMQ o contratos OpenAPI se revisa con los servicios y clientes afectados antes de integrarlo.

@@ -1,13 +1,10 @@
 services:
-  db:
+  sqlserver:
     image: mcr.microsoft.com/mssql/server:2022-latest
     environment:
       ACCEPT_EULA: "Y"
-      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD}
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env}
       MSSQL_PID: Developer
-    # Solo se expone en loopback para herramientas locales; nunca publiques este puerto en un servidor.
-    # Si ya tienes un SQL Server instalado en tu equipo (usa el 1433), define DB_HOST_PORT en tu .env
-    # (p. ej. 14333) y conecta SSMS/DBeaver a localhost,14333.
     ports:
       - "127.0.0.1:${DB_HOST_PORT:-1433}:1433"
     volumes:
@@ -22,7 +19,6 @@ services:
 
   redis:
     image: redis:7-alpine
-    command: ["redis-server", "--appendonly", "no"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -30,37 +26,44 @@ services:
       retries: 5
     restart: unless-stopped
 
-  app:
-    build: .
-    env_file: .env
+  rabbitmq:
+    image: rabbitmq:3-management
     environment:
-      DB_HOST: db
-      REDIS_URL: redis://redis:6379/0
-    depends_on:
-      db:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    # 1) crea la BD y el usuario si no existen  2) migra  3) arranca ASGI
-    command: >
-      sh -c "python manage.py esperar_bd &&
-             python manage.py migrate --noinput &&
-             daphne -b 0.0.0.0 -p 8000 config.asgi:application"
-    expose:
-      - "8000"
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:?Set RABBITMQ_DEFAULT_USER in .env}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:?Set RABBITMQ_DEFAULT_PASS in .env}
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
 
-  proxy:
-    image: caddy:2-alpine
-    depends_on:
-      - app
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
     ports:
-      - "8443:443"
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
     volumes:
-      - ./proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - minio_data:/data
+    restart: unless-stopped
+
+  gateway:
+    image: caddy:2-alpine
+    ports:
+      - "127.0.0.1:${GATEWAY_HOST_PORT:-8443}:443"
+    volumes:
+      - ./gateway/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
     restart: unless-stopped
 
 volumes:
   sqlserver_data:
+  minio_data:
   caddy_data:

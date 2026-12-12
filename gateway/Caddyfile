@@ -1,0 +1,26 @@
+localhost {
+	tls internal
+	encode gzip
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+	}
+
+	handle /health {
+		respond "Gateway ready; backend routes are not configured." 200
+	}
+
+	handle /api/* {
+		respond "Backend API routes are not configured yet." 503
+	}
+
+	handle /ws/* {
+		respond "WebSocket routes are not configured yet." 503
+	}
+
+	handle {
+		respond "Not Found" 404
+	}
+}

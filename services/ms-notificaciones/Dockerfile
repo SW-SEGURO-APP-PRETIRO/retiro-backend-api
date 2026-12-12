@@ -10,13 +10,11 @@ RUN apt-get update \
 
 WORKDIR /app
 
-# El contexto de build de este Dockerfile es la RAÍZ del repo (ver docker-compose.yml),
-# para poder copiar shared/ junto con el código propio del servicio.
-COPY services/_plantilla/requirements.txt ./requirements.txt
+COPY services/ms-notificaciones/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY shared/ ./shared/
-COPY services/_plantilla/ ./
+COPY services/ms-notificaciones/ ./
 
 EXPOSE 8000
 CMD ["python", "manage.py", "runserver", "0.0.0.0:8000"]
