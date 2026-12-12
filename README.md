@@ -19,7 +19,7 @@ La arquitectura, los requisitos funcionales y de seguridad, y el modelo objetivo
 
 En este repositorio existen `ms-auditoria` y `ms-notificaciones`; el resto de los servicios y la integración completa siguen el alcance de los [issues backend #5–#9](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues). No asumir que una ruta, evento o flujo descrito en la arquitectura ya está implementado: integrar únicamente con OpenAPI y contratos publicados por cada servicio.
 
-El directorio `src/` conserva el monolito como referencia de migración en `main`. Cada responsable puede consultar y adaptar el código, las reglas de negocio, los modelos, las validaciones y las pruebas de su dominio para implementarlos en el microservicio asignado. No importar `src/` como dependencia de ejecución ni copiar el monolito completo. Las plantillas y recursos web antiguos ayudan a identificar los flujos, pero la nueva SPA se implementa en `retiro-admin-web` con Vue. Retirar código de `src/` únicamente cuando el reemplazo del dominio y sus pruebas estén verificados.
+`src/apps/` se conserva temporalmente en `main` como referencia para migrar reglas de negocio a los microservicios. `src/config/` y `src/shared/` también permanecen por ahora como contexto de apoyo; nada de `src/` debe importarse como dependencia de ejecución ni desplegarse como monolito. Las plantillas y recursos estáticos del monolito no se conservan en este repositorio: la interfaz nueva se implementa en `retiro-admin-web` con Vue. Retirar el código de referencia cuando los dominios correspondientes tengan reemplazos y pruebas verificadas.
 
 ## Repositorios del producto
 
