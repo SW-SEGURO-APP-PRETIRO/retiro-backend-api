@@ -27,7 +27,7 @@ Ninguna llave se commitea. `.gitignore` cubre `.env`, `.env.*` (salvo `.env.exam
 | --- | --- | --- | --- | --- |
 | Access | `access` | 15 minutos | 900 | Va en cada petición HTTP. |
 | Access con `step_up: true` | `access` | 5 minutos | 300 | Solo lo devuelve `POST /api/v1/auth/reautenticar/`. |
-| Refresh | `refresh` | 7 días | 604800 | Solo se usa en `POST /api/v1/auth/refresh/`. Ningún otro servicio lo acepta. |
+| Refresh | `refresh` | 7 días | 604800 | Lo acepta `ms-auth` en `POST /api/v1/auth/refresh/` y en el cuerpo de `POST /api/v1/auth/cerrar-sesion/`. Ningún otro servicio lo valida. |
 
 El refresh no se rota en cada uso: sigue valiendo hasta su propio `exp` o hasta que `cerrar-sesion` (o un bloqueo) revoca su `jti`. Pedir un access nuevo no arrastra `step_up`.
 
@@ -87,15 +87,13 @@ Los identificadores del cuerpo (`usuario_id`, `rol`, `institucion_id`) no pisan 
 {"evento": "auth", "token": "<access>"}
 ```
 
-Si la firma, el `exp`, el `token_type: access`, el rol y el `jti` son válidos, responde y a partir de ahí los mensajes de la conexión ya van autenticados:
+Si la firma, el `exp`, el `token_type: access`, el rol, el `jti` y un `step_up` booleano son válidos, responde y a partir de ahí los mensajes de la conexión ya van autenticados:
 
 ```json
 {"evento": "auth.ok"}
 ```
 
 Si el mensaje no llega, no es ese JSON, trae un refresh, el access no valida o la URL trae `token` en el query string, el servidor cierra con `4001`. No usa ese query string como credencial.
-
-El código de `ms-notificaciones` que todavía lee `?token=` no es el contrato de los clientes nuevos. El ajuste del handshake queda en el issue de WSS.
 
 ## Revocación inmediata
 

@@ -111,6 +111,17 @@ def test_rutas_y_quien_lleva_bearer():
     for ruta in ("/api/v1/auth/cerrar-sesion/", "/api/v1/auth/reautenticar/"):
         assert doc["paths"][ruta]["post"]["security"] == [{"bearerAccess": []}]
 
+    def respuesta(ruta, codigo):
+        return doc["paths"][ruta]["post"]["responses"][codigo]["$ref"]
+
+    assert respuesta("/api/v1/auth/ingresar/", "401").endswith("/AutenticacionFallida")
+    assert respuesta("/api/v1/auth/refresh/", "401").endswith("/TokenInvalido")
+    assert respuesta("/api/v1/auth/cerrar-sesion/", "401").endswith("/TokenInvalido")
+    assert respuesta("/api/v1/auth/reautenticar/", "401").endswith("/ReautenticacionFallida")
+    ingreso = doc["components"]["responses"]["AutenticacionFallida"]["content"]["application/json"]["example"]
+    assert ingreso["error"]["mensaje"] == "No se pudo iniciar sesión."
+    assert "REAUTENTICACION_FALLIDA" in esquema(doc, "Error")["properties"]["error"]["properties"]["codigo"]["enum"]
+
     assert esquema(doc, "Reautenticacion")["required"] == ["contrasena", "codigo_totp"]
     assert esquema(doc, "DatosAccess")["properties"]["step_up"]["enum"] == [False]
     assert esquema(doc, "DatosAccess")["properties"]["expira_en"]["enum"] == [900]
@@ -165,11 +176,19 @@ def test_politica_de_contrasena_en_los_dos_cambios():
 
 def test_jwt_md_dice_lo_mismo_que_el_openapi():
     texto = JWT.read_text(encoding="utf-8")
-    assert "15 minutos" in texto
-    assert "7 días" in texto
-    assert "900" in texto
-    assert "604800" in texto
-    assert "300" in texto
+    assert "15 minutos | 900" in texto
+    assert "7 días | 604800" in texto
+    assert "5 minutos | 300" in texto
+    duraciones = contrato()["x-retiro-duraciones"]
+    assert esquema(contrato(), "DatosTokens")["properties"]["expira_en"]["enum"] == [
+        duraciones["access_segundos"]
+    ]
+    assert esquema(contrato(), "DatosAccess")["properties"]["expira_en"]["enum"] == [
+        duraciones["access_segundos"]
+    ]
+    assert esquema(contrato(), "DatosStepUp")["properties"]["expira_en"]["enum"] == [
+        duraciones["step_up_segundos"]
+    ]
     assert "4001" in texto
     assert '{"evento": "auth", "token": "<access>"}' in texto
     assert "auth.ok" in texto
@@ -196,4 +215,4 @@ def test_gitignore_no_versiona_llaves_y_el_readme_no_manda_el_token_en_la_url():
     assert "WS /ws/notificaciones/?token=" not in readme
     assert "No va en la URL" in readme
     assert "4001" in readme
-    assert "no es el contrato" in readme
+    assert "no usa el query string como credencial" in readme

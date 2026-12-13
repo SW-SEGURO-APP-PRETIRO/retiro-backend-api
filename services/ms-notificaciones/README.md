@@ -33,9 +33,8 @@ identidades publicados por backend.
   actividad sospechosa a administradores (HU-27) y presencia (HU-28). El contrato de los
   clientes nuevos está en `contracts/jwt.md`: el access va en el primer mensaje JSON
   `{"evento":"auth","token":"<access>"}` y la respuesta es `{"evento":"auth.ok"}`. No va en
-  la URL. Si no valida en 5 segundos, el servidor cierra con `4001`. El código de este
-  servicio todavía acepta `?token=` en el handshake; eso no es el contrato y se retira al
-  alinear el WebSocket.
+  la URL. Si la URL trae `token`, o el primer mensaje no valida en 5 segundos, el servidor
+  cierra con `4001` y no usa el query string como credencial.
 
 ## Push de Firebase Cloud Messaging (HU-25)
 
