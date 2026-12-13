@@ -1,6 +1,6 @@
 # PLAN_ISSUES.md — Plan Consolidado de Épicas e Issues por Repositorio y Área
 
-> **Estado:** Borrador consolidado para revisión del equipo. **Todavía no se han creado subtareas en GitHub.**
+> **Estado:** Subtareas creadas, con padre, dependencias y lugar en el [Project de la organización](https://github.com/orgs/SW-SEGURO-APP-PRETIRO/projects/1). No se partieron las filas: cada ID de este plan es un issue.
 > **Organización GitHub:** `SW-SEGURO-APP-PRETIRO` (`retiro-backend-api`, `retiro-admin-web`, `retiro-mobile-app`).
 > **Fuentes consolidadas:** `docs/system-requirements.md`, `docs/microservices-architecture.md`, `docs/database-model.md` (modelo oficial de **23 tablas en 9 microservicios**), `contracts/jwt.md`, `docs/project-coordination.md` y roadmaps de cada repositorio.
 
@@ -28,6 +28,21 @@
 - **M4 — Pruebas E2E, seguridad y release:** flujo completo por Caddy HTTPS/WSS, fallos de dependencias y despliegue.
 
 Dentro de M0 quedan fijos `BE-1.1`, `BE-4.4`, `BE-5.1`, `BE-5.2` e `INT-2.1`. `BE-5` es trabajo compartido del equipo backend: el padre `#8` solo coordina, no sustituye el servicio de cada dueño.
+
+### Issues creados
+
+El ID del plan va en el título. El número de GitHub es el de cada repositorio. `BE-2.7` quedó bajo el padre `#8` y cita `#9`. `BE-4.7` quedó bajo `#7` y cita `#5`. Los de coordinación `INT-*` viven en el backend y no tienen padre de código. `INT-1.1` (backend `#50`) quedó cerrado: el tablero ya está armado.
+
+| ID | Issue |
+|---|---|
+| BE-1.1 … BE-1.12 | backend `#12` … `#23` |
+| BE-2.1 … BE-2.7 | backend `#24` … `#30` |
+| BE-3.1 … BE-3.7 | backend `#31` … `#37` |
+| BE-4.1 … BE-4.7 | backend `#38` … `#44` |
+| BE-5.1 … BE-5.5 | backend `#45` … `#49` |
+| INT-1.1, INT-2.1, INT-3.1, INT-3.2 | backend `#50`, `#51`, `#52`, `#53` |
+| WEB-1.1 … WEB-4.3 | web `#2` … `#23` |
+| APP-1.1 … APP-5.3 | móvil `#2` … `#18` |
 
 ### Decisiones de negocio cerradas
 
