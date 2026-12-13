@@ -63,9 +63,9 @@ El modelo relacional global está compuesto por **23 tablas**, distribuidas en n
   1. `Usuario`: Identificador primario `bigint` (consistente con el ER), email, contraseña hash, secret TOTP (2FA), estado de bloqueo, intentos fallidos acumulados y vencimiento de contraseña temporal.
   2. `TokenRecuperacion`: Token criptográfico unívoco, `usuario_id`, vigencia temporal, estado de utilización.
 * **Responsabilidades de Seguridad y Reglas de Negocio:**
-  * **RS-01:** Derivación robusta de contraseñas utilizando el algoritmo Argon2id (`FCS_COP.1`) con parámetros de memoria y costo computacional ajustados contra ataques de fuerza bruta.
+  * **RS-01:** Derivación de contraseñas con Argon2id (`FCS_COP.1`): al menos 19 MiB, 2 iteraciones y paralelismo 1 (`m=19456`, `t=2`, `p=1`). No hay caducidad periódica de la clave elegida.
   * **RS-02:** Detección de anomalías de ingreso y bloqueo temporal de 15 minutos (o definitivo por administración) tras **3 intentos fallidos consecutivos** de autenticación (`FIA_AFL.1`).
-  * **RS-03:** Factor Doble de Autenticación (2FA) obligatorio basado en algoritmos TOTP (RFC 6238).
+  * **RS-03:** Factor doble de autenticación (2FA) obligatorio basado en TOTP (RFC 6238). El secreto se muestra una sola vez al enrolar.
   * **RS-07:** Generación y validación de tokens de recuperación de credenciales de un solo uso (*Single-Use Tokens*) con expiración de 15 minutos e invalidación inmediata tras consumo.
   * Emisión de tokens JSON Web Tokens (JWT) firmados asimétricamente (algoritmo RS256 con clave privada) para autorización stateless en el resto del ecosistema.
 
@@ -95,8 +95,8 @@ El modelo relacional global está compuesto por **23 tablas**, distribuidas en n
 
 * **Base de Datos Asignada:** `db_estudiantes` (Usuario de BD: `usr_estudiantes`)
 * **Tablas (2):**
-  1. `Estudiante`: Alumno registrado, código de matrícula, `institucion_id`, `curso_id`, estado activo y referencia segura a su fotografía institucional mediante `foto_key` almacenada en MinIO/S3.
-  2. `RelacionPadreEstudiante`: Declaración jurídica de patria potestad, custodia legal y grado de parentesco entre el perfil del padre/tutor y el estudiante.
+  1. `Estudiante`: Alumno registrado, `institucion_id`, `curso_id`, estado activo y `foto_key` de su documento de identidad. Esa foto la entrega el padre en el colegio, la sube el Administrador Escolar y se guarda cifrada en MinIO/S3. No hay código de matrícula.
+  2. `RelacionPadreEstudiante`: Vínculo vigente entre el perfil del padre y el estudiante. No guarda parentesco.
 * **Responsabilidades de Seguridad y Reglas de Negocio:**
   * El Administrador Escolar administra los vínculos padre-estudiante y las autorizaciones parentales por estudiante.
   * Aislamiento de identificadores y almacenamiento seguro de imágenes de menores, evitando persistir datos biométricos en tablas relacionales.
@@ -117,7 +117,7 @@ El modelo relacional global está compuesto por **23 tablas**, distribuidas en n
 * **Base de Datos Asignada:** `db_retiros` (Usuario de BD: `usr_retiros`)
 * **Tablas (4):**
   1. `SesionSalida`: Sesión del QR dinámico de un padre o cuidador fijo. No guarda la puerta ni la jornada del guardia; esa jornada vive en `MembresiaInstitucion`.
-  2. `PaseQR`: Token opaco. El QR muestra el token y la base guarda `hash_token`. Estático para temporales, válido cada día del rango hasta la hora de salida más la holgura. Dinámico para el padre y el fijo: rota cada 30 segundos y, en salida normal, vence a la hora de salida más la holgura; en salida anticipada, a los 20 minutos.
+  2. `PaseQR`: Token opaco. El QR muestra el token y la base guarda `hash_token`. Estático para temporales, válido cada día del rango hasta la hora de salida más la holgura. Dinámico para el padre y el fijo: rota cada 30 segundos y, en salida normal, vence a la hora de salida más la holgura. La salida anticipada solo se genera antes de esa hora y vence a los 20 minutos.
   3. `PaseEstudiante`: Asocia los estudiantes incluidos en un QR grupal a sus autorizaciones individuales. Solo se agrupan hermanos del mismo padre con la misma hora de salida.
   4. `Retiro`: Evento individual de entrega por estudiante, con `UNIQUE(pase_id, estudiante_id)` y unicidad adicional por estudiante y día local. Guarda `foto_entrega_key` cifrada y `fecha_hora`.
 * **Responsabilidades de Seguridad y Reglas de Negocio:**
@@ -125,7 +125,7 @@ El modelo relacional global está compuesto por **23 tablas**, distribuidas en n
   * La autorización de un cuidador fijo permanece vigente hasta revocarse. La temporal cubre los días elegidos, una salida por día. `RECHAZADO` es una solicitud fija no aprobada; `REVOCADO`, un permiso cancelado. El Administrador Escolar aprueba o rechaza solo al fijo; el padre activa al temporal. El padre y el Administrador Escolar pueden revocar.
   * Un estudiante solo puede tener un retiro por día local, aunque se usen pases distintos. El día se calcula con la zona horaria configurada para la institución.
   * Todas las imágenes se cifran con Fernet antes de almacenarse. La foto del documento del fijo y del temporal se conserva mientras exista una autorización pendiente o vigente y se elimina cuando todas se rechazan, revocan o completan. La foto del estudiante se elimina al inactivarlo. La evidencia de entrega se configura por institución, de 30 a 365 días y 90 por defecto; solo el padre vinculado y el Administrador Escolar pueden verla. El Administrador del Sistema no accede a evidencia operativa.
-  * El contenido del QR es un token opaco. Una cámara común muestra esa cadena. Los nombres y documentos solo los devuelve `POST /api/v1/retiros/validar/` a un `GUARDIA` autenticado.
+  * El contenido del QR es un token opaco. Una cámara común muestra esa cadena. Nombres, números de documento y fotos del documento, de quien retira y del estudiante, solo los devuelve `POST /api/v1/retiros/validar/` a un `GUARDIA` autenticado. Esa respuesta no incluye teléfono, correo ni dirección. Tres QR inválidos en 10 minutos en la misma puerta avisan al colegio; cinco, también al administrador del sistema.
 
 ### 3.7. MS 7: `ms-notificaciones` (Servicio de Alertas y Notificaciones Push)
 
@@ -147,7 +147,7 @@ El modelo relacional global está compuesto por **23 tablas**, distribuidas en n
   3. `MensajeChat`: Carga útil del mensaje, emisor, estampa de tiempo y retención controlada (90 días).
   4. `LecturaMensajeChat`: Confirmación de lectura por participante (`mensaje_id`, `usuario_id`, `leido_en`).
 * **Responsabilidades de Seguridad y Reglas de Negocio:**
-  * Canal de comunicación full-duplex sobre WebSockets seguros (WSS) ejecutado sobre servidor ASGI (*Django Channels / Daphne*), autenticado mediante JWT RS256 en el primer mensaje de aplicación y respaldado por Redis Pub/Sub.
+  * Canal de comunicación full-duplex sobre WebSockets seguros (WSS) ejecutado sobre servidor ASGI (*Django Channels / Daphne*), autenticado mediante JWT RS256 en el primer mensaje JSON. El token no va en la URL. Si no llega en 5 segundos, la conexión cierra con `4001`. El transporte de salas usa Redis Pub/Sub.
   * Persistencia transaccional de mensajería con sanitización de entrada contra XSS y política de retención controlada. El `ADMIN_SISTEMA` no accede a chats operativos escolares.
 
 ### 3.9. MS 9: `ms-auditoria` (Servicio de Bitácora Inmutable y No Repudio)
@@ -156,7 +156,7 @@ El modelo relacional global está compuesto por **23 tablas**, distribuidas en n
 * **Tablas (1):**
   1. `EventoAuditoria`: Identificador autoincremental secuencial estricto, estampa de tiempo UTC, `usuario_id` actuante, IP de origen, tipo de evento, detalle técnico en formato JSON, `hash_anterior` (SHA-256) y `hash_propio` (SHA-256).
 * **Responsabilidades de Seguridad y Reglas de Negocio:**
-* **RS-19, RS-20, RS-21:** Implementación de una bitácora inmutable de solo-adición (*Append-Only*). Cada nuevo registro computa su propio hash criptográfico SHA-256 usando `(institucion_id, secuencia)` antes del `INSERT` (para no requerir `UPDATE` posterior) e incluyendo el hash del registro precedente:
+* **RS-19, RS-20, RS-21:** Implementación de una bitácora inmutable de solo-adición (*Append-Only*). Cada nuevo registro computa su hash SHA-256 antes del `INSERT`, sin un `UPDATE` posterior. La preimagen incluye institución, secuencia, fecha, actor, categoría, tipo, resultado, IP, detalle y el hash anterior:
 
 $$
 \text{hash\_propio} = \text{SHA256}(\text{institucion\_id} + \text{secuencia} + \text{fecha.isoformat()} + \text{actor\_id} + \text{categoria} + \text{tipo} + \text{resultado} + \text{ip\_origen} + \text{detalle\_json} + \text{hash\_anterior})

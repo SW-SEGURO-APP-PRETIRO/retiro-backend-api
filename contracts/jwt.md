@@ -13,13 +13,14 @@ Este documento es la referencia única para cómo se emite y se valida el JWT en
 | Token | Vida | Para qué |
 | --- | --- | --- |
 | `access` | 15 minutos | Va en cada petición. Vive poco a propósito: si se filtra, el daño dura poco (RS-16). |
-| `refresh` | 7 días | Solo se usa contra `POST /api/ms-auth/auth/refresh` para pedir un `access` nuevo. Nunca se manda a otro servicio. |
+| `refresh` | 7 días | Solo se usa contra `POST /api/v1/auth/refresh/` para pedir un `access` nuevo. Nunca se manda a otro servicio. |
 
 ## Claims del `access` token
 
 ```json
 {
   "sub": "123",
+  "perfil_id": "45",
   "rol": "ADMIN_ESCOLAR",
   "institucion_id": 7,
   "token_type": "access",
@@ -30,6 +31,7 @@ Este documento es la referencia única para cómo se emite y se valida el JWT en
 ```
 
 - `sub`: id del usuario (string), siempre.
+- `perfil_id`: id del perfil civil. Va en el `access`. El `refresh` no lo necesita para operar, pero puede repetirlo.
 - `rol`: uno de `ADMIN_SISTEMA`, `ADMIN_ESCOLAR`, `PADRE`, `GUARDIA`, `CUIDADOR_FIJO`. Lista cerrada (RS-18) — un servicio que reciba un rol fuera de esta lista rechaza el token.
 - `institucion_id`: entero, o `null` si es `ADMIN_SISTEMA` (no pertenece a ningún colegio).
 - `jti`: id único del token. Sirve para el deny-list de revocación (ver abajo).
@@ -40,7 +42,7 @@ El `refresh` token lleva los mismos claims más `"token_type": "refresh"`, y **n
 ## Dónde va el token
 
 - HTTP: header `Authorization: Bearer <access_token>`. Nunca en cookie, nunca en la URL.
-- WebSocket (`ms-notificaciones` y `ms-chat`): el navegador no puede mandar headers custom en el handshake, así que cada servicio recibe el token como query string en su endpoint WSS publicado. El servidor lo valida igual que en HTTP, antes de aceptar la conexión.
+- WebSocket (`ms-notificaciones` y `ms-chat`): el token no va en la URL ni en el handshake. El cliente lo envía en el primer mensaje JSON. Si ese mensaje no llega y no valida en 5 segundos, el servidor cierra con `4001`. Un mensaje posterior ya va sobre la conexión autenticada.
 
 ## Revocación inmediata (RS-17)
 
@@ -52,13 +54,11 @@ Como el JWT es *stateless*, no hay forma de "borrarlo" antes de que expire por s
 
 ## Reautenticación en acciones delicadas (RS-06)
 
-Para endpoints marcados como sensibles (aprobar cuidador, suspender institución, etc.), no basta el `access` token normal. `ms-auth` expone `POST /api/ms-auth/auth/reautenticar` que pide la contraseña otra vez y devuelve un claim adicional de corta vida:
+Para endpoints marcados como sensibles no basta el `access` token normal. `ms-auth` expone `POST /api/v1/auth/reautenticar/`, que exige la contraseña y el TOTP vigente. Si ambos son válidos, emite un `access` con `step_up: true`.
 
-```json
-{ "step_up": true, "exp": 1733600300 }
-```
+La marca dura 5 minutos desde esa prueba y no se renueva cuando la acción termina. Otra acción sensible dentro de esos 5 minutos reutiliza la misma marca. El servicio exige `step_up: true` sin expirar; si falta, responde 403.
 
-(expira en 5 minutos). El servicio que ejecuta la acción sensible exige que el token traiga `step_up: true` y no haya expirado ese campo — si no, responde 403 pidiendo reautenticación.
+Mostrar el QR del día, escanear y confirmar la entrega no piden esta reautenticación. El guardia y el cuidador fijo no tienen `step_up` distinto del 2FA del login.
 
 ## Qué cambia si esto se actualiza
 

@@ -54,7 +54,7 @@ Las etiquetas genéricas GitHub `enhancement` y `documentation` pueden usarse ad
 
 - **INT-2.1 — Acordar y publicar contratos OpenAPI y JWT.** Responsable coordinador: `@A-PerfectStranger`; Katiuska (`@alison2704`) mantiene la propiedad emisora de JWT y cada dueño de servicio la de sus rutas. Criterios: rutas reales, roles/permisos, claims, payloads, errores, paginación y compatibilidad documentados; los clientes no inventan endpoints.
 - **INT-2.2 — Versionar eventos RabbitMQ.** Responsable: Evelin (`@EveRocha11`) como coordinadora de consumidores, con los productores como coautores. Criterios: versión, productor/consumidor, identificador idempotente, payload, institución/actor, reintentos y comportamiento ante fallos.
-- **INT-2.3 — Desbloquear integración de WSS.** Responsables: Génesis (`@GenesisDaena`) para `ms-chat` y responsables de clientes afectados. Criterios: acordar y documentar un mecanismo de autenticación WSS coherente con la política de no enviar JWT en URLs antes de implementar el handshake en los clientes.
+- **INT-2.3 — Desbloquear integración de WSS.** Responsables: Génesis (`@GenesisDaena`) para `ms-chat` y responsables de clientes afectados. Criterios: el cliente envía el JWT en el primer mensaje JSON, nunca en la URL; si no valida en 5 segundos, el servidor cierra con `4001`. El contrato está en `contracts/jwt.md`.
 - **INT-2.4 — Acordar compatibilidad de versiones y releases.** Participan responsables backend, Christian (`@ChristianPuchaicela`) y Esteban (`@estebanda2k1`). Criterios: registrar qué versión OpenAPI/eventos consume cada cliente; desplegar backend compatible antes de liberar clientes dependientes.
 
 ## Épica común INT-3 — Pruebas end-to-end y release
