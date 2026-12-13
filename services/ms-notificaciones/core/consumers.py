@@ -58,13 +58,8 @@ class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
             await self.close(code=CODIGO_NO_AUTENTICADO)
             return
 
-        # Los tests del consumer inyectan el usuario ya resuelto. En producción el
-        # middleware lo deja en None y la credencial llega en el primer mensaje.
-        usuario = self.scope.get("user")
-        if usuario is not None:
-            await self._entrar(usuario)
-            return
-
+        # Nadie entra por traer ya un usuario en el scope. El middleware lo borra
+        # y, si no estuviera, el primer mensaje sigue siendo la única credencial.
         await self.accept()
         self._espera_auth = asyncio.create_task(self._vencer_auth())
 

@@ -1,6 +1,8 @@
-"""Autenticación JWT del handshake WebSocket (core/ws_auth.py). Antes de esta
-revisión no existía ningún test de este módulo: los tests del consumer inyectan
-scope["user"] directamente, sin pasar por el middleware real."""
+"""Autenticación JWT del handshake WebSocket (core/ws_auth.py).
+
+El consumer no mira scope["user"]: el primer mensaje es la única credencial.
+Estos tests cubren la firma y el middleware, que borra cualquier usuario previo.
+"""
 import time
 
 import jwt
