@@ -12,6 +12,21 @@ from rest_framework.permissions import BasePermission
 
 _redis = redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
 
+ROLES_CERRADOS = frozenset({
+    "ADMIN_SISTEMA",
+    "ADMIN_ESCOLAR",
+    "PADRE",
+    "GUARDIA",
+    "CUIDADOR_FIJO",
+})
+VIDA_ACCESS_SEGUNDOS = 900
+VIDA_STEP_UP_SEGUNDOS = 300
+
+
+def _entero(valor) -> bool:
+    # bool es subclase de int: True no es un timestamp ni un id de plantel.
+    return type(valor) is int
+
 
 class Usuario:
     """Representa al usuario autenticado, reconstruido desde los claims del JWT."""
@@ -23,7 +38,37 @@ class Usuario:
         self.rol = claims["rol"]
         self.institucion_id = claims.get("institucion_id")
         self.jti = claims["jti"]
-        self.step_up = claims.get("step_up", False)
+        self.step_up = claims["step_up"]
+
+
+def validar_access(claims: dict) -> None:
+    """Reglas de contracts/jwt.md para un access. No mira la revocación del jti."""
+    if claims.get("token_type") != "access":
+        raise AuthenticationFailed("Se requiere un access token, no un refresh token")
+    if claims.get("rol") not in ROLES_CERRADOS:
+        raise AuthenticationFailed("Rol no permitido")
+    if not isinstance(claims.get("step_up"), bool):
+        raise AuthenticationFailed("Token inválido")
+    if not isinstance(claims.get("sub"), str) or not claims["sub"]:
+        raise AuthenticationFailed("Token inválido")
+    if not isinstance(claims.get("perfil_id"), str) or not claims["perfil_id"]:
+        raise AuthenticationFailed("Token inválido")
+    if not isinstance(claims.get("jti"), str) or not claims["jti"]:
+        raise AuthenticationFailed("Token inválido")
+    if not _entero(claims.get("iat")) or not _entero(claims.get("exp")):
+        raise AuthenticationFailed("Token inválido")
+    vida = claims["exp"] - claims["iat"]
+    vida_esperada = VIDA_STEP_UP_SEGUNDOS if claims["step_up"] else VIDA_ACCESS_SEGUNDOS
+    if vida != vida_esperada:
+        raise AuthenticationFailed("Token inválido")
+    if "institucion_id" not in claims:
+        raise AuthenticationFailed("Token inválido")
+    institucion = claims["institucion_id"]
+    if claims["rol"] == "ADMIN_SISTEMA":
+        if institucion is not None:
+            raise AuthenticationFailed("Token inválido")
+    elif not _entero(institucion):
+        raise AuthenticationFailed("Token inválido")
 
 
 def _jti_revocado(jti: str) -> bool:
@@ -42,8 +87,7 @@ class JWTAuthentication(BaseAuthentication):
         except jwt.InvalidTokenError as exc:
             raise AuthenticationFailed(f"Token inválido: {exc}")
 
-        if claims.get("token_type") != "access":
-            raise AuthenticationFailed("Se requiere un access token, no un refresh token")
+        validar_access(claims)
         if _jti_revocado(claims["jti"]):
             raise AuthenticationFailed("Sesión revocada")
 
@@ -67,4 +111,4 @@ class RequiereReautenticacion(BasePermission):
     """Para acciones delicadas: exige que el JWT traiga step_up=true (ver contracts/jwt.md)."""
 
     def has_permission(self, request, view) -> bool:
-        return bool(getattr(request.user, "step_up", False))
+        return getattr(request.user, "step_up", False) is True

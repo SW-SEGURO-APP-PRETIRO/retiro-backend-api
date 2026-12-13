@@ -50,6 +50,7 @@ class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
     async def connect(self):
         self._redis = None
         self._autenticado = False
+        self._plazo_vencido = False
         self._espera_auth = None
         self.usuario = None
         if _url_trae_token(self.scope):
@@ -71,8 +72,10 @@ class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
             await asyncio.sleep(ESPERA_AUTH_S)
         except asyncio.CancelledError:
             return
-        if not self._autenticado:
-            await self.close(code=CODIGO_NO_AUTENTICADO)
+        if self._autenticado:
+            return
+        self._plazo_vencido = True
+        await self.close(code=CODIGO_NO_AUTENTICADO)
 
     async def _entrar(self, usuario, *, ya_aceptado=False):
         self.usuario = usuario
@@ -87,13 +90,15 @@ class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
         if self.grupo_presencia:
             self.grupos.append(self.grupo_presencia)
 
-        for grupo in self.grupos:
-            await self.channel_layer.group_add(grupo, self.channel_name)
-
+        # auth.ok (o accept) sale antes de unirse a los grupos: un evento del
+        # canal no puede adelantarse al mensaje que declara la sesión abierta.
         if not ya_aceptado:
             await self.accept()
         if ya_aceptado:
             await self.send_json({"evento": "auth.ok"})
+
+        for grupo in self.grupos:
+            await self.channel_layer.group_add(grupo, self.channel_name)
         # En segundo plano: si Redis está lento/caído, no debe retrasar la entrega de
         # mensajes normales (notificaciones, chat) mientras tanto. Se guarda la
         # referencia (y se espera en disconnect) para que una desconexión rápida no
@@ -109,15 +114,24 @@ class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
         if espera is not None:
             espera.cancel()
 
-    async def _autenticar_primer_mensaje(self, text_data):
+    async def _rechazar_si_sigue_abierto(self):
+        if self._plazo_vencido:
+            return
         self._cancelar_espera_auth()
+        await self.close(code=CODIGO_NO_AUTENTICADO)
+
+    async def _autenticar_primer_mensaje(self, text_data):
+        # El plazo sigue corriendo durante la validación. Cancelarlo aquí dejaría
+        # pasar un JWT lento que llegó dentro de la ventana y se resolvió después.
+        if self._plazo_vencido:
+            return
         if not isinstance(text_data, str) or not text_data or len(text_data) > MAX_BYTES_MENSAJE:
-            await self.close(code=CODIGO_NO_AUTENTICADO)
+            await self._rechazar_si_sigue_abierto()
             return
         try:
             contenido = json.loads(text_data)
         except ValueError:
-            await self.close(code=CODIGO_NO_AUTENTICADO)
+            await self._rechazar_si_sigue_abierto()
             return
         token = contenido.get("token") if isinstance(contenido, dict) else None
         if (
@@ -126,11 +140,15 @@ class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
             or not isinstance(token, str)
             or not token
         ):
-            await self.close(code=CODIGO_NO_AUTENTICADO)
+            await self._rechazar_si_sigue_abierto()
             return
         usuario = await _usuario_desde_token(token)
-        if usuario is None:
-            await self.close(code=CODIGO_NO_AUTENTICADO)
+        if self._plazo_vencido or usuario is None:
+            await self._rechazar_si_sigue_abierto()
+            return
+        self._autenticado = True
+        self._cancelar_espera_auth()
+        if self._plazo_vencido:
             return
         await self._entrar(usuario, ya_aceptado=True)
 

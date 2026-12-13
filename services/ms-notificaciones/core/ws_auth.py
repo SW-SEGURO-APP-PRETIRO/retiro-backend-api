@@ -12,11 +12,11 @@ from channels.db import database_sync_to_async
 from channels.middleware import BaseMiddleware
 from django.conf import settings
 
-from shared.jwt_auth import Usuario
+from rest_framework.exceptions import AuthenticationFailed
+
+from shared.jwt_auth import Usuario, validar_access
 
 logger = logging.getLogger(__name__)
-
-ROLES = frozenset({"ADMIN_SISTEMA", "ADMIN_ESCOLAR", "PADRE", "GUARDIA", "CUIDADOR_FIJO"})
 
 _redis = None
 
@@ -49,25 +49,9 @@ def _usuario_desde_token(token: str) -> Usuario | None:
         claims = jwt.decode(token, settings.JWT_PUBLIC_KEY, algorithms=["RS256"])
     except jwt.InvalidTokenError:
         return None
-    if claims.get("token_type") != "access":
-        return None
-    if claims.get("rol") not in ROLES:
-        return None
-    if not isinstance(claims.get("step_up"), bool):
-        return None
-    if not isinstance(claims.get("sub"), str) or not claims["sub"]:
-        return None
-    if not isinstance(claims.get("jti"), str) or not claims["jti"]:
-        return None
-    if not isinstance(claims.get("perfil_id"), str) or not claims["perfil_id"]:
-        return None
-    if "institucion_id" not in claims:
-        return None
-    institucion = claims["institucion_id"]
-    if claims["rol"] == "ADMIN_SISTEMA":
-        if institucion is not None:
-            return None
-    elif type(institucion) is not int:
+    try:
+        validar_access(claims)
+    except AuthenticationFailed:
         return None
     if _jti_revocado(claims["jti"]):
         return None

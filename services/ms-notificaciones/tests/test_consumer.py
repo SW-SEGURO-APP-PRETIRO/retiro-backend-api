@@ -3,6 +3,8 @@
 El handshake real (primer mensaje, sin token en la URL) se prueba en test_ws_auth.py.
 Aquí se inyecta scope["user"] ya resuelto para no repetir ese mensaje en cada caso.
 """
+import asyncio
+
 import pytest
 from channels.db import database_sync_to_async
 from channels.testing import WebsocketCommunicator
@@ -66,6 +68,25 @@ async def test_el_primer_mensaje_autentica(monkeypatch):
     await comunicador.send_json_to({"evento": "auth", "token": "access-de-prueba"})
     assert await comunicador.receive_json_from() == {"evento": "auth.ok"}
     await comunicador.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_si_la_validacion_tarda_mas_que_el_plazo_no_abre_sesion(monkeypatch):
+    monkeypatch.setattr("core.consumers.ESPERA_AUTH_S", 0.05)
+
+    async def _lento(token):
+        await asyncio.sleep(0.2)
+        return _UsuarioFalso(id=7, institucion_id=0)
+
+    monkeypatch.setattr("core.consumers._usuario_desde_token", _lento)
+    comunicador = WebsocketCommunicator(NotificacionesConsumer.as_asgi(), "/ws/notificaciones/")
+    comunicador.scope["user"] = None
+    conectado, _ = await comunicador.connect()
+    assert conectado is True
+    await comunicador.send_json_to({"evento": "auth", "token": "access-lento"})
+    salida = await comunicador.receive_output(timeout=1)
+    assert salida["type"] == "websocket.close"
+    assert salida["code"] == 4001
 
 
 @pytest.mark.asyncio

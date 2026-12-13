@@ -37,6 +37,7 @@ pytestmark = pytest.mark.django_db
 
 
 def _token(**extra) -> str:
+    ahora = int(time.time())
     claims = {
         "sub": "1",
         "perfil_id": "45",
@@ -45,9 +46,12 @@ def _token(**extra) -> str:
         "jti": "jti-de-prueba",
         "token_type": "access",
         "step_up": False,
-        "exp": int(time.time()) + 300,
+        "iat": ahora,
+        "exp": ahora + 900,
     }
     claims.update(extra)
+    if "exp" not in extra and claims.get("step_up") is True:
+        claims["exp"] = claims["iat"] + 300
     return jwt.encode(claims, _CLAVE_PRIVADA, algorithm="RS256")
 
 
@@ -83,6 +87,54 @@ async def test_rol_fuera_de_la_lista_no_autentica():
 @pytest.mark.asyncio
 async def test_step_up_ausente_no_autentica():
     assert await _usuario_desde_token(_token(step_up=None)) is None
+
+
+@pytest.mark.asyncio
+async def test_sin_iat_no_autentica():
+    ahora = int(time.time())
+    claims = {
+        "sub": "1",
+        "perfil_id": "45",
+        "rol": "PADRE",
+        "institucion_id": 4,
+        "jti": "jti-de-prueba",
+        "token_type": "access",
+        "step_up": False,
+        "exp": ahora + 900,
+    }
+    token = jwt.encode(claims, _CLAVE_PRIVADA, algorithm="RS256")
+    assert await _usuario_desde_token(token) is None
+
+
+@pytest.mark.asyncio
+async def test_hs256_no_autentica():
+    ahora = int(time.time())
+    claims = {
+        "sub": "1",
+        "perfil_id": "45",
+        "rol": "PADRE",
+        "institucion_id": 4,
+        "jti": "jti-de-prueba",
+        "token_type": "access",
+        "step_up": False,
+        "iat": ahora,
+        "exp": ahora + 900,
+    }
+    token = jwt.encode(claims, "secreto-de-prueba-hs256-32-bytes", algorithm="HS256")
+    assert await _usuario_desde_token(token) is None
+
+
+@pytest.mark.asyncio
+async def test_vida_distinta_no_autentica():
+    ahora = int(time.time())
+    assert await _usuario_desde_token(_token(iat=ahora, exp=ahora + 60)) is None
+
+
+@pytest.mark.asyncio
+async def test_step_up_de_300_segundos_autentica():
+    usuario = await _usuario_desde_token(_token(step_up=True))
+    assert usuario is not None
+    assert usuario.step_up is True
 
 
 @pytest.mark.asyncio
