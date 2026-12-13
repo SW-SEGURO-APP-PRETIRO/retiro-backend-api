@@ -158,7 +158,7 @@
         "operationId": "reautenticar",
         "tags": ["auth"],
         "summary": "Emitir un access con step-up",
-        "description": "Exige el access vigente, la contraseña y el TOTP. Si ambos factores cierran, devuelve otro access con `step_up: true` y `exp - iat` de 300 s. El access anterior sigue valiendo, con `step_up: false`, hasta su propio `exp`. El refresh no cambia. Usar la marca no la renueva. Los otros servicios responden 403 si la acción sensible no trae `step_up: true` todavía vigente. Mostrar el QR del día, escanear y confirmar la entrega no usan este endpoint.",
+        "description": "Exige el access vigente, la contraseña y el TOTP. Si ambos factores cierran, devuelve otro access con `step_up: true` y `exp - iat` de 300 s. El access anterior sigue valiendo, con `step_up: false`, hasta su propio `exp`. El refresh no cambia. Usar la marca no la renueva. Los otros servicios responden 403 si la acción sensible no trae `step_up: true` todavía vigente. Mostrar el QR del día, escanear y confirmar la entrega no usan este endpoint. Si el Bearer no es un access vigente, el cuerpo es `TOKEN_INVALIDO`. Si el access vale y la contraseña o el TOTP fallan, el cuerpo es `REAUTENTICACION_FALLIDA` y no incrementa el bloqueo del ingreso.",
         "security": [
           {
             "bearerAccess": []
@@ -196,7 +196,7 @@
         "operationId": "cambiarContrasenaTemporal",
         "tags": ["auth"],
         "summary": "Cambiar la clave temporal y enrolar TOTP",
-        "description": "Público: autoriza el `ticket` de `ingresar`, no un Bearer. La cuenta todavía no tiene TOTP activo. Guarda la clave nueva, genera el secreto, deja `totp_activo` en verdadero y devuelve el secreto en esta respuesta. No hay segunda lectura y no devuelve JWT. El ingreso siguiente usa la clave nueva y el código TOTP.",
+        "description": "Público: autoriza el `ticket` de `ingresar`, no un Bearer. La cuenta todavía no tiene TOTP activo. Guarda la clave nueva, genera el secreto, deja `totp_activo` en verdadero y devuelve el secreto en esta respuesta. No hay segunda lectura y no devuelve JWT. El ingreso siguiente usa la clave nueva y el código TOTP. Si el ticket falta, venció, se usó o no existe, responde `TICKET_INVALIDO` sin decir cuál. Si el ticket vale y la clave actual no, responde `CONTRASENA_ACTUAL_INVALIDA` y no lo consume. Si el ticket y la clave actual valen pero la nueva no cumple la política, responde `POLITICA_CONTRASENA` y no lo consume. Un cuerpo que no cumple el esquema responde `SOLICITUD_INVALIDA`.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -261,7 +261,7 @@
         "operationId": "confirmarRecuperacion",
         "tags": ["auth"],
         "summary": "Consumir el token de recuperación",
-        "description": "Público. El token viaja en el cuerpo, nunca en la URL. Sirve una vez. Si está vencido, usado o no existe, la respuesta es la misma `TOKEN_INVALIDO`, aunque la clave nueva tampoco cumpla la política. Si el token es válido y la clave no cumple, responde `POLITICA_CONTRASENA` y no lo consume. No devuelve JWT ni un secreto TOTP nuevo: después hay que ingresar con la clave nueva y el TOTP que ya estaba enrolado.",
+        "description": "Público. El token viaja en el cuerpo, nunca en la URL. Sirve una vez. Si está vencido, usado o no existe, la respuesta es la misma `TOKEN_INVALIDO`, aunque la clave nueva tampoco cumpla la política. Si el token es válido y la clave no cumple, responde `POLITICA_CONTRASENA` y no lo consume. Un cuerpo que no cumple el esquema responde `SOLICITUD_INVALIDA`. No devuelve JWT ni un secreto TOTP nuevo: después hay que ingresar con la clave nueva y el TOTP que ya estaba enrolado.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -353,11 +353,58 @@
         }
       },
       "SolicitudInvalida": {
-        "description": "Ticket o token de recuperación inválido, o clave que no cumple la política. `TOKEN_INVALIDO` no distingue vencido, usado o desconocido.",
+        "description": "El codigo depende de la operación: ticket, clave actual, política, token de recuperación o cuerpo mal formado. `TOKEN_INVALIDO` y `TICKET_INVALIDO` no distinguen vencido, usado o desconocido.",
         "content": {
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "ticket": {
+                "value": {
+                  "error": {
+                    "codigo": "TICKET_INVALIDO",
+                    "mensaje": "El ticket no es válido.",
+                    "detalles": {}
+                  }
+                }
+              },
+              "clave_actual": {
+                "value": {
+                  "error": {
+                    "codigo": "CONTRASENA_ACTUAL_INVALIDA",
+                    "mensaje": "La clave actual no coincide.",
+                    "detalles": {}
+                  }
+                }
+              },
+              "politica": {
+                "value": {
+                  "error": {
+                    "codigo": "POLITICA_CONTRASENA",
+                    "mensaje": "La clave nueva no cumple la política.",
+                    "detalles": {}
+                  }
+                }
+              },
+              "esquema": {
+                "value": {
+                  "error": {
+                    "codigo": "SOLICITUD_INVALIDA",
+                    "mensaje": "La solicitud no es válida.",
+                    "detalles": {}
+                  }
+                }
+              },
+              "recuperacion": {
+                "value": {
+                  "error": {
+                    "codigo": "TOKEN_INVALIDO",
+                    "mensaje": "El token no es válido.",
+                    "detalles": {}
+                  }
+                }
+              }
             }
           }
         }

@@ -17,9 +17,9 @@ Ninguna llave se commitea. `.gitignore` cubre `.env`, `.env.*` (salvo `.env.exam
 | Llave | Quién la monta | Variable | Dónde no va |
 | --- | --- | --- | --- |
 | Privada | Solo el contenedor de `ms-auth`, por secreto o volumen de lectura | `JWT_PRIVATE_KEY_PATH` | Repo, imagen, base de datos, logs, clientes |
-| Pública | Cada servicio que valida, por secreto o volumen de solo lectura | `JWT_PUBLIC_KEY_PATH` o, si no hay archivo, `JWT_PUBLIC_KEY` | Repo. No hace falta para firmar |
+| Pública | Cada servicio que valida, por secreto o volumen de solo lectura | `JWT_PUBLIC_KEY_PATH`. El proceso la carga en el setting `JWT_PUBLIC_KEY`. No hay un segundo origen. | Repo. No hace falta para firmar |
 
-`.env.example` solo trae la ruta, nunca el PEM. Un ejemplo de desarrollo se genera fuera del árbol y se monta en `shared/keys/`, que ya está ignorado.
+`.env.example` solo trae la ruta, nunca el PEM. Un ejemplo de desarrollo se genera fuera del árbol y se monta en `shared/keys/`, que ya está ignorado. Hoy ningún servicio firma: `ms-auth` todavía no existe y será el único que lea `JWT_PRIVATE_KEY_PATH`.
 
 ## Dos tokens, no uno
 
@@ -87,7 +87,7 @@ Los identificadores del cuerpo (`usuario_id`, `rol`, `institucion_id`) no pisan 
 {"evento": "auth", "token": "<access>"}
 ```
 
-Si la firma, el `exp`, el `token_type: access`, el rol, el `jti` y un `step_up` booleano son válidos, responde y a partir de ahí los mensajes de la conexión ya van autenticados:
+Esos 5 segundos incluyen la validación del access. Si la firma, el `exp`, el `iat`, el `token_type: access`, el rol, el `jti`, la vida (`exp - iat` de 900, o 300 si `step_up` es true) y un `step_up` booleano son válidos, responde y solo después une el socket a los grupos de la aplicación:
 
 ```json
 {"evento": "auth.ok"}
