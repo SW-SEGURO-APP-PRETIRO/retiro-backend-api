@@ -1,21 +1,41 @@
 # Contrato de JWT entre servicios
 
-Este documento es la referencia única para cómo se emite y se valida el JWT en los nueve microservicios de la arquitectura. Nadie improvisa claims nuevos sin actualizar esto primero.
+Este documento es la referencia única para cómo se emite y se valida el JWT en los nueve microservicios. Nadie agrega un claim nuevo sin actualizar esto y [`auth.openapi.json`](./auth.openapi.json) en el mismo cambio.
+
+El prefijo HTTP de autenticación es `/api/v1/auth/`. El monolito de referencia usa `/api/v1/autenticacion/` y sesiones de Django: eso no es este contrato.
 
 ## Quién emite, quién valida
 
-- **`ms-auth`** es el único servicio que firma tokens. Guarda la **llave privada** (nunca sale de `ms-auth`, va en su `.env`, nunca en el repo).
-- Los otros ocho servicios solo **validan** con la **llave pública**, que sí vive en el repo porque es pública: [`contracts/jwt_public.pem`](./jwt_public.pem) (la genera `ms-auth` y la commitea aquí cuando esté lista). La validación la hace la misma librería compartida `shared/jwt_auth.py` — no se reimplementa por servicio.
-- Algoritmo: **RS256** (asimétrico). Nunca HS256 — con HS256 cualquier servicio que valida también podría firmar, y no queremos que `ms-retiros` pueda emitir tokens como si fuera `ms-auth`.
+- **`ms-auth`** es el único servicio que firma tokens. Lo hace con la llave privada RS256.
+- Los otros ocho servicios solo validan. Usan la llave pública y la librería `shared/jwt_auth.py`. No reimplementan la validación ni llaman a `ms-auth` en cada request.
+- Algoritmo: **RS256**. Se rechaza `none` y `HS256`. Con HS256 cualquier servicio que valida también podría firmar.
+
+## Dónde viven las llaves
+
+Ninguna llave se commitea. `.gitignore` cubre `.env`, `.env.*` (salvo `.env.example`), `shared/keys/` y `*.pem`.
+
+| Llave | Quién la monta | Variable | Dónde no va |
+| --- | --- | --- | --- |
+| Privada | Solo el contenedor de `ms-auth`, por secreto o volumen de lectura | `JWT_PRIVATE_KEY_PATH` | Repo, imagen, base de datos, logs, clientes |
+| Pública | Cada servicio que valida, por secreto o volumen de solo lectura | `JWT_PUBLIC_KEY_PATH` o, si no hay archivo, `JWT_PUBLIC_KEY` | Repo. No hace falta para firmar |
+
+`.env.example` solo trae la ruta, nunca el PEM. Un ejemplo de desarrollo se genera fuera del árbol y se monta en `shared/keys/`, que ya está ignorado.
 
 ## Dos tokens, no uno
 
-| Token | Vida | Para qué |
-| --- | --- | --- |
-| `access` | 15 minutos | Va en cada petición. Vive poco a propósito: si se filtra, el daño dura poco (RS-16). |
-| `refresh` | 7 días | Solo se usa contra `POST /api/v1/auth/refresh/` para pedir un `access` nuevo. Nunca se manda a otro servicio. |
+| Token | `token_type` | Vida | Segundos (`exp - iat`) | Para qué |
+| --- | --- | --- | --- | --- |
+| Access | `access` | 15 minutos | 900 | Va en cada petición HTTP. |
+| Access con `step_up: true` | `access` | 5 minutos | 300 | Solo lo devuelve `POST /api/v1/auth/reautenticar/`. |
+| Refresh | `refresh` | 7 días | 604800 | Solo se usa en `POST /api/v1/auth/refresh/`. Ningún otro servicio lo acepta. |
 
-## Claims del `access` token
+El refresh no se rota en cada uso: sigue valiendo hasta su propio `exp` o hasta que `cerrar-sesion` (o un bloqueo) revoca su `jti`. Pedir un access nuevo no arrastra `step_up`.
+
+El ticket de la clave temporal no es un tercer token. Es opaco, de un solo uso, dura 900 segundos y solo lo acepta `POST /api/v1/auth/cambiar-contrasena-temporal/`. No se valida con `shared/jwt_auth.py` y no se acepta como Bearer. Una cuenta `PENDIENTE` no recibe access, refresh ni ticket.
+
+## Claims
+
+El access y el refresh llevan el mismo conjunto. No hay claims extra.
 
 ```json
 {
@@ -24,42 +44,75 @@ Este documento es la referencia única para cómo se emite y se valida el JWT en
   "rol": "ADMIN_ESCOLAR",
   "institucion_id": 7,
   "token_type": "access",
-  "jti": "a1b2c3d4-...",
+  "jti": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
   "iat": 1733600000,
-  "exp": 1733600900
+  "exp": 1733600900,
+  "step_up": false
 }
 ```
 
-- `sub`: id del usuario (string), siempre.
-- `perfil_id`: id del perfil civil. Va en el `access`. El `refresh` no lo necesita para operar, pero puede repetirlo.
-- `rol`: uno de `ADMIN_SISTEMA`, `ADMIN_ESCOLAR`, `PADRE`, `GUARDIA`, `CUIDADOR_FIJO`. Lista cerrada (RS-18) — un servicio que reciba un rol fuera de esta lista rechaza el token.
-- `institucion_id`: entero, o `null` si es `ADMIN_SISTEMA` (no pertenece a ningún colegio).
-- `jti`: id único del token. Sirve para el deny-list de revocación (ver abajo).
-- `exp`/`iat`: estándar de JWT, en segundos Unix.
+Un access de reautenticación, emitido en ese mismo `iat`, queda así:
 
-El `refresh` token lleva los mismos claims más `"token_type": "refresh"`, y **nada más** — `ms-auth` es el único que lo lee, así que no necesita `rol` ni `institucion_id` para nada (igual se incluyen, por si acaso).
+```json
+{
+  "sub": "123",
+  "perfil_id": "45",
+  "rol": "ADMIN_ESCOLAR",
+  "institucion_id": 7,
+  "token_type": "access",
+  "jti": "b2c3d4e5-f6a7-8901-bcde-f12345678901",
+  "iat": 1733600000,
+  "exp": 1733600300,
+  "step_up": true
+}
+```
+
+- `sub`: `usuario_id`, string, siempre.
+- `perfil_id`: id del perfil civil, string, siempre. Va también en el refresh.
+- `rol`: uno de `ADMIN_SISTEMA`, `ADMIN_ESCOLAR`, `PADRE`, `GUARDIA`, `CUIDADOR_FIJO`. Lista cerrada. Otro valor invalida el token.
+- `institucion_id`: entero, o `null` solo si el rol es `ADMIN_SISTEMA`. Los otros cuatro roles traen el id del plantel. El cuerpo de una petición no puede sustituir este valor.
+- `token_type`: `access` o `refresh`.
+- `jti`: id único del token. Sirve para `jti_revocados`.
+- `iat` y `exp`: segundos Unix. Sin holgura de reloj: si `exp` ya pasó, el token no sirve.
+- `step_up`: booleano, siempre presente. En el refresh es `false`. Un refresh con `step_up: true` es inválido. En el access normal es `false`. En el access de reautenticación es `true` y `exp - iat` es 300, no 900.
+
+Los identificadores del cuerpo (`usuario_id`, `rol`, `institucion_id`) no pisan los claims.
 
 ## Dónde va el token
 
-- HTTP: header `Authorization: Bearer <access_token>`. Nunca en cookie, nunca en la URL.
-- WebSocket (`ms-notificaciones` y `ms-chat`): el token no va en la URL ni en el handshake. El cliente lo envía en el primer mensaje JSON. Si ese mensaje no llega y no valida en 5 segundos, el servidor cierra con `4001`. Un mensaje posterior ya va sobre la conexión autenticada.
+- HTTP: header `Authorization: Bearer <access>`. No va en cookie ni en la URL. Un refresh en ese header se rechaza.
+- WebSocket (`ms-notificaciones`, `ms-chat` y cualquier WSS nuevo): el token no va en la URL, ni en el query string, ni en el handshake. El servidor acepta el socket y espera el primer mensaje JSON, como máximo 5 segundos:
 
-## Revocación inmediata (RS-17)
+```json
+{"evento": "auth", "token": "<access>"}
+```
 
-Como el JWT es *stateless*, no hay forma de "borrarlo" antes de que expire por sí solo. Para los casos donde hace falta cortar el acceso **ya** (cuenta bloqueada, institución suspendida, cuidador revocado):
+Si la firma, el `exp`, el `token_type: access`, el rol y el `jti` son válidos, responde y a partir de ahí los mensajes de la conexión ya van autenticados:
 
-1. `ms-auth` mantiene en Redis un set `jti_revocados` con TTL igual al tiempo que le falte al token para expirar (como el `access` dura solo 15 min, el set nunca crece mucho).
-2. Cada servicio, al validar un token (vía `shared/jwt_auth.py`), además de la firma y el `exp`, pregunta a Redis si ese `jti` está en `jti_revocados`. Si está, rechaza con 401 aunque la firma sea válida.
-3. Cuando se bloquea una cuenta o se suspende una institución, `ms-auth` mete en ese set el `jti` de cualquier `access` token vigente de esa cuenta (o, más simple para el alcance de este bimestre: todos los `jti` emitidos a ese `sub` en los últimos 15 minutos).
+```json
+{"evento": "auth.ok"}
+```
 
-## Reautenticación en acciones delicadas (RS-06)
+Si el mensaje no llega, no es ese JSON, trae un refresh, el access no valida o la URL trae `token` en el query string, el servidor cierra con `4001`. No usa ese query string como credencial.
 
-Para endpoints marcados como sensibles no basta el `access` token normal. `ms-auth` expone `POST /api/v1/auth/reautenticar/`, que exige la contraseña y el TOTP vigente. Si ambos son válidos, emite un `access` con `step_up: true`.
+El código de `ms-notificaciones` que todavía lee `?token=` no es el contrato de los clientes nuevos. El ajuste del handshake queda en el issue de WSS.
 
-La marca dura 5 minutos desde esa prueba y no se renueva cuando la acción termina. Otra acción sensible dentro de esos 5 minutos reutiliza la misma marca. El servicio exige `step_up: true` sin expirar; si falta, responde 403.
+## Revocación inmediata
 
-Mostrar el QR del día, escanear y confirmar la entrega no piden esta reautenticación. El guardia y el cuidador fijo no tienen `step_up` distinto del 2FA del login.
+El JWT no se puede borrar antes de `exp`. Para cortar el acceso ya (cuenta bloqueada, institución suspendida, cierre de sesión):
+
+1. `ms-auth` guarda en Redis el set `jti_revocados`. El TTL de cada `jti` es el tiempo que le queda al token.
+2. `shared/jwt_auth.py` comprueba la firma, el `exp` y ese set. Si el `jti` está, responde 401 aunque la firma sea válida.
+3. Bloquear una cuenta mete en el set los `jti` de access y refresh emitidos a ese `sub` que sigan vigentes (como máximo, los de los últimos 15 minutos para el access y los de los últimos 7 días para el refresh).
+
+## Reautenticación
+
+`POST /api/v1/auth/reautenticar/` exige el access vigente, la contraseña y el TOTP. Si los dos factores cierran, emite otro access con `step_up: true` y vida de 5 minutos. El access anterior sigue valiendo, con `step_up: false`, hasta su propio `exp`. El refresh no cambia.
+
+La marca no se renueva al completar la acción. Otra acción sensible dentro de esos 5 minutos reutiliza el mismo access. El servicio exige `step_up: true` y un `exp` que no haya pasado; si falta, responde 403.
+
+Mostrar el QR del día, escanear y confirmar la entrega no piden esta reautenticación.
 
 ## Qué cambia si esto se actualiza
 
-Cualquier cambio a este contrato (un claim nuevo, un cambio de algoritmo o el tiempo de vida) se coordina entre los responsables de `ms-auth`, los demás servicios backend y los clientes afectados antes de integrarlo.
+Un claim nuevo, otro algoritmo o otro tiempo de vida se acuerda con quien emite (`ms-auth`), con los servicios que validan y con los clientes afectados antes de integrarlo. El OpenAPI de [`auth.openapi.json`](./auth.openapi.json) se actualiza en el mismo cambio.

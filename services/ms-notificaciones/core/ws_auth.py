@@ -1,9 +1,8 @@
-"""Autenticación JWT para el handshake WebSocket (HU-25 a HU-28).
+"""Autenticación JWT del handshake WebSocket que este servicio todavía usa.
 
-El monolito usaba sesiones de Django (AuthMiddlewareStack), que no aplica aquí: todo
-el proyecto se autentica con JWT (shared/jwt_auth.py). El navegador no puede mandar
-un header Authorization en la conexión WS, así que el token viaja en el query string:
-    wss://.../ws/notificaciones/?token=<access_token>
+El contrato de los clientes nuevos está en contracts/jwt.md: el access va en el
+primer mensaje JSON y no en la URL. Este módulo sigue leyendo `?token=` en el
+query string. Eso no es el contrato; se retira al alinear el WebSocket.
 """
 import logging
 from urllib.parse import parse_qs

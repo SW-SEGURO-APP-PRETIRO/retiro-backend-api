@@ -11,6 +11,7 @@ La [arquitectura](microservices-architecture.md), los [requisitos del sistema](s
 
 - [Arquitectura de microservicios](microservices-architecture.md): propiedad de servicios, infraestructura, fases y criterios de integración.
 - [Contrato JWT](../contracts/jwt.md): emisión y validación de tokens entre servicios.
+- [OpenAPI de autenticación](../contracts/auth.openapi.json): rutas `/api/v1/auth/*` alineadas con ese contrato. Todavía no están implementadas.
 
 ## Componentes backend
 
