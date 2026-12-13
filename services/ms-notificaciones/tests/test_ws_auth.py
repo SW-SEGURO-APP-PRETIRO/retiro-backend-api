@@ -2,16 +2,36 @@
 revisión no existía ningún test de este módulo: los tests del consumer inyectan
 scope["user"] directamente, sin pasar por el middleware real."""
 import time
-from pathlib import Path
 
 import jwt
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from core import ws_auth
 from core.ws_auth import _jti_revocado, _usuario_desde_token
 
-_CLAVE_PRIVADA_PATH = Path(__file__).resolve().parents[3] / "shared" / "keys" / "jwt_private.pem"
-_CLAVE_PRIVADA = _CLAVE_PRIVADA_PATH.read_text()
+
+def _par_de_prueba():
+    clave = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    privada = clave.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    publica = clave.public_key().public_bytes(
+        serialization.Encoding.PEM,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    return privada, publica.decode()
+
+
+_CLAVE_PRIVADA, _CLAVE_PUBLICA = _par_de_prueba()
+
+
+@pytest.fixture(autouse=True)
+def _llave_publica(settings):
+    settings.JWT_PUBLIC_KEY = _CLAVE_PUBLICA
 
 pytestmark = pytest.mark.django_db
 
@@ -19,10 +39,12 @@ pytestmark = pytest.mark.django_db
 def _token(**extra) -> str:
     claims = {
         "sub": "1",
+        "perfil_id": "45",
         "rol": "PADRE",
         "institucion_id": 4,
         "jti": "jti-de-prueba",
         "token_type": "access",
+        "step_up": False,
         "exp": int(time.time()) + 300,
     }
     claims.update(extra)
@@ -51,6 +73,59 @@ async def test_token_de_refresh_no_autentica():
 async def test_token_revocado_no_autentica(monkeypatch):
     monkeypatch.setattr(ws_auth, "_jti_revocado", lambda jti: True)
     assert await _usuario_desde_token(_token()) is None
+
+
+@pytest.mark.asyncio
+async def test_rol_fuera_de_la_lista_no_autentica():
+    assert await _usuario_desde_token(_token(rol="OTRO")) is None
+
+
+@pytest.mark.asyncio
+async def test_step_up_ausente_no_autentica():
+    assert await _usuario_desde_token(_token(step_up=None)) is None
+
+
+@pytest.mark.asyncio
+async def test_perfil_ausente_no_autentica():
+    assert await _usuario_desde_token(_token(perfil_id="")) is None
+
+
+@pytest.mark.asyncio
+async def test_admin_sin_plantel_autentica():
+    usuario = await _usuario_desde_token(_token(rol="ADMIN_SISTEMA", institucion_id=None))
+    assert usuario is not None
+    assert usuario.rol == "ADMIN_SISTEMA"
+    assert usuario.institucion_id is None
+
+
+@pytest.mark.asyncio
+async def test_admin_con_plantel_no_autentica():
+    assert await _usuario_desde_token(_token(rol="ADMIN_SISTEMA", institucion_id=4)) is None
+
+
+@pytest.mark.asyncio
+async def test_rol_de_plantel_sin_institucion_no_autentica():
+    assert await _usuario_desde_token(_token(institucion_id=None)) is None
+    assert await _usuario_desde_token(_token(institucion_id=True)) is None
+
+
+@pytest.mark.asyncio
+async def test_el_middleware_no_toma_el_token_de_la_url():
+    visto = {}
+
+    async def app(scope, receive, send):
+        visto["user"] = scope.get("user")
+        visto["token_en_url"] = scope.get("token_en_url")
+
+    await ws_auth.JWTAuthMiddleware(app)(
+        {"type": "websocket", "query_string": b"token=abc"}, None, None
+    )
+    assert visto == {"user": None, "token_en_url": True}
+
+    await ws_auth.JWTAuthMiddleware(app)(
+        {"type": "websocket", "query_string": b""}, None, None
+    )
+    assert visto == {"user": None, "token_en_url": False}
 
 
 def test_jti_revocado_falla_cerrado_si_redis_no_responde(monkeypatch):

@@ -1,7 +1,7 @@
 """Pruebas del WebSocket de notificaciones y presencia (HU-25, HU-27, HU-28).
 
-La autenticación JWT del handshake (core/ws_auth.py) se prueba por separado: aquí se
-inyecta scope["user"] directamente, como lo dejaría el middleware ya resuelto.
+El handshake real (primer mensaje, sin token en la URL) se prueba en test_ws_auth.py.
+Aquí se inyecta scope["user"] ya resuelto para no repetir ese mensaje en cada caso.
 """
 import pytest
 from channels.db import database_sync_to_async
@@ -30,12 +30,54 @@ async def _conectar(usuario):
 
 
 @pytest.mark.asyncio
-async def test_sin_usuario_rechaza_la_conexion():
+async def test_sin_mensaje_de_auth_cierra_con_4001(monkeypatch):
+    monkeypatch.setattr("core.consumers.ESPERA_AUTH_S", 0.05)
     comunicador = WebsocketCommunicator(NotificacionesConsumer.as_asgi(), "/ws/notificaciones/")
     comunicador.scope["user"] = None
+    conectado, _ = await comunicador.connect()
+    assert conectado is True
+    salida = await comunicador.receive_output(timeout=1)
+    assert salida["type"] == "websocket.close"
+    assert salida["code"] == 4001
+
+
+@pytest.mark.asyncio
+async def test_token_en_la_url_cierra_con_4001():
+    comunicador = WebsocketCommunicator(
+        NotificacionesConsumer.as_asgi(), "/ws/notificaciones/?token=no-es-credencial"
+    )
+    comunicador.scope["user"] = _UsuarioFalso(id=1)
     conectado, codigo = await comunicador.connect()
     assert conectado is False
     assert codigo == 4001
+
+
+@pytest.mark.asyncio
+async def test_el_primer_mensaje_autentica(monkeypatch):
+    async def _falso(token):
+        assert token == "access-de-prueba"
+        return _UsuarioFalso(id=7, institucion_id=0)
+
+    monkeypatch.setattr("core.consumers._usuario_desde_token", _falso)
+    comunicador = WebsocketCommunicator(NotificacionesConsumer.as_asgi(), "/ws/notificaciones/")
+    comunicador.scope["user"] = None
+    conectado, _ = await comunicador.connect()
+    assert conectado is True
+    await comunicador.send_json_to({"evento": "auth", "token": "access-de-prueba"})
+    assert await comunicador.receive_json_from() == {"evento": "auth.ok"}
+    await comunicador.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_un_primer_mensaje_que_no_es_auth_cierra_con_4001():
+    comunicador = WebsocketCommunicator(NotificacionesConsumer.as_asgi(), "/ws/notificaciones/")
+    comunicador.scope["user"] = None
+    conectado, _ = await comunicador.connect()
+    assert conectado is True
+    await comunicador.send_json_to({"evento": "ping"})
+    salida = await comunicador.receive_output(timeout=1)
+    assert salida["type"] == "websocket.close"
+    assert salida["code"] == 4001
 
 
 @pytest.mark.asyncio

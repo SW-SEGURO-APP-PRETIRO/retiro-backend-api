@@ -10,6 +10,7 @@ presencia es accesoria, nunca debe romper notificaciones ni chat.
 import asyncio
 import json
 import logging
+from urllib.parse import parse_qs
 
 import redis.asyncio as redis
 from channels.db import database_sync_to_async
@@ -27,22 +28,55 @@ from core.services import (
     marcar_leida,
     marcar_mensaje_leido,
 )
+from core.ws_auth import _usuario_desde_token
 
 logger = logging.getLogger(__name__)
 
 CODIGO_NO_AUTENTICADO = 4001
+ESPERA_AUTH_S = 5
 PRESENCIA_TTL = 120
 MAX_BYTES_MENSAJE = 4096
 
 
+def _url_trae_token(scope) -> bool:
+    """True si la URL trae la clave `token`. El valor no se lee: no es credencial."""
+    if scope.get("token_en_url"):
+        return True
+    consulta = parse_qs((scope.get("query_string") or b"").decode("utf-8", "replace"))
+    return "token" in consulta
+
+
 class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
     async def connect(self):
-        self.usuario = self.scope.get("user")
         self._redis = None
-        if self.usuario is None:
+        self._autenticado = False
+        self._espera_auth = None
+        self.usuario = None
+        if _url_trae_token(self.scope):
             await self.close(code=CODIGO_NO_AUTENTICADO)
             return
 
+        # Los tests del consumer inyectan el usuario ya resuelto. En producción el
+        # middleware lo deja en None y la credencial llega en el primer mensaje.
+        usuario = self.scope.get("user")
+        if usuario is not None:
+            await self._entrar(usuario)
+            return
+
+        await self.accept()
+        self._espera_auth = asyncio.create_task(self._vencer_auth())
+
+    async def _vencer_auth(self):
+        try:
+            await asyncio.sleep(ESPERA_AUTH_S)
+        except asyncio.CancelledError:
+            return
+        if not self._autenticado:
+            await self.close(code=CODIGO_NO_AUTENTICADO)
+
+    async def _entrar(self, usuario, *, ya_aceptado=False):
+        self.usuario = usuario
+        self._autenticado = True
         self.grupos = [grupo_usuario(self.usuario.id)]
         if self.usuario.rol == ADMIN_SISTEMA:
             self.grupos.append(GRUPO_ADMIN_SISTEMA)
@@ -56,7 +90,10 @@ class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
         for grupo in self.grupos:
             await self.channel_layer.group_add(grupo, self.channel_name)
 
-        await self.accept()
+        if not ya_aceptado:
+            await self.accept()
+        if ya_aceptado:
+            await self.send_json({"evento": "auth.ok"})
         # En segundo plano: si Redis está lento/caído, no debe retrasar la entrega de
         # mensajes normales (notificaciones, chat) mientras tanto. Se guarda la
         # referencia (y se espera en disconnect) para que una desconexión rápida no
@@ -66,7 +103,42 @@ class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
             asyncio.create_task(self._anunciar_presencia(conectado=True)),
         ]
 
+    def _cancelar_espera_auth(self):
+        espera = getattr(self, "_espera_auth", None)
+        self._espera_auth = None
+        if espera is not None:
+            espera.cancel()
+
+    async def _autenticar_primer_mensaje(self, text_data):
+        self._cancelar_espera_auth()
+        if not isinstance(text_data, str) or not text_data or len(text_data) > MAX_BYTES_MENSAJE:
+            await self.close(code=CODIGO_NO_AUTENTICADO)
+            return
+        try:
+            contenido = json.loads(text_data)
+        except ValueError:
+            await self.close(code=CODIGO_NO_AUTENTICADO)
+            return
+        token = contenido.get("token") if isinstance(contenido, dict) else None
+        if (
+            not isinstance(contenido, dict)
+            or contenido.get("evento") != "auth"
+            or not isinstance(token, str)
+            or not token
+        ):
+            await self.close(code=CODIGO_NO_AUTENTICADO)
+            return
+        usuario = await _usuario_desde_token(token)
+        if usuario is None:
+            await self.close(code=CODIGO_NO_AUTENTICADO)
+            return
+        await self._entrar(usuario, ya_aceptado=True)
+
     async def disconnect(self, close_code):
+        espera = getattr(self, "_espera_auth", None)
+        self._espera_auth = None
+        if espera is not None and espera is not asyncio.current_task():
+            espera.cancel()
         usuario = getattr(self, "usuario", None)
         if usuario is None:
             return
@@ -96,6 +168,9 @@ class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
             await self._anunciar_presencia(conectado=False)
 
     async def receive(self, text_data=None, bytes_data=None, **kwargs):
+        if self.usuario is None:
+            await self._autenticar_primer_mensaje(text_data)
+            return
         if text_data is None or len(text_data) > MAX_BYTES_MENSAJE:
             await self.close(code=1009)
             return

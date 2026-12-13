@@ -1,8 +1,7 @@
-"""Autenticación JWT del handshake WebSocket que este servicio todavía usa.
+"""Autenticación JWT del WebSocket, según contracts/jwt.md.
 
-El contrato de los clientes nuevos está en contracts/jwt.md: el access va en el
-primer mensaje JSON y no en la URL. Este módulo sigue leyendo `?token=` en el
-query string. Eso no es el contrato; se retira al alinear el WebSocket.
+El access va en el primer mensaje JSON. No se lee de la URL. Si el query string
+trae `token`, la conexión se rechaza: ese valor no es credencial.
 """
 import logging
 from urllib.parse import parse_qs
@@ -16,6 +15,8 @@ from django.conf import settings
 from shared.jwt_auth import Usuario
 
 logger = logging.getLogger(__name__)
+
+ROLES = frozenset({"ADMIN_SISTEMA", "ADMIN_ESCOLAR", "PADRE", "GUARDIA", "CUIDADOR_FIJO"})
 
 _redis = None
 
@@ -50,6 +51,24 @@ def _usuario_desde_token(token: str) -> Usuario | None:
         return None
     if claims.get("token_type") != "access":
         return None
+    if claims.get("rol") not in ROLES:
+        return None
+    if not isinstance(claims.get("step_up"), bool):
+        return None
+    if not isinstance(claims.get("sub"), str) or not claims["sub"]:
+        return None
+    if not isinstance(claims.get("jti"), str) or not claims["jti"]:
+        return None
+    if not isinstance(claims.get("perfil_id"), str) or not claims["perfil_id"]:
+        return None
+    if "institucion_id" not in claims:
+        return None
+    institucion = claims["institucion_id"]
+    if claims["rol"] == "ADMIN_SISTEMA":
+        if institucion is not None:
+            return None
+    elif type(institucion) is not int:
+        return None
     if _jti_revocado(claims["jti"]):
         return None
     return Usuario(claims)
@@ -57,9 +76,10 @@ def _usuario_desde_token(token: str) -> Usuario | None:
 
 class JWTAuthMiddleware(BaseMiddleware):
     async def __call__(self, scope, receive, send):
-        query = parse_qs((scope.get("query_string") or b"").decode())
-        token = query.get("token", [None])[0]
-        scope["user"] = await _usuario_desde_token(token) if token else None
+        query = parse_qs((scope.get("query_string") or b"").decode("utf-8", "replace"))
+        # Aunque el valor venga vacío, `token` en la URL no autentica.
+        scope["token_en_url"] = "token" in query
+        scope["user"] = None
         return await super().__call__(scope, receive, send)
 
 
