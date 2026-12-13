@@ -52,7 +52,7 @@
         "operationId": "ingresar",
         "tags": ["auth"],
         "summary": "Ingresar con contraseña y TOTP",
-        "description": "Público. Si la cuenta está activa, la clave ya no es temporal y el TOTP está enrolado, exige `codigo_totp` y devuelve access (900 s, `step_up: false`) y refresh (604800 s). Si la clave es correcta y sigue siendo temporal, o si el TOTP todavía no está activo, devuelve un ticket opaco de 900 s y de un solo uso, sin JWT y sin secreto. El secreto sale después, en `cambiar-contrasena-temporal`. Una cuenta `PENDIENTE` no llega a ese ticket: aunque la clave sea correcta, responde 401 como el correo desconocido, la clave mala, el TOTP malo y la cuenta bloqueada.",
+        "description": "Público. Si la cuenta está activa, la clave ya no es temporal y el TOTP está enrolado, exige `codigo_totp` y devuelve access (900 s, `step_up: false`) y refresh (604800 s). Si la clave es correcta y todavía no se puede emitir JWT, porque la clave es temporal o porque el TOTP no está enrolado, devuelve un ticket opaco de 900 s y de un solo uso. En ese resultado `requiere_cambio_contrasena` y `requiere_enrolamiento` vienen los dos en true: no hay un caso con solo uno. El ticket no trae JWT ni secreto. El secreto sale una sola vez en `cambiar-contrasena-temporal`, que también guarda la clave nueva. Una cuenta `PENDIENTE` no llega a ese ticket: aunque la clave sea correcta, responde 401 como el correo desconocido, la clave mala, el TOTP malo y la cuenta bloqueada.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -585,6 +585,7 @@
       "DatosCambioObligatorio": {
         "type": "object",
         "additionalProperties": false,
+        "description": "Los dos flags vienen en true. No hay un ingreso que pida solo el cambio o solo el enrolamiento.",
         "required": ["requiere_cambio_contrasena", "requiere_enrolamiento", "ticket"],
         "properties": {
           "requiere_cambio_contrasena": {

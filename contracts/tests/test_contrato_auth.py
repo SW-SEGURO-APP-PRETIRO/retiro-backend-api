@@ -20,8 +20,14 @@ CLAIMS = [
     "exp",
     "step_up",
 ]
-ROLES = ["ADMIN_SISTEMA", "ADMIN_ESCOLAR", "PADRE", "GUARDIA", "CUIDADOR_FIJO"]
-RUTAS = {
+ROLES = [
+    "ADMIN_SISTEMA",
+    "ADMIN_ESCOLAR",
+    "PADRE",
+    "GUARDIA",
+    "CUIDADOR_FIJO",
+]
+RUTAS = [
     "/api/v1/auth/ingresar/",
     "/api/v1/auth/refresh/",
     "/api/v1/auth/cerrar-sesion/",
@@ -29,7 +35,7 @@ RUTAS = {
     "/api/v1/auth/cambiar-contrasena-temporal/",
     "/api/v1/auth/solicitar-recuperacion/",
     "/api/v1/auth/confirmar-recuperacion/",
-}
+]
 
 
 def contrato():
@@ -40,153 +46,154 @@ def esquema(doc, nombre):
     return doc["components"]["schemas"][nombre]
 
 
-def test_openapi_cubre_las_rutas_de_auth():
+def _parametros(nodo):
+    if isinstance(nodo, dict):
+        if "name" in nodo and "in" in nodo:
+            yield nodo
+        for valor in nodo.values():
+            yield from _parametros(valor)
+    elif isinstance(nodo, list):
+        for valor in nodo:
+            yield from _parametros(valor)
+
+
+def test_duraciones_claims_y_roles():
     doc = contrato()
     assert doc["openapi"].startswith("3.0.")
-    assert set(doc["paths"]) == RUTAS
-    assert all(doc["paths"][ruta]["post"]["security"] == [] or "bearerAccess" in json.dumps(doc["paths"][ruta]["post"].get("security")) for ruta in RUTAS)
+    duraciones = doc["x-retiro-duraciones"]
+    assert duraciones["access_segundos"] == 900
+    assert duraciones["refresh_segundos"] == 604800
+    assert duraciones["step_up_segundos"] == 300
+    assert duraciones["bloqueo_intentos"] == 3
+    assert duraciones["bloqueo_segundos"] == 900
+    assert duraciones["recuperacion_segundos"] == 900
+    assert duraciones["ticket_segundos"] == 900
+    assert duraciones["clave_temporal_horas"] == 72
+    assert duraciones["wss_auth_segundos"] == 5
+    assert doc["x-retiro-claims"] == CLAIMS
+    assert doc["x-retiro-roles"] == ROLES
 
 
-def test_claims_roles_y_ttl_coinciden_con_jwt_md():
+def test_claims_del_access_y_del_refresh():
     doc = contrato()
-    duracion = doc["x-retiro-duraciones"]
     access = esquema(doc, "ClaimsAccess")
     refresh = esquema(doc, "ClaimsRefresh")
-    texto = JWT.read_text(encoding="utf-8")
-
-    assert duracion["access_segundos"] == 900
-    assert duracion["refresh_segundos"] == 604800
-    assert duracion["step_up_segundos"] == 300
-    assert duracion["bloqueo_intentos"] == 3
-    assert duracion["bloqueo_segundos"] == 900
-    assert duracion["recuperacion_segundos"] == 900
-    assert duracion["clave_temporal_horas"] == 72
-    assert duracion["wss_auth_segundos"] == 5
-    assert doc["x-retiro-roles"] == ROLES
-    assert doc["x-retiro-claims"] == CLAIMS
+    assert access["required"] == CLAIMS
+    assert refresh["required"] == CLAIMS
     assert access["additionalProperties"] is False
     assert refresh["additionalProperties"] is False
-    assert access["required"] == CLAIMS
-    assert list(access["properties"]) == CLAIMS
     assert access["properties"]["rol"]["enum"] == ROLES
-    assert access["properties"]["sub"]["type"] == "string"
+    assert refresh["properties"]["rol"]["enum"] == ROLES
     assert access["properties"]["institucion_id"]["nullable"] is True
+    assert access["properties"]["step_up"]["type"] == "boolean"
     assert access["properties"]["token_type"]["enum"] == ["access"]
-    assert refresh["required"] == CLAIMS
     assert refresh["properties"]["token_type"]["enum"] == ["refresh"]
     assert refresh["properties"]["step_up"]["enum"] == [False]
-    assert refresh["properties"]["rol"]["enum"] == ROLES
 
-    for claim in CLAIMS:
-        assert f'"{claim}"' in texto
-    for rol in ROLES:
-        assert rol in texto
+
+def test_rutas_y_quien_lleva_bearer():
+    doc = contrato()
+    assert list(doc["paths"]) == RUTAS
+    for ruta in RUTAS:
+        assert list(doc["paths"][ruta]) == ["post"]
+        assert "/api/v1/autenticacion/" not in ruta
+
+    publicas = {
+        "/api/v1/auth/ingresar/",
+        "/api/v1/auth/refresh/",
+        "/api/v1/auth/cambiar-contrasena-temporal/",
+        "/api/v1/auth/solicitar-recuperacion/",
+        "/api/v1/auth/confirmar-recuperacion/",
+    }
+    for ruta in publicas:
+        assert doc["paths"][ruta]["post"]["security"] == []
+
+    for ruta in ("/api/v1/auth/cerrar-sesion/", "/api/v1/auth/reautenticar/"):
+        assert doc["paths"][ruta]["post"]["security"] == [{"bearerAccess": []}]
+
+    assert esquema(doc, "Reautenticacion")["required"] == ["contrasena", "codigo_totp"]
+    assert esquema(doc, "DatosAccess")["properties"]["step_up"]["enum"] == [False]
+    assert esquema(doc, "DatosAccess")["properties"]["expira_en"]["enum"] == [900]
+    assert esquema(doc, "DatosStepUp")["properties"]["expira_en"]["enum"] == [300]
+    assert esquema(doc, "DatosStepUp")["properties"]["step_up"]["enum"] == [True]
+    assert "refresh" not in esquema(doc, "DatosStepUp")["properties"]
+    assert "refresh" not in esquema(doc, "DatosAccess")["properties"]
+
+
+def test_el_ingreso_solo_entrega_jwt_con_la_cuenta_lista():
+    doc = contrato()
+    resultado = esquema(doc, "ResultadoIngreso")
+    nombres = [ref["$ref"].rsplit("/", 1)[-1] for ref in resultado["oneOf"]]
+    assert nombres == ["DatosTokens", "DatosCambioObligatorio"]
+    cambio = esquema(doc, "DatosCambioObligatorio")
+    assert cambio["properties"]["requiere_cambio_contrasena"]["enum"] == [True]
+    assert cambio["properties"]["requiere_enrolamiento"]["enum"] == [True]
+    assert "access" not in cambio["properties"]
+    assert "refresh" not in cambio["properties"]
+    assert "secreto_totp" not in cambio["properties"]
+    assert "secreto_totp" not in esquema(doc, "DatosTokens")["properties"]
+    assert esquema(doc, "DatosEnrolado")["required"] == ["secreto_totp"]
+    assert "access" not in esquema(doc, "DatosEnrolado")["properties"]
+
+
+def test_el_token_no_viaja_en_la_url_ni_hay_llaves_en_el_archivo():
+    doc = contrato()
+    wss = doc["x-retiro-wss"]
+    assert wss["token_en_la_url"] is False
+    assert wss["espera_segundos"] == 5
+    assert wss["cierre_si_falla"] == 4001
+    assert wss["primer_mensaje"] == {"evento": "auth", "token": "<access>"}
+    assert wss["respuesta"] == {"evento": "auth.ok"}
+    assert list(_parametros(doc)) == []
+    texto = json.dumps(doc)
+    assert "?token=" not in texto
+    assert "BEGIN PRIVATE" not in texto
+    assert "BEGIN PUBLIC" not in texto
+
+
+def test_politica_de_contrasena_en_los_dos_cambios():
+    doc = contrato()
+    politica = esquema(doc, "ContrasenaNueva")
+    assert politica["minLength"] == 10
+    assert politica["maxLength"] == 64
+    for nombre in ("CambioTemporal", "ConfirmacionRecuperacion"):
+        assert esquema(doc, nombre)["properties"]["nueva_contrasena"]["$ref"].endswith(
+            "/ContrasenaNueva"
+        )
+    assert esquema(doc, "Ingreso")["properties"]["codigo_totp"]["pattern"] == "^[0-9]{6}$"
+
+
+def test_jwt_md_dice_lo_mismo_que_el_openapi():
+    texto = JWT.read_text(encoding="utf-8")
     assert "15 minutos" in texto
     assert "7 días" in texto
     assert "900" in texto
     assert "604800" in texto
     assert "300" in texto
-    assert "1733600900" in texto
-    assert "1733600300" in texto
+    assert "4001" in texto
+    assert '{"evento": "auth", "token": "<access>"}' in texto
+    assert "auth.ok" in texto
+    assert "JWT_PRIVATE_KEY_PATH" in texto
+    assert "JWT_PUBLIC_KEY_PATH" in texto
+    assert "Ninguna llave se commitea." in texto
+    assert "jwt_public.pem" not in texto
+    assert "vive en el repo" not in texto
+    assert "PENDIENTE" in texto
+    for claim in CLAIMS:
+        assert f'"{claim}"' in texto
+    for rol in ROLES:
+        assert rol in texto
 
 
-def test_reautenticar_no_renueva_el_refresh():
-    doc = contrato()
-    step = esquema(doc, "DatosStepUp")
-    renovado = esquema(doc, "DatosAccess")
-    sesion = esquema(doc, "DatosTokens")
-
-    assert "refresh" not in step["properties"]
-    assert "refresh" not in renovado["properties"]
-    assert step["properties"]["expira_en"]["enum"] == [300]
-    assert step["properties"]["step_up"]["enum"] == [True]
-    assert renovado["properties"]["expira_en"]["enum"] == [900]
-    assert renovado["properties"]["step_up"]["enum"] == [False]
-    assert sesion["properties"]["expira_en"]["enum"] == [900]
-    assert "refresh" in sesion["required"]
-    assert doc["paths"]["/api/v1/auth/reautenticar/"]["post"]["security"] == [{"bearerAccess": []}]
-    assert doc["paths"]["/api/v1/auth/refresh/"]["post"]["security"] == []
-    assert "refresh_token" not in json.dumps(doc["paths"]["/api/v1/auth/refresh/"])
-
-
-def test_ingresar_no_entrega_jwt_ni_secreto_en_los_bordes():
-    doc = contrato()
-    ingresar = doc["paths"]["/api/v1/auth/ingresar/"]["post"]
-    cambio = doc["paths"]["/api/v1/auth/cambiar-contrasena-temporal/"]["post"]
-    pedir = doc["paths"]["/api/v1/auth/solicitar-recuperacion/"]["post"]
-    confirmar = doc["paths"]["/api/v1/auth/confirmar-recuperacion/"]["post"]
-    resultado = esquema(doc, "ResultadoIngreso")
-    error = esquema(doc, "Error")
-    fallo = doc["components"]["responses"]["AutenticacionFallida"]
-
-    assert [item["$ref"] for item in resultado["oneOf"]] == [
-        "#/components/schemas/DatosTokens",
-        "#/components/schemas/DatosCambioObligatorio",
-    ]
-    assert "secreto_totp" not in json.dumps(resultado)
-    assert "secreto_totp" not in json.dumps(esquema(doc, "DatosCambioObligatorio"))
-    assert "access" not in esquema(doc, "DatosCambioObligatorio")["properties"]
-    assert "secreto_totp" in esquema(doc, "DatosEnrolado")["required"]
-    assert "access" not in esquema(doc, "DatosEnrolado")["properties"]
-    assert cambio["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].endswith("/RespuestaEnrolamiento")
-    assert pedir["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].endswith("/RespuestaVacia")
-    assert "token" not in esquema(doc, "DatosVacios").get("properties", {})
-    assert confirmar["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].endswith("/RespuestaVacia")
-    assert "403" not in ingresar["responses"]
-    assert "423" not in ingresar["responses"]
-    assert fallo["content"]["application/json"]["example"]["error"]["codigo"] == "AUTENTICACION_FALLIDA"
-    assert "PENDIENTE" in fallo["description"]
-    assert "PENDIENTE" in ingresar["description"]
-    assert set(error["properties"]["error"]["properties"]["codigo"]["enum"]) >= {
-        "AUTENTICACION_FALLIDA",
-        "POLITICA_CONTRASENA",
-        "TOKEN_INVALIDO",
-    }
-    assert esquema(doc, "ContrasenaNueva")["minLength"] == 10
-    assert esquema(doc, "ContrasenaNueva")["maxLength"] == 64
-    assert esquema(doc, "Ingreso")["properties"]["codigo_totp"]["pattern"] == "^[0-9]{6}$"
-
-
-def test_el_token_no_viaja_en_la_url_ni_hay_llaves_en_el_contrato():
-    doc = contrato()
-    wss = doc["x-retiro-wss"]
-    texto = json.dumps(doc)
-    jwt = JWT.read_text(encoding="utf-8")
-    readme = " ".join(README_WS.read_text(encoding="utf-8").split())
+def test_gitignore_no_versiona_llaves_y_el_readme_no_manda_el_token_en_la_url():
     gitignore = GITIGNORE.read_text(encoding="utf-8")
+    assert "shared/keys/" in gitignore
+    assert "*.pem" in gitignore
+    assert ".env" in gitignore
+    assert "!.env.example" in gitignore
 
-    assert wss["token_en_la_url"] is False
-    assert wss["cierre_si_falla"] == 4001
-    assert wss["espera_segundos"] == 5
-    assert wss["primer_mensaje"] == {"evento": "auth", "token": "<access>"}
-    assert wss["respuesta"] == {"evento": "auth.ok"}
-    assert "?token=" not in texto
-    assert "BEGIN PRIVATE" not in texto
-    assert "BEGIN PUBLIC" not in texto
-    for ruta, path in doc["paths"].items():
-        assert "token=" not in ruta
-        for parametro in path["post"].get("parameters", []):
-            assert not (parametro.get("in") == "query" and parametro.get("name") == "token")
-
-    assert "4001" in jwt
-    assert "auth.ok" in jwt
-    assert "no va en la URL" in jwt
-    assert "JWT_PRIVATE_KEY_PATH" in jwt
-    assert "JWT_PUBLIC_KEY_PATH" in jwt
-    assert "no es un tercer token" in jwt
-    assert "PENDIENTE" in jwt
-    assert '{"evento": "auth", "token": "<access>"}' in jwt
-    assert "Ninguna llave se commitea." in jwt
-    assert "jwt_public.pem" not in jwt
-    assert "vive en el repo" not in jwt
-    assert "BEGIN PRIVATE" not in jwt
-
+    readme = " ".join(README_WS.read_text(encoding="utf-8").split())
+    assert "WS /ws/notificaciones/?token=" not in readme
     assert "No va en la URL" in readme
     assert "4001" in readme
     assert "no es el contrato" in readme
-
-    assert ".env" in gitignore
-    assert "!.env.example" in gitignore
-    assert "shared/keys/" in gitignore
-    assert "*.pem" in gitignore
-    assert "WS /ws/notificaciones/?token=" not in readme

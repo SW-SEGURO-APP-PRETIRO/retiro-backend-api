@@ -31,7 +31,7 @@ Ninguna llave se commitea. `.gitignore` cubre `.env`, `.env.*` (salvo `.env.exam
 
 El refresh no se rota en cada uso: sigue valiendo hasta su propio `exp` o hasta que `cerrar-sesion` (o un bloqueo) revoca su `jti`. Pedir un access nuevo no arrastra `step_up`.
 
-El ticket de la clave temporal no es un tercer token. Es opaco, de un solo uso, dura 900 segundos y solo lo acepta `POST /api/v1/auth/cambiar-contrasena-temporal/`. No se valida con `shared/jwt_auth.py` y no se acepta como Bearer. Una cuenta `PENDIENTE` no recibe access, refresh ni ticket.
+El ticket de cambio no es un tercer token. Lo devuelve `ingresar` cuando la clave es correcta y todavía no se puede emitir JWT, porque la clave es temporal o porque el TOTP no está enrolado. Es opaco, de un solo uso, dura 900 segundos y solo lo acepta `POST /api/v1/auth/cambiar-contrasena-temporal/`. Esa llamada guarda la clave nueva y muestra el secreto TOTP una sola vez. No se valida con `shared/jwt_auth.py` y no se acepta como Bearer. Una cuenta `PENDIENTE` no recibe access, refresh ni ticket.
 
 ## Claims
 
