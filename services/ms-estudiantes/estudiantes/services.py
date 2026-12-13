@@ -1,4 +1,5 @@
 """Lógica de negocio de ms-estudiantes: padrón, vínculos legales y fotos cifradas."""
+import logging
 import uuid
 
 from django.db import IntegrityError, transaction
@@ -6,8 +7,11 @@ from django.db.models import Exists, OuterRef, Q, QuerySet
 
 from estudiantes.eventos import publicar_evento_auditoria
 from estudiantes.fotos import cifrar_foto_documento, descifrar_foto_documento
+from estudiantes.instituciones_client import CursoInvalidoError, get_instituciones_client
 from estudiantes.models import Estudiante, RelacionPadreEstudiante
-from estudiantes.storage import get_object_storage
+from estudiantes.storage import ObjectStorageError, get_object_storage
+
+logger = logging.getLogger(__name__)
 
 
 class ConflictoEstudianteError(ValueError):
@@ -48,17 +52,69 @@ def estudiantes_sin_representante(institucion_id: int) -> QuerySet[Estudiante]:
     )
 
 
+def _validar_curso_institucion(
+    institucion_id: int,
+    curso_id: int,
+    *,
+    auth_token: str | None = None,
+) -> None:
+    if not get_instituciones_client().curso_pertenece_a_institucion(
+        institucion_id,
+        curso_id,
+        auth_token=auth_token,
+    ):
+        raise CursoInvalidoError("El curso indicado no pertenece a la institución.")
+
+
+def _eliminar_con_reintento(
+    storage,
+    key: str,
+    *,
+    estudiante_id: int,
+    institucion_id: int,
+) -> None:
+    ultimo_error: Exception | None = None
+    for intento in range(2):
+        try:
+            storage.eliminar(key)
+            return
+        except Exception as exc:  # noqa: BLE001
+            ultimo_error = exc
+            if intento == 0:
+                logger.warning(
+                    "Reintentando eliminación de fotografía anterior key=%s del estudiante=%s (institucion=%s).",
+                    key,
+                    estudiante_id,
+                    institucion_id,
+                    exc_info=True,
+                )
+    logger.error(
+        "No se pudo eliminar la fotografía anterior huérfana key=%s del estudiante=%s (institucion=%s); se revierte el reemplazo.",
+        key,
+        estudiante_id,
+        institucion_id,
+        exc_info=True,
+    )
+    raise ObjectStorageError(
+        "No se pudo eliminar la fotografía anterior; se revirtió el reemplazo."
+    ) from ultimo_error
+
+
 def crear_estudiante(
     institucion_id: int,
     datos: dict,
     *,
     actor_id: int | None,
     ip_origen: str | None = None,
+    auth_token: str | None = None,
 ) -> Estudiante:
+    _validar_curso_institucion(institucion_id, datos["curso_id"], auth_token=auth_token)
+
     cedula = datos["cedula"].strip()
     if Estudiante.objects.filter(institucion_id=institucion_id, cedula=cedula).exists():
         raise ConflictoEstudianteError("Ya existe un estudiante con esa cédula en la institución.")
 
+    estado_inicial = datos.get("estado", Estudiante.Estado.ACTIVO)
     try:
         with transaction.atomic():
             estudiante = Estudiante.objects.create(
@@ -69,20 +125,33 @@ def crear_estudiante(
                 fecha_nacimiento=datos["fecha_nacimiento"],
                 curso_id=datos["curso_id"],
                 hora_salida_especial=datos.get("hora_salida_especial"),
-                estado=datos.get("estado", Estudiante.Estado.ACTIVO),
+                estado=estado_inicial,
             )
+            if estado_inicial == Estudiante.Estado.INACTIVO:
+                publicar_evento_auditoria(
+                    institucion_id=institucion_id,
+                    categoria="OPERATIVA",
+                    tipo="estudiante.creado",
+                    actor_id=actor_id,
+                    ip_origen=ip_origen,
+                    resultado="EXITO",
+                    detalle={"estudiante_id": estudiante.pk, "curso_id": estudiante.curso_id},
+                    obligatorio=True,
+                )
     except IntegrityError as exc:
         raise ConflictoEstudianteError("Ya existe un estudiante con esa cédula en la institución.") from exc
 
-    publicar_evento_auditoria(
-        institucion_id=institucion_id,
-        categoria="OPERATIVA",
-        tipo="estudiante.creado",
-        actor_id=actor_id,
-        ip_origen=ip_origen,
-        resultado="EXITO",
-        detalle={"estudiante_id": estudiante.pk, "curso_id": estudiante.curso_id},
-    )
+    if estado_inicial != Estudiante.Estado.INACTIVO:
+        publicar_evento_auditoria(
+            institucion_id=institucion_id,
+            categoria="OPERATIVA",
+            tipo="estudiante.creado",
+            actor_id=actor_id,
+            ip_origen=ip_origen,
+            resultado="EXITO",
+            detalle={"estudiante_id": estudiante.pk, "curso_id": estudiante.curso_id},
+            obligatorio=False,
+        )
     return estudiante
 
 
@@ -92,7 +161,15 @@ def actualizar_estudiante(
     *,
     actor_id: int | None,
     ip_origen: str | None = None,
+    auth_token: str | None = None,
 ) -> Estudiante:
+    if "curso_id" in datos:
+        _validar_curso_institucion(
+            estudiante.institucion_id,
+            datos["curso_id"],
+            auth_token=auth_token,
+        )
+
     if "cedula" in datos:
         nueva_cedula = datos["cedula"].strip()
         if (
@@ -112,24 +189,41 @@ def actualizar_estudiante(
             if inactivando:
                 estudiante.foto_key = None
             estudiante.save()
+            if inactivando:
+                publicar_evento_auditoria(
+                    institucion_id=estudiante.institucion_id,
+                    categoria="OPERATIVA",
+                    tipo="estudiante.inactivado",
+                    actor_id=actor_id,
+                    ip_origen=ip_origen,
+                    resultado="EXITO",
+                    detalle={
+                        "estudiante_id": estudiante.pk,
+                        "estado": estudiante.estado,
+                        "foto_eliminada": bool(clave_foto_a_borrar),
+                    },
+                    obligatorio=True,
+                )
             if clave_foto_a_borrar:
                 get_object_storage().eliminar(clave_foto_a_borrar)
     except IntegrityError as exc:
         raise ConflictoEstudianteError("Ya existe otro estudiante con esa cédula en la institución.") from exc
 
-    publicar_evento_auditoria(
-        institucion_id=estudiante.institucion_id,
-        categoria="OPERATIVA",
-        tipo="estudiante.inactivado" if inactivando else "estudiante.actualizado",
-        actor_id=actor_id,
-        ip_origen=ip_origen,
-        resultado="EXITO",
-        detalle={
-            "estudiante_id": estudiante.pk,
-            "estado": estudiante.estado,
-            "foto_eliminada": bool(clave_foto_a_borrar),
-        },
-    )
+    if not inactivando:
+        publicar_evento_auditoria(
+            institucion_id=estudiante.institucion_id,
+            categoria="OPERATIVA",
+            tipo="estudiante.actualizado",
+            actor_id=actor_id,
+            ip_origen=ip_origen,
+            resultado="EXITO",
+            detalle={
+                "estudiante_id": estudiante.pk,
+                "estado": estudiante.estado,
+                "foto_eliminada": False,
+            },
+            obligatorio=False,
+        )
     return estudiante
 
 
@@ -154,15 +248,39 @@ def cargar_foto_estudiante(
         with transaction.atomic():
             estudiante.foto_key = nueva_key
             estudiante.save(update_fields=["foto_key"])
-    except Exception:
-        storage.eliminar(nueva_key)
-        raise
-
-    if clave_anterior and clave_anterior != nueva_key:
+            if clave_anterior and clave_anterior != nueva_key:
+                _eliminar_con_reintento(
+                    storage,
+                    clave_anterior,
+                    estudiante_id=estudiante.pk,
+                    institucion_id=estudiante.institucion_id,
+                )
+    except ObjectStorageError:
+        estudiante.foto_key = clave_anterior
         try:
-            storage.eliminar(clave_anterior)
+            storage.eliminar(nueva_key)
         except Exception:  # noqa: BLE001
-            pass
+            logger.error(
+                "Clave nueva huérfana key=%s tras revertir reemplazo del estudiante=%s (institucion=%s).",
+                nueva_key,
+                estudiante.pk,
+                estudiante.institucion_id,
+                exc_info=True,
+            )
+        raise
+    except Exception:
+        estudiante.foto_key = clave_anterior
+        try:
+            storage.eliminar(nueva_key)
+        except Exception:  # noqa: BLE001
+            logger.error(
+                "No se pudo limpiar la nueva clave key=%s tras fallo al persistir estudiante=%s (institucion=%s).",
+                nueva_key,
+                estudiante.pk,
+                estudiante.institucion_id,
+                exc_info=True,
+            )
+        raise
 
     publicar_evento_auditoria(
         institucion_id=estudiante.institucion_id,
@@ -172,6 +290,7 @@ def cargar_foto_estudiante(
         ip_origen=ip_origen,
         resultado="EXITO",
         detalle={"estudiante_id": estudiante.pk, "mime_type": mime_type},
+        obligatorio=False,
     )
     return estudiante
 
@@ -195,17 +314,17 @@ def eliminar_foto_estudiante(
     with transaction.atomic():
         estudiante.foto_key = None
         estudiante.save(update_fields=["foto_key"])
+        publicar_evento_auditoria(
+            institucion_id=estudiante.institucion_id,
+            categoria="OPERATIVA",
+            tipo="estudiante.foto_eliminada",
+            actor_id=actor_id,
+            ip_origen=ip_origen,
+            resultado="EXITO",
+            detalle={"estudiante_id": estudiante.pk},
+            obligatorio=True,
+        )
         get_object_storage().eliminar(clave_anterior)
-
-    publicar_evento_auditoria(
-        institucion_id=estudiante.institucion_id,
-        categoria="OPERATIVA",
-        tipo="estudiante.foto_eliminada",
-        actor_id=actor_id,
-        ip_origen=ip_origen,
-        resultado="EXITO",
-        detalle={"estudiante_id": estudiante.pk},
-    )
 
 
 def crear_relacion_padre_estudiante(
@@ -256,6 +375,7 @@ def crear_relacion_padre_estudiante(
             "estudiante_id": estudiante.pk,
             "padre_perfil_id": padre_perfil_id,
         },
+        obligatorio=False,
     )
     return relacion
 
@@ -272,18 +392,19 @@ def revocar_relacion_padre_estudiante(
     with transaction.atomic():
         relacion.vigente = False
         relacion.save(update_fields=["vigente"])
+        publicar_evento_auditoria(
+            institucion_id=relacion.institucion_id,
+            categoria="OPERATIVA",
+            tipo="relacion_padre_estudiante.revocada",
+            actor_id=actor_id,
+            ip_origen=ip_origen,
+            resultado="EXITO",
+            detalle={
+                "relacion_id": relacion.pk,
+                "estudiante_id": relacion.estudiante_id,
+                "padre_perfil_id": relacion.padre_perfil_id,
+            },
+            obligatorio=True,
+        )
 
-    publicar_evento_auditoria(
-        institucion_id=relacion.institucion_id,
-        categoria="OPERATIVA",
-        tipo="relacion_padre_estudiante.revocada",
-        actor_id=actor_id,
-        ip_origen=ip_origen,
-        resultado="EXITO",
-        detalle={
-            "relacion_id": relacion.pk,
-            "estudiante_id": relacion.estudiante_id,
-            "padre_perfil_id": relacion.padre_perfil_id,
-        },
-    )
     return relacion

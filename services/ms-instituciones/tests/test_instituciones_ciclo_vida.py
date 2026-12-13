@@ -1,12 +1,18 @@
 """Pruebas de dominio y seguridad para ms-instituciones (#16, #17, #22)."""
-from datetime import time
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
 
 import pytest
 from django.apps import apps
+from django.conf import settings
+from django.contrib.auth.hashers import check_password
 from rest_framework.test import APIClient
 
 from instituciones.models import Curso, Institucion, Puerta
-from instituciones.services import set_provisionador_cuenta
+from instituciones.services import ProvisionadorCuentaError, set_provisionador_cuenta
 from tests.conftest import emitir_jwt
 
 pytestmark = pytest.mark.django_db
@@ -51,6 +57,36 @@ def test_modelo_cumple_er_sin_token_verificacion_ni_campos_eliminados():
     assert "hora_salida" in campos_curso
 
 
+def test_debug_desactivado_por_defecto(settings):
+    assert settings.DEBUG is False
+
+    repo_root = Path(__file__).resolve().parents[3]
+    service_dir = Path(__file__).resolve().parents[1]
+    env = os.environ.copy()
+    env.pop("DJANGO_DEBUG", None)
+    env.update(
+        {
+            "PYTHONPATH": f"{service_dir}:{repo_root}",
+            "DJANGO_SECRET_KEY": "check-default-debug",
+            "DB_NAME": "db_instituciones",
+            "DB_USER": "usr_instituciones",
+            "DB_PASSWORD": "test-only-password",
+            "DB_HOST": "localhost",
+            "JWT_PUBLIC_KEY": settings.JWT_PUBLIC_KEY,
+            "REDIS_URL": "redis://127.0.0.1:6399/0",
+            "RABBITMQ_URL": "amqp://guest:guest@127.0.0.1:5672/",
+        }
+    )
+    res = subprocess.run(
+        [sys.executable, "-c", "from config import settings as s; assert s.DEBUG is False"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+
+
 def test_health_y_schema_openapi():
     client = APIClient()
     resp_health = client.get("/health")
@@ -63,7 +99,10 @@ def test_health_y_schema_openapi():
     assert "/api/v1/instituciones/" in resp_schema.json()["paths"]
 
 
-def test_postulacion_publica_nace_pendiente_con_valores_por_defecto_y_sin_exponer_contrasena(eventos_publicados):
+def test_postulacion_publica_nace_pendiente_con_valores_por_defecto_y_sin_exponer_contrasena(
+    eventos_publicados,
+    provisionador_en_memoria,
+):
     client = APIClient()
     payload = _payload_postulacion()
     resp = client.post("/api/v1/instituciones/", payload, format="json")
@@ -74,8 +113,13 @@ def test_postulacion_publica_nace_pendiente_con_valores_por_defecto_y_sin_expone
     assert data["zona_horaria"] == "America/Guayaquil"
     assert data["retencion_foto_entrega_dias"] == 90
     assert data["holgura_minutos"] == 30
+    assert data["creada_por_id"] == 101
     assert "contrasena" not in str(data)
     assert "clave-segura" not in str(data)
+
+    registro = provisionador_en_memoria.registros[data["id"]]
+    assert registro["estado"] == "PENDIENTE"
+    assert registro["contrasena_temporal"] is False
 
     assert len(eventos_publicados) == 1
     cola, evento = eventos_publicados[0]
@@ -87,7 +131,7 @@ def test_postulacion_publica_nace_pendiente_con_valores_por_defecto_y_sin_expone
     assert "clave-segura" not in str(evento)
 
 
-def test_postulacion_rechaza_ruc_cedula_y_contrasenas_debiles():
+def test_postulacion_rechaza_ruc_cedula_y_politica_contrasena_completa():
     client = APIClient()
 
     resp_ruc = client.post("/api/v1/instituciones/", _payload_postulacion(ruc="9990012345000"), format="json")
@@ -102,7 +146,14 @@ def test_postulacion_rechaza_ruc_cedula_y_contrasenas_debiles():
 
     for clave_invalida in [
         "corta123",
+        "password12",
         "password123",
+        "12345678901",
+        "qwerty12345",
+        "administrador1",
+        "princess12",
+        "dragon1234",
+        "contraseña12",
         "mi-admin-clave-extra",
         "super-Horizonte-123",
     ]:
@@ -111,38 +162,124 @@ def test_postulacion_rechaza_ruc_cedula_y_contrasenas_debiles():
             _payload_postulacion(admin_escolar={"contrasena": clave_invalida}),
             format="json",
         )
-        assert resp_pw.status_code == 400
+        assert resp_pw.status_code == 400, f"Debió rechazar contraseña débil: {clave_invalida}"
+
+    # Normaliza tildes y mayúsculas al buscar el nombre del plantel y la parte local del correo
+    payload_tildes = _payload_postulacion(
+        nombre="Unidad Educativa San José",
+        admin_escolar={
+            "correo": "josé.garcía@colegio.ec",
+            "contrasena": "mi-jose-clave-segura",
+        },
+    )
+    assert client.post("/api/v1/instituciones/", payload_tildes, format="json").status_code == 400
+
+    payload_correo_tilde = _payload_postulacion(
+        nombre="Unidad Educativa Central",
+        admin_escolar={
+            "correo": "josé.garcía@colegio.ec",
+            "contrasena": "clave-garcia-2026",
+        },
+    )
+    assert client.post("/api/v1/instituciones/", payload_correo_tilde, format="json").status_code == 400
+
+    # Frase de paso de 10-64 caracteres sin exigir mayúsculas, dígitos ni símbolos sí es válida
+    payload_valida = _payload_postulacion(
+        nombre="Unidad Educativa San José",
+        admin_escolar={
+            "correo": "directiva@colegio.ec",
+            "contrasena": "arbol verde rio nube",
+        },
+    )
+    assert client.post("/api/v1/instituciones/", payload_valida, format="json").status_code == 201
 
 
-def test_postulacion_y_aprobacion_integran_provisionador_sin_verificacion_previa():
-    llamadas = []
-
-    class FakeProvisionador:
-        def registrar_postulante(self, *, institucion, admin_escolar):
-            llamadas.append(("registrar", institucion.pk, admin_escolar["contrasena"]))
-            return 77
-
-        def activar_postulante(self, *, institucion):
-            llamadas.append(("activar", institucion.pk, institucion.estado))
-
-    set_provisionador_cuenta(FakeProvisionador())
+def test_postulacion_y_aprobacion_persisten_hash_argon2id_y_activan_mismo_secreto(provisionador_en_memoria):
     client = APIClient()
+    clave_elegida = "clave-segura-sin-datos-obvios"
 
     resp = client.post("/api/v1/instituciones/", _payload_postulacion(), format="json")
     assert resp.status_code == 201
     inst_id = resp.json()["id"]
-    assert resp.json()["creada_por_id"] == 77
+    creada_por_id = resp.json()["creada_por_id"]
+    assert creada_por_id is not None
+
+    registro = provisionador_en_memoria.registros[inst_id]
+    assert "contrasena" not in registro
+    assert registro["contrasena_temporal"] is False
+    assert registro["estado"] == "PENDIENTE"
+
+    match = re.match(r"^argon2\$argon2id\$v=\d+\$m=(\d+),t=(\d+),p=(\d+)\$", registro["password_hash"])
+    assert match is not None
+    memoria, iteraciones, paralelismo = (int(g) for g in match.groups())
+    assert memoria >= 19456
+    assert iteraciones >= 2
+    assert paralelismo >= 1
+    assert check_password(clave_elegida, registro["password_hash"])
 
     _auth(client, sub="99", rol="ADMIN_SISTEMA", step_up=True)
     resp_aprobar = client.post(f"/api/v1/instituciones/{inst_id}/aprobar/", {}, format="json")
     assert resp_aprobar.status_code == 200
-    assert llamadas == [
-        ("registrar", inst_id, "clave-segura-sin-datos-obvios"),
-        ("activar", inst_id, "ACTIVA"),
-    ]
+    assert registro["estado"] == "ACTIVA"
+    assert registro["usuario_id"] == creada_por_id
+    assert check_password(clave_elegida, registro["password_hash"])
 
 
-def test_pendientes_y_ciclo_estado_exigen_admin_sistema_y_step_up():
+def test_postulacion_y_aprobacion_fallan_cerrado_sin_provisionador_o_con_error(monkeypatch):
+    client = APIClient()
+
+    # Sin provisionador ni MS_AUTH_URL configurado -> 503 y cero filas creadas
+    set_provisionador_cuenta(None)
+    monkeypatch.setattr(settings, "MS_AUTH_URL", "")
+    resp_sin_prov = client.post("/api/v1/instituciones/", _payload_postulacion(), format="json")
+    assert resp_sin_prov.status_code == 503
+    assert Institucion.objects.count() == 0
+
+    # Provisionador que falla o devuelve None -> 503 y rollback de Institucion
+    class ProvisionadorRoto:
+        def registrar_postulante(self, *, institucion, admin_escolar):
+            raise ProvisionadorCuentaError("ms-auth caído")
+
+        def activar_postulante(self, *, institucion):
+            raise ProvisionadorCuentaError("ms-auth caído")
+
+    set_provisionador_cuenta(ProvisionadorRoto())
+    assert client.post("/api/v1/instituciones/", _payload_postulacion(), format="json").status_code == 503
+    assert Institucion.objects.count() == 0
+
+    class ProvisionadorNulo:
+        def registrar_postulante(self, *, institucion, admin_escolar):
+            return None
+
+        def activar_postulante(self, *, institucion):
+            return None
+
+    set_provisionador_cuenta(ProvisionadorNulo())
+    assert client.post("/api/v1/instituciones/", _payload_postulacion(), format="json").status_code == 503
+    assert Institucion.objects.count() == 0
+
+    # Aprobar sin provisionador disponible -> 503 y permanece PENDIENTE
+    inst = Institucion.objects.create(
+        nombre="Colegio Sin Activar",
+        ruc="1790012345005",
+        direccion="Calle 5",
+        telefono="022555555",
+        correo="sinactivar@colegio.ec",
+        responsable="Luis Pérez",
+        creada_por_id=88,
+    )
+    set_provisionador_cuenta(None)
+    _auth(client, sub="1", rol="ADMIN_SISTEMA", step_up=True)
+    assert client.post(f"/api/v1/instituciones/{inst.pk}/aprobar/", {}, format="json").status_code == 503
+    inst.refresh_from_db()
+    assert inst.estado == Institucion.Estado.PENDIENTE
+
+
+def test_pendientes_y_ciclo_estado_exigen_admin_sistema_y_step_up(
+    eventos_publicados,
+    fake_redis,
+    provisionador_en_memoria,
+):
     client = APIClient()
     inst = Institucion.objects.create(
         nombre="Colegio Central",
@@ -153,10 +290,19 @@ def test_pendientes_y_ciclo_estado_exigen_admin_sistema_y_step_up():
         responsable="Carlos Ruiz",
         creada_por_id=50,
     )
+    provisionador_en_memoria.registros[inst.pk] = {
+        "usuario_id": 50,
+        "correo": "admin@central.ec",
+        "password_hash": "argon2$argon2id$v=19$m=102400,t=2,p=8$dummy",
+        "contrasena_temporal": False,
+        "estado": "PENDIENTE",
+    }
 
-    # ADMIN_ESCOLAR no puede listar pendientes
+    # ADMIN_ESCOLAR no puede listar pendientes ni operar mientras esté PENDIENTE
     _auth(client, sub="50", rol="ADMIN_ESCOLAR", institucion_id=inst.pk, step_up=True)
     assert client.get("/api/v1/instituciones/pendientes/").status_code == 403
+    assert client.get("/api/v1/instituciones/mi-institucion/").status_code == 403
+    assert client.get(f"/api/v1/instituciones/{inst.pk}/").status_code == 403
 
     # ADMIN_SISTEMA sin step_up ve pendientes pero no aprueba ni suspende
     _auth(client, sub="1", rol="ADMIN_SISTEMA", step_up=False)
@@ -177,11 +323,12 @@ def test_pendientes_y_ciclo_estado_exigen_admin_sistema_y_step_up():
     assert resp_ok.json()["estado"] == "ACTIVA"
     assert resp_ok.json()["resuelta_por_id"] == 1
     assert resp_ok.json()["resuelta_en"] is not None
+    assert not fake_redis.sismember("instituciones_suspendidas", str(inst.pk))
 
     # Aprobar de nuevo da 409
     assert client.post(f"/api/v1/instituciones/{inst.pk}/aprobar/", {}, format="json").status_code == 409
 
-    # Suspender sin step_up da 403; con step_up sin motivo da 400; con motivo da 200
+    # Suspender sin step_up da 403; con step_up sin motivo da 400; con motivo da 200 y emite revocación
     _auth(client, sub="1", rol="ADMIN_SISTEMA", step_up=False)
     assert client.post(f"/api/v1/instituciones/{inst.pk}/suspender/", {"motivo": "Mora"}, format="json").status_code == 403
 
@@ -191,9 +338,23 @@ def test_pendientes_y_ciclo_estado_exigen_admin_sistema_y_step_up():
     assert resp_susp.status_code == 200
     assert resp_susp.json()["estado"] == "SUSPENDIDA"
     assert resp_susp.json()["motivo_estado"] == "Incumplimiento"
+    assert fake_redis.sismember("instituciones_suspendidas", str(inst.pk))
+    assert any(
+        cola == "auth.revocaciones" and ev["institucion_id"] == inst.pk and ev["revocar_tokens"] is True
+        for cola, ev in eventos_publicados
+    )
 
-    # Reactivar sin step_up da 403; con step_up da 200
+    # Mientras la institución esté SUSPENDIDA, ADMIN_ESCOLAR recibe 403 en todas las rutas escolares
+    _auth(client, sub="50", rol="ADMIN_ESCOLAR", institucion_id=inst.pk, step_up=True)
+    assert client.get("/api/v1/instituciones/mi-institucion/").status_code == 403
+    assert client.patch("/api/v1/instituciones/mi-institucion/", {"nombre": "X"}, format="json").status_code == 403
+    assert client.get("/api/v1/instituciones/cursos/").status_code == 403
+    assert client.get("/api/v1/instituciones/puertas/").status_code == 403
+    assert client.get(f"/api/v1/instituciones/{inst.pk}/").status_code == 403
+
+    # ADMIN_SISTEMA sigue pudiendo consultar la institución suspendida
     _auth(client, sub="1", rol="ADMIN_SISTEMA", step_up=False)
+    assert client.get(f"/api/v1/instituciones/{inst.pk}/").status_code == 200
     assert client.post(f"/api/v1/instituciones/{inst.pk}/reactivar/", {}, format="json").status_code == 403
 
     _auth(client, sub="1", rol="ADMIN_SISTEMA", step_up=True)
@@ -201,6 +362,11 @@ def test_pendientes_y_ciclo_estado_exigen_admin_sistema_y_step_up():
     assert resp_react.status_code == 200
     assert resp_react.json()["estado"] == "ACTIVA"
     assert resp_react.json()["motivo_estado"] == ""
+    assert not fake_redis.sismember("instituciones_suspendidas", str(inst.pk))
+
+    # Tras reactivar, ADMIN_ESCOLAR vuelve a tener acceso
+    _auth(client, sub="50", rol="ADMIN_ESCOLAR", institucion_id=inst.pk)
+    assert client.get("/api/v1/instituciones/mi-institucion/").status_code == 200
 
 
 def test_rechazar_exige_motivo_y_bloquea_transicion_invalida():
@@ -221,6 +387,78 @@ def test_rechazar_exige_motivo_y_bloquea_transicion_invalida():
     assert resp.json()["estado"] == "RECHAZADA"
     assert resp.json()["motivo_estado"] == "RUC no coincide"
     assert client.post(f"/api/v1/instituciones/{inst.pk}/reactivar/", {}, format="json").status_code == 409
+
+
+def test_acciones_step_up_revierten_si_falla_publicacion_en_rabbitmq(monkeypatch, provisionador_en_memoria):
+    def _boom(*args, **kwargs):
+        raise ConnectionError("RabbitMQ caído")
+
+    client = APIClient()
+    inst = Institucion.objects.create(
+        nombre="Colegio Falla Bus",
+        ruc="1790012345006",
+        direccion="Dir 6",
+        telefono="022666666",
+        correo="fallabus@colegio.ec",
+        responsable="Resp Bus",
+        estado=Institucion.Estado.PENDIENTE,
+        creada_por_id=66,
+    )
+    provisionador_en_memoria.registros[inst.pk] = {
+        "usuario_id": 66,
+        "correo": "admin@fallabus.ec",
+        "password_hash": "argon2$argon2id$v=19$m=102400,t=2,p=8$dummy",
+        "contrasena_temporal": False,
+        "estado": "PENDIENTE",
+    }
+
+    monkeypatch.setattr("instituciones.eventos.publicar", _boom)
+    _auth(client, sub="1", rol="ADMIN_SISTEMA", step_up=True)
+
+    assert client.post(f"/api/v1/instituciones/{inst.pk}/aprobar/", {}, format="json").status_code == 503
+    inst.refresh_from_db()
+    assert inst.estado == Institucion.Estado.PENDIENTE
+
+    assert client.post(f"/api/v1/instituciones/{inst.pk}/rechazar/", {"motivo": "No"}, format="json").status_code == 503
+    inst.refresh_from_db()
+    assert inst.estado == Institucion.Estado.PENDIENTE
+
+    inst.estado = Institucion.Estado.ACTIVA
+    inst.save(update_fields=["estado"])
+    assert client.post(f"/api/v1/instituciones/{inst.pk}/suspender/", {"motivo": "Mora"}, format="json").status_code == 503
+    inst.refresh_from_db()
+    assert inst.estado == Institucion.Estado.ACTIVA
+
+    inst.estado = Institucion.Estado.SUSPENDIDA
+    inst.save(update_fields=["estado"])
+    assert client.post(f"/api/v1/instituciones/{inst.pk}/reactivar/", {}, format="json").status_code == 503
+    inst.refresh_from_db()
+    assert inst.estado == Institucion.Estado.SUSPENDIDA
+
+    inst.estado = Institucion.Estado.ACTIVA
+    inst.save(update_fields=["estado"])
+    _auth(client, sub="66", rol="ADMIN_ESCOLAR", institucion_id=inst.pk, step_up=True)
+    # Cambiar holgura (con step_up) falla cerrado con 503 y revierte si RabbitMQ cae
+    assert (
+        client.patch(
+            "/api/v1/instituciones/mi-institucion/",
+            {"holgura_minutos": 45},
+            format="json",
+        ).status_code
+        == 503
+    )
+    inst.refresh_from_db()
+    assert inst.holgura_minutos == 30
+
+    # Editar nombre (sin step_up) degrada seguro y responde 200
+    assert (
+        client.patch(
+            "/api/v1/instituciones/mi-institucion/",
+            {"nombre": "Colegio Degradado"},
+            format="json",
+        ).status_code
+        == 200
+    )
 
 
 def test_mi_institucion_ficha_sin_step_up_retencion_holgura_con_step_up_y_body_inmutable():
@@ -432,7 +670,7 @@ def test_rechaza_jti_revocado_refresh_token_y_rol_fuera_de_lista(fake_redis):
     assert client.get("/api/v1/instituciones/pendientes/").status_code == 401
 
 
-def test_degradacion_segura_si_rabbitmq_falla(monkeypatch):
+def test_degradacion_segura_si_rabbitmq_falla_en_postulacion(monkeypatch):
     def _boom(*args, **kwargs):
         raise ConnectionError("RabbitMQ no disponible")
 

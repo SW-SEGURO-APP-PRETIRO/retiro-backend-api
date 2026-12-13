@@ -6,17 +6,19 @@ from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_sche
 from rest_framework import status
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.pagination import PageNumberPagination
-from rest_framework.parsers import FormParser, MultiPartParser
+from rest_framework.parsers import FormParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from estudiantes.eventos import ip_cliente
-from estudiantes.fotos import FotoDocumentoInvalidaError
+from estudiantes.eventos import ErrorPublicacionEvento, ip_cliente
+from estudiantes.fotos import MAX_FOTO_BYTES, FotoDocumentoInvalidaError
+from estudiantes.instituciones_client import CursoInvalidoError, InstitucionesServicioError
 from estudiantes.models import Estudiante, RelacionPadreEstudiante
 from estudiantes.permissions import (
     EsAdminEscolar,
     EsAdminEscolarOPadre,
+    InstitucionActivaPermission,
     obtener_institucion_id_usuario,
     obtener_perfil_id,
     obtener_usuario_id,
@@ -43,6 +45,7 @@ from estudiantes.services import (
     revocar_relacion_padre_estudiante,
 )
 from estudiantes.storage import ObjectStorageError
+from estudiantes.uploads import LimitedMultiPartParser
 from shared.jwt_auth import RequiereReautenticacion
 
 
@@ -65,8 +68,8 @@ class PaginacionEstudiantes(PageNumberPagination):
 class EstudianteListCreateView(APIView):
     def get_permissions(self):
         if self.request.method == "POST":
-            return [IsAuthenticated(), EsAdminEscolar()]
-        return [IsAuthenticated(), EsAdminEscolarOPadre()]
+            return [IsAuthenticated(), EsAdminEscolar(), InstitucionActivaPermission()]
+        return [IsAuthenticated(), EsAdminEscolarOPadre(), InstitucionActivaPermission()]
 
     @extend_schema(
         tags=["Estudiantes"],
@@ -77,7 +80,12 @@ class EstudianteListCreateView(APIView):
             OpenApiParameter(name="page", type=int, required=False, description="Activa paginación (20 por página)."),
             OpenApiParameter(name="page_size", type=int, required=False, description="Tamaño de página (máx. 100)."),
         ],
-        responses={200: EstudianteSerializer(many=True), 400: DetalleErrorSerializer},
+        responses={
+            200: EstudianteSerializer(many=True),
+            400: DetalleErrorSerializer,
+            403: DetalleErrorSerializer,
+            503: DetalleErrorSerializer,
+        },
     )
     def get(self, request):
         institucion_id = obtener_institucion_id_usuario(request.user)
@@ -111,6 +119,7 @@ class EstudianteListCreateView(APIView):
             400: DetalleErrorSerializer,
             403: DetalleErrorSerializer,
             409: DetalleErrorSerializer,
+            503: DetalleErrorSerializer,
         },
     )
     def post(self, request):
@@ -128,16 +137,28 @@ class EstudianteListCreateView(APIView):
                 serializer.validated_data,
                 actor_id=obtener_usuario_id(request.user),
                 ip_origen=ip_cliente(request),
+                auth_token=getattr(request, "auth", None),
             )
+        except CursoInvalidoError as exc:
+            return Response({"detalle": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except ConflictoEstudianteError as exc:
             return Response({"detalle": str(exc)}, status=status.HTTP_409_CONFLICT)
+        except (InstitucionesServicioError, ErrorPublicacionEvento) as exc:
+            return Response({"detalle": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(EstudianteSerializer(estudiante).data, status=status.HTTP_201_CREATED)
 
 
 class EstudiantesSinRepresentanteView(APIView):
-    permission_classes = [IsAuthenticated, EsAdminEscolar]
+    permission_classes = [IsAuthenticated, EsAdminEscolar, InstitucionActivaPermission]
 
-    @extend_schema(tags=["Estudiantes"], responses={200: EstudianteSerializer(many=True)})
+    @extend_schema(
+        tags=["Estudiantes"],
+        responses={
+            200: EstudianteSerializer(many=True),
+            403: DetalleErrorSerializer,
+            503: DetalleErrorSerializer,
+        },
+    )
     def get(self, request):
         institucion_id = obtener_institucion_id_usuario(request.user)
         queryset = estudiantes_sin_representante(institucion_id)
@@ -147,15 +168,20 @@ class EstudiantesSinRepresentanteView(APIView):
 class EstudianteDetailView(APIView):
     def get_permissions(self):
         if self.request.method == "GET":
-            return [IsAuthenticated(), EsAdminEscolarOPadre()]
-        return [IsAuthenticated(), EsAdminEscolar()]
+            return [IsAuthenticated(), EsAdminEscolarOPadre(), InstitucionActivaPermission()]
+        return [IsAuthenticated(), EsAdminEscolar(), InstitucionActivaPermission()]
 
     def _obtener(self, request, pk: int) -> Estudiante:
         return Estudiante.objects.get(pk=pk, institucion_id=obtener_institucion_id_usuario(request.user))
 
     @extend_schema(
         tags=["Estudiantes"],
-        responses={200: EstudianteSerializer, 403: DetalleErrorSerializer, 404: DetalleErrorSerializer},
+        responses={
+            200: EstudianteSerializer,
+            403: DetalleErrorSerializer,
+            404: DetalleErrorSerializer,
+            503: DetalleErrorSerializer,
+        },
     )
     def get(self, request, pk: int):
         try:
@@ -187,6 +213,7 @@ class EstudianteDetailView(APIView):
             403: DetalleErrorSerializer,
             404: DetalleErrorSerializer,
             409: DetalleErrorSerializer,
+            503: DetalleErrorSerializer,
         },
     )
     def patch(self, request, pk: int):
@@ -210,23 +237,31 @@ class EstudianteDetailView(APIView):
                 serializer.validated_data,
                 actor_id=obtener_usuario_id(request.user),
                 ip_origen=ip_cliente(request),
+                auth_token=getattr(request, "auth", None),
             )
+        except CursoInvalidoError as exc:
+            return Response({"detalle": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except ConflictoEstudianteError as exc:
             return Response({"detalle": str(exc)}, status=status.HTTP_409_CONFLICT)
-        except ObjectStorageError as exc:
+        except (ObjectStorageError, InstitucionesServicioError, ErrorPublicacionEvento) as exc:
             return Response({"detalle": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(EstudianteSerializer(estudiante).data)
 
 
 class EstudianteFotoDocumentoView(APIView):
-    parser_classes = [MultiPartParser, FormParser]
+    parser_classes = [LimitedMultiPartParser, FormParser]
 
     def get_permissions(self):
         if self.request.method == "GET":
-            return [IsAuthenticated(), EsAdminEscolarOPadre()]
+            return [IsAuthenticated(), EsAdminEscolarOPadre(), InstitucionActivaPermission()]
         if self.request.method == "DELETE":
-            return [IsAuthenticated(), EsAdminEscolar(), RequiereReautenticacion()]
-        return [IsAuthenticated(), EsAdminEscolar()]
+            return [
+                IsAuthenticated(),
+                EsAdminEscolar(),
+                InstitucionActivaPermission(),
+                RequiereReautenticacion(),
+            ]
+        return [IsAuthenticated(), EsAdminEscolar(), InstitucionActivaPermission()]
 
     def _obtener(self, request, pk: int) -> Estudiante:
         return Estudiante.objects.get(pk=pk, institucion_id=obtener_institucion_id_usuario(request.user))
@@ -237,8 +272,11 @@ class EstudianteFotoDocumentoView(APIView):
         responses={
             200: EstudianteSerializer,
             400: DetalleErrorSerializer,
+            403: DetalleErrorSerializer,
             404: DetalleErrorSerializer,
             409: DetalleErrorSerializer,
+            413: DetalleErrorSerializer,
+            503: DetalleErrorSerializer,
         },
     )
     def put(self, request, pk: int):
@@ -254,7 +292,24 @@ class EstudianteFotoDocumentoView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        raw_bytes = archivo.read()
+        if archivo.size is None or archivo.size <= 0:
+            return Response(
+                {"detalle": "El archivo de imagen está vacío."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if archivo.size > MAX_FOTO_BYTES:
+            return Response(
+                {"detalle": f"El archivo supera el tamaño máximo permitido de {MAX_FOTO_BYTES} bytes."},
+                status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            )
+
+        raw_bytes = archivo.read(MAX_FOTO_BYTES + 1)
+        if len(raw_bytes) > MAX_FOTO_BYTES:
+            return Response(
+                {"detalle": f"El archivo supera el tamaño máximo permitido de {MAX_FOTO_BYTES} bytes."},
+                status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            )
+
         try:
             estudiante = cargar_foto_estudiante(
                 estudiante,
@@ -277,6 +332,7 @@ class EstudianteFotoDocumentoView(APIView):
             (200, "image/png"): OpenApiResponse(response=OpenApiTypes.BINARY, description="Imagen PNG/JPEG descifrada."),
             403: DetalleErrorSerializer,
             404: DetalleErrorSerializer,
+            503: DetalleErrorSerializer,
         },
     )
     def get(self, request, pk: int):
@@ -314,7 +370,12 @@ class EstudianteFotoDocumentoView(APIView):
 
     @extend_schema(
         tags=["Fotos de Documento"],
-        responses={204: None, 404: DetalleErrorSerializer},
+        responses={
+            204: None,
+            403: DetalleErrorSerializer,
+            404: DetalleErrorSerializer,
+            503: DetalleErrorSerializer,
+        },
     )
     def delete(self, request, pk: int):
         try:
@@ -330,7 +391,7 @@ class EstudianteFotoDocumentoView(APIView):
             )
         except NoEncontradoError as exc:
             return Response({"detalle": str(exc)}, status=status.HTTP_404_NOT_FOUND)
-        except ObjectStorageError as exc:
+        except (ObjectStorageError, ErrorPublicacionEvento) as exc:
             return Response({"detalle": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -338,8 +399,8 @@ class EstudianteFotoDocumentoView(APIView):
 class RelacionListCreateView(APIView):
     def get_permissions(self):
         if self.request.method == "POST":
-            return [IsAuthenticated(), EsAdminEscolar()]
-        return [IsAuthenticated(), EsAdminEscolarOPadre()]
+            return [IsAuthenticated(), EsAdminEscolar(), InstitucionActivaPermission()]
+        return [IsAuthenticated(), EsAdminEscolarOPadre(), InstitucionActivaPermission()]
 
     @extend_schema(
         tags=["Vínculos Padre-Estudiante"],
@@ -348,7 +409,12 @@ class RelacionListCreateView(APIView):
             OpenApiParameter(name="padre_perfil_id", type=int, required=False, description="Filtra por perfil del padre."),
             OpenApiParameter(name="vigente", type=bool, required=False, description="Filtra por vigencia."),
         ],
-        responses={200: RelacionPadreEstudianteSerializer(many=True), 400: DetalleErrorSerializer},
+        responses={
+            200: RelacionPadreEstudianteSerializer(many=True),
+            400: DetalleErrorSerializer,
+            403: DetalleErrorSerializer,
+            503: DetalleErrorSerializer,
+        },
     )
     def get(self, request):
         institucion_id = obtener_institucion_id_usuario(request.user)
@@ -384,8 +450,10 @@ class RelacionListCreateView(APIView):
         responses={
             201: RelacionPadreEstudianteSerializer,
             400: DetalleErrorSerializer,
+            403: DetalleErrorSerializer,
             404: DetalleErrorSerializer,
             409: DetalleErrorSerializer,
+            503: DetalleErrorSerializer,
         },
     )
     def post(self, request):
@@ -409,8 +477,13 @@ class RelacionListCreateView(APIView):
 class RelacionDetailView(APIView):
     def get_permissions(self):
         if self.request.method == "DELETE":
-            return [IsAuthenticated(), EsAdminEscolar(), RequiereReautenticacion()]
-        return [IsAuthenticated(), EsAdminEscolarOPadre()]
+            return [
+                IsAuthenticated(),
+                EsAdminEscolar(),
+                InstitucionActivaPermission(),
+                RequiereReautenticacion(),
+            ]
+        return [IsAuthenticated(), EsAdminEscolarOPadre(), InstitucionActivaPermission()]
 
     def _obtener(self, request, pk: int) -> RelacionPadreEstudiante:
         return RelacionPadreEstudiante.objects.get(
@@ -424,6 +497,7 @@ class RelacionDetailView(APIView):
             200: RelacionPadreEstudianteSerializer,
             403: DetalleErrorSerializer,
             404: DetalleErrorSerializer,
+            503: DetalleErrorSerializer,
         },
     )
     def get(self, request, pk: int):
@@ -441,7 +515,13 @@ class RelacionDetailView(APIView):
 
     @extend_schema(
         tags=["Vínculos Padre-Estudiante"],
-        responses={204: None, 404: DetalleErrorSerializer, 409: DetalleErrorSerializer},
+        responses={
+            204: None,
+            403: DetalleErrorSerializer,
+            404: DetalleErrorSerializer,
+            409: DetalleErrorSerializer,
+            503: DetalleErrorSerializer,
+        },
     )
     def delete(self, request, pk: int):
         try:
@@ -456,19 +536,28 @@ class RelacionDetailView(APIView):
             )
         except ConflictoEstudianteError as exc:
             return Response({"detalle": str(exc)}, status=status.HTTP_409_CONFLICT)
+        except ErrorPublicacionEvento as exc:
+            return Response({"detalle": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class RelacionRevocarView(APIView):
-    permission_classes = [IsAuthenticated, EsAdminEscolar, RequiereReautenticacion]
+    permission_classes = [
+        IsAuthenticated,
+        EsAdminEscolar,
+        InstitucionActivaPermission,
+        RequiereReautenticacion,
+    ]
 
     @extend_schema(
         tags=["Vínculos Padre-Estudiante"],
         request=None,
         responses={
             200: RelacionPadreEstudianteSerializer,
+            403: DetalleErrorSerializer,
             404: DetalleErrorSerializer,
             409: DetalleErrorSerializer,
+            503: DetalleErrorSerializer,
         },
     )
     def post(self, request, pk: int):
@@ -487,4 +576,6 @@ class RelacionRevocarView(APIView):
             )
         except ConflictoEstudianteError as exc:
             return Response({"detalle": str(exc)}, status=status.HTTP_409_CONFLICT)
+        except ErrorPublicacionEvento as exc:
+            return Response({"detalle": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(RelacionPadreEstudianteSerializer(relacion).data)

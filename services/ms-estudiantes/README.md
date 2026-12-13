@@ -11,15 +11,15 @@ Microservicio de padrón estudiantil, vínculos legales padre-estudiante y resgu
 
 Contrato OpenAPI publicado en [`contracts/openapi-ms-estudiantes.yaml`](../../contracts/openapi-ms-estudiantes.yaml).
 
-> **Seguridad multi-tenant:** `ADMIN_SISTEMA`, `GUARDIA` y `CUIDADOR_FIJO` reciben `403 Forbidden` en todos los endpoints de este servicio. El `institucion_id` y el `perfil_id` se obtienen exclusivamente de los claims del JWT RS256 verificado, ignorando cualquier `institucion_id`, `rol`, `usuario_id` o `foto_key` enviado en el body.
+> **Seguridad multi-tenant:** `ADMIN_SISTEMA`, `GUARDIA` y `CUIDADOR_FIJO` reciben `403 Forbidden` en todos los endpoints de este servicio. El `institucion_id` y el `perfil_id` se obtienen exclusivamente de los claims del JWT RS256 verificado, ignorando cualquier `institucion_id`, `rol`, `usuario_id` o `foto_key` enviado en el body. Todas las rutas verifican que la institución esté `ACTIVA` (`instituciones_suspendidas` en Redis y `ms-instituciones`, fail-closed `503` si no responde).
 
 - `GET /health` — público; verifica conexión a BD.
 - `GET /api/v1/estudiantes/` — `ADMIN_ESCOLAR` lista/filtra (`?q=`, `?estado=`, `?curso_id=`, paginación opcional `?page=`) en su institución; `PADRE` lista únicamente estudiantes con `RelacionPadreEstudiante(vigente=True)` para su `perfil_id`.
-- `POST /api/v1/estudiantes/` — `ADMIN_ESCOLAR`; alta de estudiante.
+- `POST /api/v1/estudiantes/` — `ADMIN_ESCOLAR`; alta de estudiante validando contra `ms-instituciones` que `curso_id` pertenezca al plantel (`400` si no pertenece).
 - `GET /api/v1/estudiantes/sin-representante/` — `ADMIN_ESCOLAR`; lista estudiantes `ACTIVO` sin ningún vínculo vigente.
 - `GET /api/v1/estudiantes/<id>/` — `ADMIN_ESCOLAR` de esa institución o `PADRE` con vínculo vigente (`403` si el vínculo está revocado o pertenece a otro estudiante).
-- `PATCH /api/v1/estudiantes/<id>/` — `ADMIN_ESCOLAR`; pasar `estado` a `INACTIVO` **exige `step_up=true`** (`403` si falta), elimina el objeto cifrado de MinIO/S3 y limpia `foto_key = null`.
-- `PUT /api/v1/estudiantes/<id>/foto-documento/` — `ADMIN_ESCOLAR` (`multipart/form-data`, campo `foto`); valida tamaño, cabecera mágica, decodificación real, dimensiones, elimina metadatos EXIF/ICC/XMP y cifra con Fernet antes de guardar en MinIO/S3.
+- `PATCH /api/v1/estudiantes/<id>/` — `ADMIN_ESCOLAR`; valida pertenencia de `curso_id` si se modifica; pasar `estado` a `INACTIVO` **exige `step_up=true`** (`403` si falta), publica auditoría obligatoria, elimina el objeto cifrado de MinIO/S3 y limpia `foto_key = null`.
+- `PUT /api/v1/estudiantes/<id>/foto-documento/` — `ADMIN_ESCOLAR` (`multipart/form-data`, campo `foto`); el parser multipart acotado (`LimitedMultiPartParser`) y la vista rechazan con `413` antes de cargar más de 5 MB en memoria (`400` si es `0` bytes), valida cabecera mágica, decodificación real, dimensiones, elimina metadatos EXIF/ICC/XMP y cifra con Fernet antes de guardar en MinIO/S3. Al reemplazar, reintenta borrar la clave anterior y si falla registra error con la clave huérfana y revierte con `503`.
 - `GET /api/v1/estudiantes/<id>/foto-documento/` — `ADMIN_ESCOLAR` del plantel o `PADRE` con vínculo vigente; descifra en memoria y responde con `Cache-Control: no-store, no-cache, must-revalidate, private`.
 - `DELETE /api/v1/estudiantes/<id>/foto-documento/` — `ADMIN_ESCOLAR` + `step_up=true`.
 - `GET/POST /api/v1/estudiantes/relaciones-padre-estudiante/` — consulta (`ADMIN_ESCOLAR` o `PADRE` sobre sus vínculos vigentes) y alta/reactivación (`ADMIN_ESCOLAR`).
@@ -29,7 +29,7 @@ Contrato OpenAPI publicado en [`contracts/openapi-ms-estudiantes.yaml`](../../co
 
 Implementado para reutilización directa (incluso desde `BE-2.4` mediante `solo_png=True`):
 
-- Rechaza archivo vacío (`0` bytes) y archivos mayores a `5.242.880` bytes (5 MB).
+- Rechaza archivo vacío (`0` bytes) y archivos mayores a `5.242.880` bytes (5 MB) antes de leer el cuerpo (`413` en el parser HTTP).
 - Inspecciona la cabecera mágica real (PNG `\x89PNG\r\n\x1a\n` o JPEG `\xff\xd8\xff`; con `solo_png=True` rechaza JPEG).
 - Decodifica realmente con Pillow, exige mínimo `200x200` px y máximo `20.000.000` píxeles (20 MP).
 - Recodifica desde píxeles puros eliminando todo metadato EXIF/GPS/XMP/ICC.
@@ -37,7 +37,7 @@ Implementado para reutilización directa (incluso desde `BE-2.4` mediante `solo_
 
 ## Eventos RabbitMQ publicados (`audit.events`)
 
-Publica en la cola `audit.events` con `version: "1.0"` y `event_id` UUID4 para idempotencia, degradando en log si RabbitMQ no responde en local:
+Publica en la cola `audit.events` con `version: "1.0"` y `event_id` UUID4 para idempotencia. Las operaciones con `step_up` (`estudiante.inactivado`, `estudiante.foto_eliminada`, `relacion_padre_estudiante.revocada`) exigen publicación obligatoria (`503` y rollback si RabbitMQ falla); el resto degrada en log si RabbitMQ no responde en local:
 - `estudiante.creado`, `estudiante.actualizado`, `estudiante.inactivado`, `estudiante.foto_actualizada`, `estudiante.foto_eliminada`, `relacion_padre_estudiante.creada`, `relacion_padre_estudiante.revocada` (`categoria: "OPERATIVA"`).
 
 ## Ejecución local, OpenAPI y pruebas

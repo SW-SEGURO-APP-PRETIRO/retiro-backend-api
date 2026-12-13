@@ -1,10 +1,17 @@
 """Pruebas de padrón estudiantil y vínculos legales padre-estudiante (#24, #25, #30)."""
 from datetime import date, timedelta
+import os
+from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 from django.apps import apps
+from django.conf import settings
+from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework.test import APIClient
 
+from estudiantes.instituciones_client import set_instituciones_client
 from estudiantes.models import Estudiante, RelacionPadreEstudiante
 from tests.conftest import emitir_jwt, generar_png_bytes
 
@@ -42,6 +49,37 @@ def test_modelo_cumple_er_sin_matricula_parentesco_ni_fk_externa():
     campos_rel = {f.name for f in RelacionPadreEstudiante._meta.fields}
     assert "parentesco" not in campos_rel
     assert not RelacionPadreEstudiante._meta.get_field("padre_perfil_id").is_relation
+
+
+def test_debug_desactivado_por_defecto(settings):
+    assert settings.DEBUG is False
+
+    repo_root = Path(__file__).resolve().parents[3]
+    service_dir = Path(__file__).resolve().parents[1]
+    env = os.environ.copy()
+    env.pop("DJANGO_DEBUG", None)
+    env.update(
+        {
+            "PYTHONPATH": f"{service_dir}:{repo_root}",
+            "DJANGO_SECRET_KEY": "check-default-debug",
+            "DB_NAME": "db_estudiantes",
+            "DB_USER": "usr_estudiantes",
+            "DB_PASSWORD": "test-only-password",
+            "DB_HOST": "localhost",
+            "JWT_PUBLIC_KEY": settings.JWT_PUBLIC_KEY,
+            "FERNET_KEY": settings.FERNET_KEY,
+            "REDIS_URL": "redis://127.0.0.1:6399/0",
+            "RABBITMQ_URL": "amqp://guest:guest@127.0.0.1:5672/",
+        }
+    )
+    res = subprocess.run(
+        [sys.executable, "-c", "from config import settings as s; assert s.DEBUG is False"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
 
 
 def test_health_y_schema_openapi():
@@ -169,6 +207,63 @@ def test_crud_estudiante_filtros_paginacion_y_body_no_cambia_claims(eventos_publ
     assert any(ev["tipo"] == "estudiante.creado" for _, ev in eventos_publicados)
 
 
+def test_rechaza_curso_id_de_otra_institucion_o_inexistente_en_alta_y_edicion():
+    client = APIClient()
+    _auth(client, sub="12", rol="ADMIN_ESCOLAR", institucion_id=1)
+
+    # Curso 201 pertenece solo a la institución 2 -> 400
+    resp_otro = client.post("/api/v1/estudiantes/", _payload_estudiante(curso_id=201), format="json")
+    assert resp_otro.status_code == 400
+    assert Estudiante.objects.count() == 0
+
+    # Curso inexistente -> 400
+    assert client.post("/api/v1/estudiantes/", _payload_estudiante(curso_id=9999), format="json").status_code == 400
+
+    # Crear en curso válido (3) y tratar de editar hacia curso ajeno (201) -> 400 sin modificar BD
+    est_id = client.post("/api/v1/estudiantes/", _payload_estudiante(curso_id=3), format="json").json()["id"]
+    assert client.patch(f"/api/v1/estudiantes/{est_id}/", {"curso_id": 201}, format="json").status_code == 400
+    assert Estudiante.objects.get(pk=est_id).curso_id == 3
+
+
+def test_institucion_suspendida_bloquea_consultas_y_descarga_de_foto(
+    fake_instituciones_client,
+    fake_redis,
+):
+    client = APIClient()
+    _auth(client, sub="10", rol="ADMIN_ESCOLAR", institucion_id=1)
+
+    est_id = client.post("/api/v1/estudiantes/", _payload_estudiante(), format="json").json()["id"]
+    resp_foto = client.put(
+        f"/api/v1/estudiantes/{est_id}/foto-documento/",
+        {"foto": SimpleUploadedFile("doc.png", generar_png_bytes(), content_type="image/png")},
+        format="multipart",
+    )
+    assert resp_foto.status_code == 200
+    assert client.get(f"/api/v1/estudiantes/{est_id}/foto-documento/").status_code == 200
+
+    # Al suspender en ms-instituciones, el mismo token vigente queda bloqueado con 403
+    fake_instituciones_client.estados[1] = "SUSPENDIDA"
+    assert client.get("/api/v1/estudiantes/").status_code == 403
+    assert client.get(f"/api/v1/estudiantes/{est_id}/").status_code == 403
+    assert client.get(f"/api/v1/estudiantes/{est_id}/foto-documento/").status_code == 403
+
+    # Si está ACTIVA en ms-instituciones pero marcada en Redis instituciones_suspendidas -> 403 inmediato
+    fake_instituciones_client.estados[1] = "ACTIVA"
+    fake_redis.sadd("instituciones_suspendidas", "1")
+    assert client.get("/api/v1/estudiantes/").status_code == 403
+    assert client.get(f"/api/v1/estudiantes/{est_id}/foto-documento/").status_code == 403
+
+
+def test_fallo_ms_instituciones_responde_503_fail_closed(monkeypatch):
+    set_instituciones_client(None)
+    monkeypatch.setattr(settings, "MS_INSTITUCIONES_URL", "")
+    client = APIClient()
+    _auth(client, sub="10", rol="ADMIN_ESCOLAR", institucion_id=1)
+
+    assert client.get("/api/v1/estudiantes/").status_code == 503
+    assert client.post("/api/v1/estudiantes/", _payload_estudiante(), format="json").status_code == 503
+
+
 def test_inactivar_estudiante_exige_step_up_y_elimina_foto_cifrada(fake_storage, eventos_publicados):
     client = APIClient()
     _auth(client, sub="10", rol="ADMIN_ESCOLAR", institucion_id=1, step_up=False)
@@ -177,7 +272,6 @@ def test_inactivar_estudiante_exige_step_up_y_elimina_foto_cifrada(fake_storage,
     assert client.post("/api/v1/estudiantes/", _payload_estudiante(estado="INACTIVO"), format="json").status_code == 403
 
     est_id = client.post("/api/v1/estudiantes/", _payload_estudiante(), format="json").json()["id"]
-    from django.core.files.uploadedfile import SimpleUploadedFile
 
     resp_foto = client.put(
         f"/api/v1/estudiantes/{est_id}/foto-documento/",
@@ -200,6 +294,44 @@ def test_inactivar_estudiante_exige_step_up_y_elimina_foto_cifrada(fake_storage,
     assert resp_inact.json()["foto_key"] is None
     assert foto_key not in fake_storage.objetos
     assert any(ev["tipo"] == "estudiante.inactivado" for _, ev in eventos_publicados)
+
+
+def test_acciones_step_up_revierten_si_falla_publicacion_auditoria(monkeypatch, fake_storage):
+    def _boom(*args, **kwargs):
+        raise ConnectionError("RabbitMQ caído")
+
+    client = APIClient()
+    _auth(client, sub="10", rol="ADMIN_ESCOLAR", institucion_id=1, step_up=True)
+    est_id = client.post("/api/v1/estudiantes/", _payload_estudiante(), format="json").json()["id"]
+    foto_key = client.put(
+        f"/api/v1/estudiantes/{est_id}/foto-documento/",
+        {"foto": SimpleUploadedFile("doc.png", generar_png_bytes(), content_type="image/png")},
+        format="multipart",
+    ).json()["foto_key"]
+    rel_id = client.post(
+        "/api/v1/estudiantes/relaciones-padre-estudiante/",
+        {"padre_perfil_id": 501, "estudiante_id": est_id},
+        format="json",
+    ).json()["id"]
+
+    monkeypatch.setattr("estudiantes.eventos.publicar", _boom)
+
+    # Inactivar estudiante falla cerrado -> 503, sigue ACTIVO y foto intacta
+    assert client.patch(f"/api/v1/estudiantes/{est_id}/", {"estado": "INACTIVO"}, format="json").status_code == 503
+    est = Estudiante.objects.get(pk=est_id)
+    assert est.estado == Estudiante.Estado.ACTIVO
+    assert est.foto_key == foto_key
+    assert foto_key in fake_storage.objetos
+
+    # Borrar foto falla cerrado -> 503 y foto intacta
+    assert client.delete(f"/api/v1/estudiantes/{est_id}/foto-documento/").status_code == 503
+    assert Estudiante.objects.get(pk=est_id).foto_key == foto_key
+    assert foto_key in fake_storage.objetos
+
+    # Revocar vínculo falla cerrado -> 503 y vínculo sigue vigente
+    assert client.post(f"/api/v1/estudiantes/relaciones-padre-estudiante/{rel_id}/revocar/").status_code == 503
+    assert client.delete(f"/api/v1/estudiantes/relaciones-padre-estudiante/{rel_id}/").status_code == 503
+    assert RelacionPadreEstudiante.objects.get(pk=rel_id).vigente is True
 
 
 def test_vinculos_legales_padre_estudiante_sin_representante_y_revocacion_step_up():

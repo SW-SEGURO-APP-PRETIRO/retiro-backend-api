@@ -53,6 +53,18 @@ paths:
               schema:
                 $ref: '#/components/schemas/DetalleError'
           description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
     post:
       operationId: api_v1_estudiantes_create
       tags:
@@ -96,6 +108,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/DetalleError'
           description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
   /api/v1/estudiantes/{id}/:
     get:
       operationId: api_v1_estudiantes_retrieve
@@ -123,6 +141,12 @@ paths:
                 $ref: '#/components/schemas/DetalleError'
           description: ''
         '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
           content:
             application/json:
               schema:
@@ -182,6 +206,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/DetalleError'
           description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
   /api/v1/estudiantes/{id}/foto-documento/:
     get:
       operationId: api_v1_estudiantes_foto_documento_retrieve
@@ -210,6 +240,12 @@ paths:
                 $ref: '#/components/schemas/DetalleError'
           description: ''
         '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
           content:
             application/json:
               schema:
@@ -246,6 +282,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/DetalleError'
           description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
         '404':
           content:
             application/json:
@@ -253,6 +295,18 @@ paths:
                 $ref: '#/components/schemas/DetalleError'
           description: ''
         '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '413':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
           content:
             application/json:
               schema:
@@ -273,7 +327,19 @@ paths:
       responses:
         '204':
           description: No response body
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
         '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
           content:
             application/json:
               schema:
@@ -317,6 +383,18 @@ paths:
               schema:
                 $ref: '#/components/schemas/DetalleError'
           description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
     post:
       operationId: api_v1_estudiantes_relaciones_padre_estudiante_create
       tags:
@@ -348,6 +426,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/DetalleError'
           description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
         '404':
           content:
             application/json:
@@ -355,6 +439,12 @@ paths:
                 $ref: '#/components/schemas/DetalleError'
           description: ''
         '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
           content:
             application/json:
               schema:
@@ -392,6 +482,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/DetalleError'
           description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
     delete:
       operationId: api_v1_estudiantes_relaciones_padre_estudiante_destroy
       parameters:
@@ -407,6 +503,12 @@ paths:
       responses:
         '204':
           description: No response body
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
         '404':
           content:
             application/json:
@@ -414,6 +516,12 @@ paths:
                 $ref: '#/components/schemas/DetalleError'
           description: ''
         '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
           content:
             application/json:
               schema:
@@ -439,6 +547,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/RelacionPadreEstudiante'
           description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
         '404':
           content:
             application/json:
@@ -446,6 +560,12 @@ paths:
                 $ref: '#/components/schemas/DetalleError'
           description: ''
         '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
           content:
             application/json:
               schema:
@@ -466,6 +586,18 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Estudiante'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
           description: ''
   /health:
     get:

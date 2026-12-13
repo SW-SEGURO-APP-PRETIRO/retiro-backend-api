@@ -11,7 +11,7 @@ if _env_file.exists():
 
 SERVICE_NAME = env("SERVICE_NAME", default="ms-estudiantes")
 SECRET_KEY = env("DJANGO_SECRET_KEY")
-DEBUG = env.bool("DJANGO_DEBUG", default=True)
+DEBUG = env.bool("DJANGO_DEBUG", default=False)
 ALLOWED_HOSTS = ["*"]
 
 INSTALLED_APPS = [
@@ -82,10 +82,15 @@ MINIO_SECRET_KEY = env("MINIO_SECRET_KEY", default="")
 MINIO_BUCKET_DOCUMENTOS = env("MINIO_BUCKET_DOCUMENTOS", default="documentos-identidad")
 MINIO_REGION = env("MINIO_REGION", default="us-east-1")
 
-DATA_UPLOAD_MAX_MEMORY_SIZE = 6 * 1024 * 1024
+FILE_UPLOAD_MAX_MEMORY_SIZE = 5_242_880
+DATA_UPLOAD_MAX_MEMORY_SIZE = 5_242_880 + 64 * 1024
+FILE_UPLOAD_HANDLERS = ["estudiantes.uploads.BoundedMemoryFileUploadHandler"]
 
 REDIS_URL = env("REDIS_URL")
 RABBITMQ_URL = env("RABBITMQ_URL")
+
+MS_INSTITUCIONES_URL = env("MS_INSTITUCIONES_URL", default="").strip().rstrip("/")
+MS_INSTITUCIONES_TIMEOUT_SECONDS = env.float("MS_INSTITUCIONES_TIMEOUT_SECONDS", default=5.0)
 
 LANGUAGE_CODE = "es"
 TIME_ZONE = "America/Guayaquil"

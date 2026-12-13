@@ -1,11 +1,30 @@
-"""Lógica de negocio de ms-instituciones y puerto desacoplado de provisión de cuenta inicial."""
+"""Lógica de negocio de ms-instituciones y puerto fail-closed de provisión de cuenta inicial."""
+import json
+import logging
+import re
 from typing import Protocol
+import urllib.error
+import urllib.request
 
+from django.conf import settings
+from django.contrib.auth.hashers import make_password
 from django.db import IntegrityError, transaction
 from django.utils import timezone
+from django.views.decorators.debug import sensitive_variables
 
-from instituciones.eventos import publicar_evento_auditoria
+from instituciones.eventos import (
+    publicar_evento_auditoria,
+    publicar_senal_revocacion_institucion,
+    sincronizar_estado_institucion_redis,
+)
 from instituciones.models import Curso, Institucion, Puerta
+
+logger = logging.getLogger(__name__)
+
+ARGON2_MIN_MEMORY_COST = 19456
+ARGON2_MIN_TIME_COST = 2
+ARGON2_MIN_PARALLELISM = 1
+_ARGON2ID_PARAMS_RE = re.compile(r"^argon2\$argon2id\$v=\d+\$m=(\d+),t=(\d+),p=(\d+)\$")
 
 
 class EstadoInstitucionInvalidoError(ValueError):
@@ -16,36 +35,133 @@ class ConflictoInstitucionError(ValueError):
     """Se lanza ante colisiones de unicidad dentro de la institución."""
 
 
-class ProvisionadorCuentaPort(Protocol):
-    """Puerto para coordinar el alta/activación del Administrador Escolar cuando ms-auth publique contrato."""
+class ProvisionadorCuentaError(RuntimeError):
+    """Se lanza cuando no se puede guardar o activar la cuenta del administrador escolar."""
 
-    def registrar_postulante(self, *, institucion: Institucion, admin_escolar: dict) -> int | None: ...
+
+@sensitive_variables("contrasena")
+def derivar_hash_argon2id(contrasena: str) -> str:
+    """Deriva un hash Argon2id verificado con parámetros mínimos OWASP (m>=19456, t>=2, p>=1)."""
+    password_hash = make_password(contrasena, hasher="argon2")
+    match = _ARGON2ID_PARAMS_RE.match(password_hash or "")
+    if not match:
+        raise RuntimeError("El hasher configurado no generó un hash Argon2id válido.")
+    memoria, iteraciones, paralelismo = (int(grupo) for grupo in match.groups())
+    if (
+        memoria < ARGON2_MIN_MEMORY_COST
+        or iteraciones < ARGON2_MIN_TIME_COST
+        or paralelismo < ARGON2_MIN_PARALLELISM
+    ):
+        raise RuntimeError("Los parámetros de Argon2id no cumplen el mínimo requerido.")
+    return password_hash
+
+
+class ProvisionadorCuentaPort(Protocol):
+    """Puerto para coordinar el alta y activación del primer Administrador Escolar con ms-auth."""
+
+    def registrar_postulante(self, *, institucion: Institucion, admin_escolar: dict) -> int: ...
 
     def activar_postulante(self, *, institucion: Institucion) -> None: ...
 
 
-class NoOpProvisionadorCuenta:
-    """Implementación por defecto mientras ms-auth/ms-identidades no publiquen contrato HTTP."""
+class ProvisionadorNoDisponible:
+    """Implementación fail-closed cuando ms-auth no está configurado."""
 
-    def registrar_postulante(self, *, institucion: Institucion, admin_escolar: dict) -> int | None:
-        return None
+    def registrar_postulante(self, *, institucion: Institucion, admin_escolar: dict) -> int:
+        raise ProvisionadorCuentaError(
+            "El provisionador de cuentas (ms-auth) no está configurado; no se puede guardar la credencial del administrador escolar."
+        )
 
     def activar_postulante(self, *, institucion: Institucion) -> None:
-        return None
+        raise ProvisionadorCuentaError(
+            "El provisionador de cuentas (ms-auth) no está configurado; no se puede activar la credencial del administrador escolar."
+        )
 
 
-_provisionador_cuenta: ProvisionadorCuentaPort = NoOpProvisionadorCuenta()
+class HttpProvisionadorCuenta:
+    """Adaptador HTTP hacia el endpoint interno de ms-auth para registrar y activar postulantes."""
+
+    def __init__(self, base_url: str, *, timeout: float = 5.0, internal_token: str = "") -> None:
+        self._base_url = base_url.rstrip("/")
+        self._timeout = timeout
+        self._internal_token = internal_token
+
+    def _post_json(self, path: str, payload: dict) -> dict:
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+        if self._internal_token:
+            headers["X-Internal-Service-Token"] = self._internal_token
+        body = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(f"{self._base_url}{path}", data=body, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+                if not (200 <= resp.status < 300):
+                    raise ProvisionadorCuentaError(
+                        f"ms-auth respondió estado HTTP {resp.status} al provisionar la cuenta."
+                    )
+                raw = resp.read().decode("utf-8") or "{}"
+                data = json.loads(raw)
+        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
+            raise ProvisionadorCuentaError(
+                "No se pudo comunicar con ms-auth para persistir o activar la credencial."
+            ) from exc
+        if not isinstance(data, dict):
+            raise ProvisionadorCuentaError("Respuesta inválida de ms-auth al provisionar la cuenta.")
+        return data
+
+    def registrar_postulante(self, *, institucion: Institucion, admin_escolar: dict) -> int:
+        if "contrasena" in admin_escolar:
+            raise ValueError("No se permite enviar contraseña en claro al provisionador.")
+        payload = {
+            "institucion_id": institucion.pk,
+            "correo": admin_escolar["correo"],
+            "cedula": admin_escolar["cedula"],
+            "nombres": admin_escolar["nombres"],
+            "apellidos": admin_escolar["apellidos"],
+            "telefono": admin_escolar.get("telefono", ""),
+            "password_hash": admin_escolar["password_hash"],
+            "contrasena_temporal": False,
+        }
+        data = self._post_json("/api/v1/auth/internos/postulantes/", payload)
+        usuario_id = data.get("usuario_id") if data.get("usuario_id") is not None else data.get("id")
+        if isinstance(usuario_id, bool) or not isinstance(usuario_id, int) or usuario_id <= 0:
+            raise ProvisionadorCuentaError(
+                "ms-auth no devolvió un identificador válido para el administrador postulado."
+            )
+        return usuario_id
+
+    def activar_postulante(self, *, institucion: Institucion) -> None:
+        payload = {
+            "institucion_id": institucion.pk,
+            "usuario_id": institucion.creada_por_id,
+        }
+        self._post_json(f"/api/v1/auth/internos/postulantes/{institucion.pk}/activar/", payload)
+
+
+_provisionador_cuenta: ProvisionadorCuentaPort | None = None
 
 
 def get_provisionador_cuenta() -> ProvisionadorCuentaPort:
-    return _provisionador_cuenta
+    if _provisionador_cuenta is not None:
+        return _provisionador_cuenta
+    ms_auth_url = getattr(settings, "MS_AUTH_URL", "").strip().rstrip("/")
+    if ms_auth_url:
+        return HttpProvisionadorCuenta(
+            ms_auth_url,
+            timeout=float(getattr(settings, "MS_AUTH_TIMEOUT_SECONDS", 5.0)),
+            internal_token=getattr(settings, "INTERNAL_SERVICE_TOKEN", ""),
+        )
+    return ProvisionadorNoDisponible()
 
 
-def set_provisionador_cuenta(provisionador: ProvisionadorCuentaPort) -> None:
+def set_provisionador_cuenta(provisionador: ProvisionadorCuentaPort | None) -> None:
     global _provisionador_cuenta
     _provisionador_cuenta = provisionador
 
 
+@sensitive_variables("datos", "admin_escolar", "contrasena")
 def registrar_institucion(
     datos: dict,
     *,
@@ -53,8 +169,19 @@ def registrar_institucion(
     ip_origen: str | None = None,
     provisionador: ProvisionadorCuentaPort | None = None,
 ) -> Institucion:
-    """Registra una institución en estado PENDIENTE sin verificación previa de correo."""
+    """Registra una institución PENDIENTE exigiendo guardar el hash Argon2id de la credencial."""
     admin_escolar = datos["admin_escolar"]
+    contrasena = admin_escolar["contrasena"]
+    password_hash = derivar_hash_argon2id(contrasena)
+    datos_admin_seguros = {
+        "correo": admin_escolar["correo"].strip().lower(),
+        "cedula": admin_escolar["cedula"].strip(),
+        "nombres": admin_escolar["nombres"].strip(),
+        "apellidos": admin_escolar["apellidos"].strip(),
+        "telefono": (admin_escolar.get("telefono") or "").strip(),
+        "password_hash": password_hash,
+        "contrasena_temporal": False,
+    }
     prov = provisionador or get_provisionador_cuenta()
 
     try:
@@ -72,13 +199,20 @@ def registrar_institucion(
                 holgura_minutos=30,
                 creada_por_id=actor_id,
             )
-            creador_id = prov.registrar_postulante(institucion=institucion, admin_escolar=admin_escolar)
-            if creador_id is not None:
-                institucion.creada_por_id = int(creador_id)
-                institucion.save(update_fields=["creada_por_id"])
+            creador_id = prov.registrar_postulante(
+                institucion=institucion,
+                admin_escolar=datos_admin_seguros,
+            )
+            if isinstance(creador_id, bool) or not isinstance(creador_id, int) or creador_id <= 0:
+                raise ProvisionadorCuentaError(
+                    "El provisionador no devolvió un identificador de usuario válido al registrar la postulación."
+                )
+            institucion.creada_por_id = creador_id
+            institucion.save(update_fields=["creada_por_id"])
     except IntegrityError as exc:
         raise ConflictoInstitucionError("Ya existe una institución registrada con ese RUC o correo.") from exc
 
+    sincronizar_estado_institucion_redis(institucion.pk, institucion.estado, obligatorio=False)
     publicar_evento_auditoria(
         institucion_id=institucion.pk,
         categoria="TECNICA",
@@ -92,6 +226,7 @@ def registrar_institucion(
             "accion": "POSTULADA",
             "ruc": institucion.ruc,
         },
+        obligatorio=False,
     )
     return institucion
 
@@ -109,26 +244,32 @@ def aprobar_institucion(
         bloqueada = Institucion.objects.select_for_update().get(pk=institucion.pk)
         if bloqueada.estado != Institucion.Estado.PENDIENTE:
             raise EstadoInstitucionInvalidoError("Solo se pueden aprobar instituciones en estado PENDIENTE.")
+        if not bloqueada.creada_por_id:
+            raise ProvisionadorCuentaError(
+                "La institución no tiene una cuenta de administrador postulante registrada para activar."
+            )
         bloqueada.estado = Institucion.Estado.ACTIVA
         bloqueada.motivo_estado = ""
         bloqueada.resuelta_por_id = actor_id
         bloqueada.resuelta_en = timezone.now()
         bloqueada.save(update_fields=["estado", "motivo_estado", "resuelta_por_id", "resuelta_en"])
         prov.activar_postulante(institucion=bloqueada)
+        publicar_evento_auditoria(
+            institucion_id=bloqueada.pk,
+            categoria="TECNICA",
+            tipo="institucion.estado",
+            actor_id=actor_id,
+            ip_origen=ip_origen,
+            resultado="EXITO",
+            detalle={
+                "institucion_id": bloqueada.pk,
+                "estado": bloqueada.estado,
+                "accion": "APROBADA",
+            },
+            obligatorio=True,
+        )
+        sincronizar_estado_institucion_redis(bloqueada.pk, bloqueada.estado, obligatorio=True)
 
-    publicar_evento_auditoria(
-        institucion_id=bloqueada.pk,
-        categoria="TECNICA",
-        tipo="institucion.estado",
-        actor_id=actor_id,
-        ip_origen=ip_origen,
-        resultado="EXITO",
-        detalle={
-            "institucion_id": bloqueada.pk,
-            "estado": bloqueada.estado,
-            "accion": "APROBADA",
-        },
-    )
     return bloqueada
 
 
@@ -152,21 +293,23 @@ def rechazar_institucion(
         bloqueada.resuelta_por_id = actor_id
         bloqueada.resuelta_en = timezone.now()
         bloqueada.save(update_fields=["estado", "motivo_estado", "resuelta_por_id", "resuelta_en"])
+        publicar_evento_auditoria(
+            institucion_id=bloqueada.pk,
+            categoria="TECNICA",
+            tipo="institucion.estado",
+            actor_id=actor_id,
+            ip_origen=ip_origen,
+            resultado="EXITO",
+            detalle={
+                "institucion_id": bloqueada.pk,
+                "estado": bloqueada.estado,
+                "accion": "RECHAZADA",
+                "motivo": motivo_limpio,
+            },
+            obligatorio=True,
+        )
+        sincronizar_estado_institucion_redis(bloqueada.pk, bloqueada.estado, obligatorio=True)
 
-    publicar_evento_auditoria(
-        institucion_id=bloqueada.pk,
-        categoria="TECNICA",
-        tipo="institucion.estado",
-        actor_id=actor_id,
-        ip_origen=ip_origen,
-        resultado="EXITO",
-        detalle={
-            "institucion_id": bloqueada.pk,
-            "estado": bloqueada.estado,
-            "accion": "RECHAZADA",
-            "motivo": motivo_limpio,
-        },
-    )
     return bloqueada
 
 
@@ -190,21 +333,31 @@ def suspender_institucion(
         bloqueada.resuelta_por_id = actor_id
         bloqueada.resuelta_en = timezone.now()
         bloqueada.save(update_fields=["estado", "motivo_estado", "resuelta_por_id", "resuelta_en"])
+        publicar_evento_auditoria(
+            institucion_id=bloqueada.pk,
+            categoria="TECNICA",
+            tipo="institucion.estado",
+            actor_id=actor_id,
+            ip_origen=ip_origen,
+            resultado="EXITO",
+            detalle={
+                "institucion_id": bloqueada.pk,
+                "estado": bloqueada.estado,
+                "accion": "SUSPENDIDA",
+                "motivo": motivo_limpio,
+            },
+            obligatorio=True,
+        )
+        publicar_senal_revocacion_institucion(
+            institucion_id=bloqueada.pk,
+            estado=bloqueada.estado,
+            accion="SUSPENDIDA",
+            actor_id=actor_id,
+            motivo=motivo_limpio,
+            ip_origen=ip_origen,
+        )
+        sincronizar_estado_institucion_redis(bloqueada.pk, bloqueada.estado, obligatorio=True)
 
-    publicar_evento_auditoria(
-        institucion_id=bloqueada.pk,
-        categoria="TECNICA",
-        tipo="institucion.estado",
-        actor_id=actor_id,
-        ip_origen=ip_origen,
-        resultado="EXITO",
-        detalle={
-            "institucion_id": bloqueada.pk,
-            "estado": bloqueada.estado,
-            "accion": "SUSPENDIDA",
-            "motivo": motivo_limpio,
-        },
-    )
     return bloqueada
 
 
@@ -223,20 +376,29 @@ def reactivar_institucion(
         bloqueada.resuelta_por_id = actor_id
         bloqueada.resuelta_en = timezone.now()
         bloqueada.save(update_fields=["estado", "motivo_estado", "resuelta_por_id", "resuelta_en"])
+        publicar_evento_auditoria(
+            institucion_id=bloqueada.pk,
+            categoria="TECNICA",
+            tipo="institucion.estado",
+            actor_id=actor_id,
+            ip_origen=ip_origen,
+            resultado="EXITO",
+            detalle={
+                "institucion_id": bloqueada.pk,
+                "estado": bloqueada.estado,
+                "accion": "REACTIVADA",
+            },
+            obligatorio=True,
+        )
+        publicar_senal_revocacion_institucion(
+            institucion_id=bloqueada.pk,
+            estado=bloqueada.estado,
+            accion="REACTIVADA",
+            actor_id=actor_id,
+            ip_origen=ip_origen,
+        )
+        sincronizar_estado_institucion_redis(bloqueada.pk, bloqueada.estado, obligatorio=True)
 
-    publicar_evento_auditoria(
-        institucion_id=bloqueada.pk,
-        categoria="TECNICA",
-        tipo="institucion.estado",
-        actor_id=actor_id,
-        ip_origen=ip_origen,
-        resultado="EXITO",
-        detalle={
-            "institucion_id": bloqueada.pk,
-            "estado": bloqueada.estado,
-            "accion": "REACTIVADA",
-        },
-    )
     return bloqueada
 
 
@@ -247,27 +409,49 @@ def actualizar_mi_institucion(
     actor_id: int | None,
     ip_origen: str | None = None,
 ) -> Institucion:
+    requiere_step_up = bool({"retencion_foto_entrega_dias", "holgura_minutos"}.intersection(datos.keys()))
     try:
         with transaction.atomic():
             for campo, valor in datos.items():
                 setattr(institucion, campo, valor.strip() if isinstance(valor, str) else valor)
             institucion.save()
+            if requiere_step_up:
+                publicar_evento_auditoria(
+                    institucion_id=institucion.pk,
+                    categoria="OPERATIVA",
+                    tipo="institucion.actualizada",
+                    actor_id=actor_id,
+                    ip_origen=ip_origen,
+                    resultado="EXITO",
+                    detalle={
+                        "institucion_id": institucion.pk,
+                        "campos_actualizados": sorted(datos.keys()),
+                    },
+                    obligatorio=True,
+                )
     except IntegrityError as exc:
         raise ConflictoInstitucionError("El RUC indicado ya pertenece a otra institución.") from exc
 
-    publicar_evento_auditoria(
-        institucion_id=institucion.pk,
-        categoria="OPERATIVA",
-        tipo="institucion.actualizada",
-        actor_id=actor_id,
-        ip_origen=ip_origen,
-        resultado="EXITO",
-        detalle={
-            "institucion_id": institucion.pk,
-            "campos_actualizados": sorted(datos.keys()),
-        },
-    )
+    if not requiere_step_up:
+        publicar_evento_auditoria(
+            institucion_id=institucion.pk,
+            categoria="OPERATIVA",
+            tipo="institucion.actualizada",
+            actor_id=actor_id,
+            ip_origen=ip_origen,
+            resultado="EXITO",
+            detalle={
+                "institucion_id": institucion.pk,
+                "campos_actualizados": sorted(datos.keys()),
+            },
+            obligatorio=False,
+        )
     return institucion
+
+
+def obtener_curso_de_institucion(institucion_id: int, curso_id: int) -> Curso:
+    """Obtiene un curso acotado siempre a `(institucion_id, id)`; nunca consultar solo por `pk`."""
+    return Curso.objects.get(pk=curso_id, institucion_id=institucion_id)
 
 
 def guardar_curso(

@@ -11,6 +11,10 @@ VERSION_EVENTO = "1.0"
 _CLAVES_SENSIBLES = frozenset({"contrasena", "password", "token", "secret", "fernet_key"})
 
 
+class ErrorPublicacionEvento(RuntimeError):
+    """Error al publicar un evento obligatorio en el bus de auditoría."""
+
+
 def ip_cliente(request) -> str | None:
     if request is None:
         return None
@@ -40,6 +44,7 @@ def publicar_evento_auditoria(
     ip_origen: str | None = None,
     resultado: str = "EXITO",
     detalle: dict | None = None,
+    obligatorio: bool = False,
 ) -> str:
     event_id = str(uuid.uuid4())
     detalle_limpio = _sanitizar_detalle(detalle)
@@ -60,7 +65,18 @@ def publicar_evento_auditoria(
     }
     try:
         publicar(COLA_AUDITORIA, evento)
-    except Exception:  # noqa: BLE001 - degradación segura si RabbitMQ no está disponible en local
+    except Exception as exc:  # noqa: BLE001
+        if obligatorio:
+            logger.error(
+                "No se pudo publicar evento obligatorio %s (event_id=%s) en %s.",
+                tipo,
+                event_id,
+                COLA_AUDITORIA,
+                exc_info=True,
+            )
+            raise ErrorPublicacionEvento(
+                "No se pudo publicar el evento obligatorio de auditoría."
+            ) from exc
         logger.warning(
             "No se pudo publicar evento %s (event_id=%s) en %s; la operación local continuó.",
             tipo,

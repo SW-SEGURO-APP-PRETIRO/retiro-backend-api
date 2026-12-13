@@ -19,7 +19,7 @@ _fernet_key = Fernet.generate_key().decode("utf-8")
 
 os.environ.setdefault("SERVICE_NAME", "ms-estudiantes")
 os.environ.setdefault("DJANGO_SECRET_KEY", "test-only-secret-key-ms-estudiantes")
-os.environ.setdefault("DJANGO_DEBUG", "true")
+os.environ.setdefault("DJANGO_DEBUG", "false")
 os.environ.setdefault("DB_NAME", "db_estudiantes")
 os.environ.setdefault("DB_USER", "usr_estudiantes")
 os.environ.setdefault("DB_PASSWORD", "test-only-password")

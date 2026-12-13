@@ -8,6 +8,7 @@ import pytest
 from django.conf import settings
 from PIL import Image
 
+from estudiantes.instituciones_client import set_instituciones_client
 from estudiantes.storage import InMemoryObjectStorage, set_object_storage
 from shared import jwt_auth
 
@@ -15,15 +16,48 @@ from shared import jwt_auth
 class FakeRedis:
     def __init__(self) -> None:
         self._sets: dict[str, set[str]] = {}
+        self._values: dict[str, str] = {}
 
     def sadd(self, clave: str, valor: str) -> None:
         self._sets.setdefault(clave, set()).add(valor)
 
+    def srem(self, clave: str, valor: str) -> None:
+        self._sets.get(clave, set()).discard(valor)
+
     def sismember(self, clave: str, valor: str) -> bool:
         return valor in self._sets.get(clave, set())
 
+    def set(self, clave: str, valor: str) -> None:
+        self._values[clave] = valor
+
+    def get(self, clave: str) -> str | None:
+        return self._values.get(clave)
+
+    def delete(self, clave: str) -> None:
+        self._values.pop(clave, None)
+
     def clear(self) -> None:
         self._sets.clear()
+        self._values.clear()
+
+
+class InMemoryInstitucionesClient:
+    """Cliente en memoria de ms-instituciones para pruebas aisladas."""
+
+    def __init__(self) -> None:
+        self.estados: dict[int, str] = {1: "ACTIVA", 2: "ACTIVA"}
+        self.cursos_por_institucion: dict[int, set[int]] = {
+            1: {1, 2, 3, 4, 5},
+            2: {3, 201, 202},
+        }
+
+    def institucion_esta_activa(self, institucion_id: int, *, auth_token: str | None = None) -> bool:
+        return self.estados.get(institucion_id) == "ACTIVA"
+
+    def curso_pertenece_a_institucion(
+        self, institucion_id: int, curso_id: int, *, auth_token: str | None = None
+    ) -> bool:
+        return curso_id in self.cursos_por_institucion.get(institucion_id, set())
 
 
 @pytest.fixture(autouse=True)
@@ -39,6 +73,14 @@ def fake_storage():
     set_object_storage(almacen)
     yield almacen
     set_object_storage(None)
+
+
+@pytest.fixture(autouse=True)
+def fake_instituciones_client():
+    cliente = InMemoryInstitucionesClient()
+    set_instituciones_client(cliente)
+    yield cliente
+    set_instituciones_client(None)
 
 
 @pytest.fixture(autouse=True)

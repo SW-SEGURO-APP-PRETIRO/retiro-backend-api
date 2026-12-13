@@ -1,9 +1,4 @@
-"""Adaptador local sobre shared.jwt_auth.JWTAuthentication.
-
-Sin modificar shared/jwt_auth.py, agrega `authenticate_header` para que DRF
-devuelva HTTP 401 ante tokens inválidos o revocados y rechaza roles fuera
-de la lista cerrada (contracts/jwt.md / RS-18).
-"""
+"""Autenticación JWT RS256: un rol desconocido falla la autenticación (401) y no el permiso (403)."""
 from rest_framework.exceptions import AuthenticationFailed
 
 from instituciones.permissions import ROLES_VALIDOS

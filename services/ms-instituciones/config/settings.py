@@ -11,7 +11,7 @@ if _env_file.exists():
 
 SERVICE_NAME = env("SERVICE_NAME", default="ms-instituciones")
 SECRET_KEY = env("DJANGO_SECRET_KEY")
-DEBUG = env.bool("DJANGO_DEBUG", default=True)
+DEBUG = env.bool("DJANGO_DEBUG", default=False)
 ALLOWED_HOSTS = ["*"]
 
 INSTALLED_APPS = [
@@ -71,6 +71,10 @@ else:
 
 REDIS_URL = env("REDIS_URL")
 RABBITMQ_URL = env("RABBITMQ_URL")
+
+MS_AUTH_URL = env("MS_AUTH_URL", default="").strip().rstrip("/")
+MS_AUTH_TIMEOUT_SECONDS = env.float("MS_AUTH_TIMEOUT_SECONDS", default=5.0)
+INTERNAL_SERVICE_TOKEN = env("INTERNAL_SERVICE_TOKEN", default="").strip()
 
 LANGUAGE_CODE = "es"
 TIME_ZONE = "America/Guayaquil"

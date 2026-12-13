@@ -1,5 +1,7 @@
 from django.conf import settings
 from django.db import connection
+from django.utils.decorators import method_decorator
+from django.views.decorators.debug import sensitive_variables
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
@@ -7,11 +9,12 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from instituciones.eventos import ip_cliente
+from instituciones.eventos import ErrorPublicacionEvento, ip_cliente
 from instituciones.models import Curso, Institucion, Puerta
 from instituciones.permissions import (
     EsAdminEscolar,
     EsAdminSistema,
+    EsInstitucionActiva,
     EsMiembroInstitucion,
     RolValidoPermission,
     obtener_institucion_id_usuario,
@@ -31,12 +34,14 @@ from instituciones.serializers import (
 from instituciones.services import (
     ConflictoInstitucionError,
     EstadoInstitucionInvalidoError,
+    ProvisionadorCuentaError,
     actualizar_mi_institucion,
     aprobar_institucion,
     eliminar_curso,
     eliminar_puerta,
     guardar_curso,
     guardar_puerta,
+    obtener_curso_de_institucion,
     reactivar_institucion,
     rechazar_institucion,
     registrar_institucion,
@@ -85,8 +90,14 @@ class InstitucionListCreateView(APIView):
     @extend_schema(
         tags=["Instituciones"],
         request=RegistroInstitucionSerializer,
-        responses={201: InstitucionSerializer, 400: DetalleErrorSerializer, 409: DetalleErrorSerializer},
+        responses={
+            201: InstitucionSerializer,
+            400: DetalleErrorSerializer,
+            409: DetalleErrorSerializer,
+            503: DetalleErrorSerializer,
+        },
     )
+    @method_decorator(sensitive_variables("request"))
     def post(self, request):
         serializer = RegistroInstitucionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -99,6 +110,8 @@ class InstitucionListCreateView(APIView):
             )
         except ConflictoInstitucionError as exc:
             return Response({"detalle": str(exc)}, status=status.HTTP_409_CONFLICT)
+        except ProvisionadorCuentaError as exc:
+            return Response({"detalle": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(InstitucionSerializer(institucion).data, status=status.HTTP_201_CREATED)
 
 
@@ -114,7 +127,7 @@ class InstitucionesPendientesView(APIView):
 
 
 class InstitucionDetailView(APIView):
-    """Consulta una institución específica (ADMIN_SISTEMA o miembro de esa misma institución)."""
+    """Consulta una institución específica (ADMIN_SISTEMA o miembro de esa misma institución activa)."""
 
     permission_classes = [IsAuthenticated, RolValidoPermission]
 
@@ -134,6 +147,11 @@ class InstitucionDetailView(APIView):
             institucion = Institucion.objects.get(pk=pk)
         except Institucion.DoesNotExist:
             return Response({"detalle": "La institución no existe."}, status=status.HTTP_404_NOT_FOUND)
+        if request.user.rol != "ADMIN_SISTEMA" and institucion.estado != Institucion.Estado.ACTIVA:
+            return Response(
+                {"detalle": "La institución no se encuentra activa."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         return Response(InstitucionSerializer(institucion).data)
 
 
@@ -143,7 +161,13 @@ class AprobarInstitucionView(APIView):
     @extend_schema(
         tags=["Instituciones"],
         request=AccionSinCuerpoSerializer,
-        responses={200: InstitucionSerializer, 404: DetalleErrorSerializer, 409: DetalleErrorSerializer},
+        responses={
+            200: InstitucionSerializer,
+            403: DetalleErrorSerializer,
+            404: DetalleErrorSerializer,
+            409: DetalleErrorSerializer,
+            503: DetalleErrorSerializer,
+        },
     )
     def post(self, request, pk: int):
         try:
@@ -159,6 +183,8 @@ class AprobarInstitucionView(APIView):
             )
         except EstadoInstitucionInvalidoError as exc:
             return Response({"detalle": str(exc)}, status=status.HTTP_409_CONFLICT)
+        except (ProvisionadorCuentaError, ErrorPublicacionEvento) as exc:
+            return Response({"detalle": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(InstitucionSerializer(institucion).data)
 
 
@@ -171,8 +197,10 @@ class RechazarInstitucionView(APIView):
         responses={
             200: InstitucionSerializer,
             400: DetalleErrorSerializer,
+            403: DetalleErrorSerializer,
             404: DetalleErrorSerializer,
             409: DetalleErrorSerializer,
+            503: DetalleErrorSerializer,
         },
     )
     def post(self, request, pk: int):
@@ -191,6 +219,8 @@ class RechazarInstitucionView(APIView):
             )
         except EstadoInstitucionInvalidoError as exc:
             return Response({"detalle": str(exc)}, status=status.HTTP_409_CONFLICT)
+        except ErrorPublicacionEvento as exc:
+            return Response({"detalle": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(InstitucionSerializer(institucion).data)
 
 
@@ -203,8 +233,10 @@ class SuspenderInstitucionView(APIView):
         responses={
             200: InstitucionSerializer,
             400: DetalleErrorSerializer,
+            403: DetalleErrorSerializer,
             404: DetalleErrorSerializer,
             409: DetalleErrorSerializer,
+            503: DetalleErrorSerializer,
         },
     )
     def post(self, request, pk: int):
@@ -223,6 +255,8 @@ class SuspenderInstitucionView(APIView):
             )
         except EstadoInstitucionInvalidoError as exc:
             return Response({"detalle": str(exc)}, status=status.HTTP_409_CONFLICT)
+        except ErrorPublicacionEvento as exc:
+            return Response({"detalle": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(InstitucionSerializer(institucion).data)
 
 
@@ -232,7 +266,13 @@ class ReactivarInstitucionView(APIView):
     @extend_schema(
         tags=["Instituciones"],
         request=AccionSinCuerpoSerializer,
-        responses={200: InstitucionSerializer, 404: DetalleErrorSerializer, 409: DetalleErrorSerializer},
+        responses={
+            200: InstitucionSerializer,
+            403: DetalleErrorSerializer,
+            404: DetalleErrorSerializer,
+            409: DetalleErrorSerializer,
+            503: DetalleErrorSerializer,
+        },
     )
     def post(self, request, pk: int):
         try:
@@ -247,6 +287,8 @@ class ReactivarInstitucionView(APIView):
             )
         except EstadoInstitucionInvalidoError as exc:
             return Response({"detalle": str(exc)}, status=status.HTTP_409_CONFLICT)
+        except ErrorPublicacionEvento as exc:
+            return Response({"detalle": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(InstitucionSerializer(institucion).data)
 
 
@@ -257,10 +299,17 @@ class MiInstitucionView(APIView):
 
     def get_permissions(self):
         if self.request.method == "PATCH":
-            return [IsAuthenticated(), EsAdminEscolar()]
-        return [IsAuthenticated(), EsMiembroInstitucion()]
+            return [IsAuthenticated(), EsAdminEscolar(), EsInstitucionActiva()]
+        return [IsAuthenticated(), EsMiembroInstitucion(), EsInstitucionActiva()]
 
-    @extend_schema(tags=["Instituciones"], responses={200: InstitucionSerializer, 404: DetalleErrorSerializer})
+    @extend_schema(
+        tags=["Instituciones"],
+        responses={
+            200: InstitucionSerializer,
+            403: DetalleErrorSerializer,
+            404: DetalleErrorSerializer,
+        },
+    )
     def get(self, request):
         institucion_id = obtener_institucion_id_usuario(request.user)
         try:
@@ -278,6 +327,7 @@ class MiInstitucionView(APIView):
             403: DetalleErrorSerializer,
             404: DetalleErrorSerializer,
             409: DetalleErrorSerializer,
+            503: DetalleErrorSerializer,
         },
     )
     def patch(self, request):
@@ -305,21 +355,23 @@ class MiInstitucionView(APIView):
             )
         except ConflictoInstitucionError as exc:
             return Response({"detalle": str(exc)}, status=status.HTTP_409_CONFLICT)
+        except ErrorPublicacionEvento as exc:
+            return Response({"detalle": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(InstitucionSerializer(institucion).data)
 
 
 class CursoListCreateView(APIView):
     def get_permissions(self):
         if self.request.method == "POST":
-            return [IsAuthenticated(), EsAdminEscolar()]
-        return [IsAuthenticated(), EsMiembroInstitucion()]
+            return [IsAuthenticated(), EsAdminEscolar(), EsInstitucionActiva()]
+        return [IsAuthenticated(), EsMiembroInstitucion(), EsInstitucionActiva()]
 
     @extend_schema(
         tags=["Cursos"],
         parameters=[
             OpenApiParameter(name="activo", type=bool, required=False, description="Filtra por estado activo."),
         ],
-        responses={200: CursoSerializer(many=True)},
+        responses={200: CursoSerializer(many=True), 403: DetalleErrorSerializer},
     )
     def get(self, request):
         institucion_id = obtener_institucion_id_usuario(request.user)
@@ -335,7 +387,12 @@ class CursoListCreateView(APIView):
     @extend_schema(
         tags=["Cursos"],
         request=CursoSerializer,
-        responses={201: CursoSerializer, 400: DetalleErrorSerializer, 409: DetalleErrorSerializer},
+        responses={
+            201: CursoSerializer,
+            400: DetalleErrorSerializer,
+            403: DetalleErrorSerializer,
+            409: DetalleErrorSerializer,
+        },
     )
     def post(self, request):
         serializer = CursoSerializer(data=request.data)
@@ -356,13 +413,20 @@ class CursoListCreateView(APIView):
 class CursoDetailView(APIView):
     def get_permissions(self):
         if self.request.method == "GET":
-            return [IsAuthenticated(), EsMiembroInstitucion()]
-        return [IsAuthenticated(), EsAdminEscolar()]
+            return [IsAuthenticated(), EsMiembroInstitucion(), EsInstitucionActiva()]
+        return [IsAuthenticated(), EsAdminEscolar(), EsInstitucionActiva()]
 
     def _obtener(self, request, pk: int) -> Curso:
-        return Curso.objects.get(pk=pk, institucion_id=obtener_institucion_id_usuario(request.user))
+        return obtener_curso_de_institucion(obtener_institucion_id_usuario(request.user), pk)
 
-    @extend_schema(tags=["Cursos"], responses={200: CursoSerializer, 404: DetalleErrorSerializer})
+    @extend_schema(
+        tags=["Cursos"],
+        description=(
+            "Consulta un curso acotado al institucion_id del JWT. "
+            "Todo consumidor debe filtrar siempre por (institucion_id, id) y nunca solo por clave primaria."
+        ),
+        responses={200: CursoSerializer, 403: DetalleErrorSerializer, 404: DetalleErrorSerializer},
+    )
     def get(self, request, pk: int):
         try:
             curso = self._obtener(request, pk)
@@ -373,7 +437,12 @@ class CursoDetailView(APIView):
     @extend_schema(
         tags=["Cursos"],
         request=CursoSerializer,
-        responses={200: CursoSerializer, 404: DetalleErrorSerializer, 409: DetalleErrorSerializer},
+        responses={
+            200: CursoSerializer,
+            403: DetalleErrorSerializer,
+            404: DetalleErrorSerializer,
+            409: DetalleErrorSerializer,
+        },
     )
     def patch(self, request, pk: int):
         try:
@@ -394,7 +463,10 @@ class CursoDetailView(APIView):
             return Response({"detalle": str(exc)}, status=status.HTTP_409_CONFLICT)
         return Response(CursoSerializer(curso).data)
 
-    @extend_schema(tags=["Cursos"], responses={204: None, 404: DetalleErrorSerializer})
+    @extend_schema(
+        tags=["Cursos"],
+        responses={204: None, 403: DetalleErrorSerializer, 404: DetalleErrorSerializer},
+    )
     def delete(self, request, pk: int):
         try:
             curso = self._obtener(request, pk)
@@ -411,15 +483,15 @@ class CursoDetailView(APIView):
 class PuertaListCreateView(APIView):
     def get_permissions(self):
         if self.request.method == "POST":
-            return [IsAuthenticated(), EsAdminEscolar()]
-        return [IsAuthenticated(), EsMiembroInstitucion()]
+            return [IsAuthenticated(), EsAdminEscolar(), EsInstitucionActiva()]
+        return [IsAuthenticated(), EsMiembroInstitucion(), EsInstitucionActiva()]
 
     @extend_schema(
         tags=["Puertas"],
         parameters=[
             OpenApiParameter(name="activa", type=bool, required=False, description="Filtra por estado activo."),
         ],
-        responses={200: PuertaSerializer(many=True)},
+        responses={200: PuertaSerializer(many=True), 403: DetalleErrorSerializer},
     )
     def get(self, request):
         institucion_id = obtener_institucion_id_usuario(request.user)
@@ -435,7 +507,12 @@ class PuertaListCreateView(APIView):
     @extend_schema(
         tags=["Puertas"],
         request=PuertaSerializer,
-        responses={201: PuertaSerializer, 400: DetalleErrorSerializer, 409: DetalleErrorSerializer},
+        responses={
+            201: PuertaSerializer,
+            400: DetalleErrorSerializer,
+            403: DetalleErrorSerializer,
+            409: DetalleErrorSerializer,
+        },
     )
     def post(self, request):
         serializer = PuertaSerializer(data=request.data)
@@ -456,13 +533,16 @@ class PuertaListCreateView(APIView):
 class PuertaDetailView(APIView):
     def get_permissions(self):
         if self.request.method == "GET":
-            return [IsAuthenticated(), EsMiembroInstitucion()]
-        return [IsAuthenticated(), EsAdminEscolar()]
+            return [IsAuthenticated(), EsMiembroInstitucion(), EsInstitucionActiva()]
+        return [IsAuthenticated(), EsAdminEscolar(), EsInstitucionActiva()]
 
     def _obtener(self, request, pk: int) -> Puerta:
         return Puerta.objects.get(pk=pk, institucion_id=obtener_institucion_id_usuario(request.user))
 
-    @extend_schema(tags=["Puertas"], responses={200: PuertaSerializer, 404: DetalleErrorSerializer})
+    @extend_schema(
+        tags=["Puertas"],
+        responses={200: PuertaSerializer, 403: DetalleErrorSerializer, 404: DetalleErrorSerializer},
+    )
     def get(self, request, pk: int):
         try:
             puerta = self._obtener(request, pk)
@@ -473,7 +553,12 @@ class PuertaDetailView(APIView):
     @extend_schema(
         tags=["Puertas"],
         request=PuertaSerializer,
-        responses={200: PuertaSerializer, 404: DetalleErrorSerializer, 409: DetalleErrorSerializer},
+        responses={
+            200: PuertaSerializer,
+            403: DetalleErrorSerializer,
+            404: DetalleErrorSerializer,
+            409: DetalleErrorSerializer,
+        },
     )
     def patch(self, request, pk: int):
         try:
@@ -494,7 +579,10 @@ class PuertaDetailView(APIView):
             return Response({"detalle": str(exc)}, status=status.HTTP_409_CONFLICT)
         return Response(PuertaSerializer(puerta).data)
 
-    @extend_schema(tags=["Puertas"], responses={204: None, 404: DetalleErrorSerializer})
+    @extend_schema(
+        tags=["Puertas"],
+        responses={204: None, 403: DetalleErrorSerializer, 404: DetalleErrorSerializer},
+    )
     def delete(self, request, pk: int):
         try:
             puerta = self._obtener(request, pk)

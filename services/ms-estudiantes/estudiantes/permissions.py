@@ -1,7 +1,16 @@
-"""Permisos RBAC, bloqueo estricto a ADMIN_SISTEMA y lectura segura de perfil_id desde JWT."""
+"""Permisos RBAC, bloqueo estricto a ADMIN_SISTEMA, verificación de institución activa y lectura segura de perfil_id."""
+import logging
+
 import jwt
 from django.conf import settings
+from rest_framework import status
+from rest_framework.exceptions import APIException
 from rest_framework.permissions import BasePermission
+
+from estudiantes.instituciones_client import InstitucionesServicioError, get_instituciones_client
+from shared import jwt_auth
+
+logger = logging.getLogger(__name__)
 
 ROLES_VALIDOS = frozenset(
     {
@@ -12,6 +21,16 @@ ROLES_VALIDOS = frozenset(
         "CUIDADOR_FIJO",
     }
 )
+
+
+class ServicioInstitucionesNoDisponible(APIException):
+    """Error 503 fail-closed cuando no se puede validar el estado institucional."""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    default_code = "service_unavailable"
+
+    def __init__(self, detail: str = "No se pudo verificar el estado de la institución.") -> None:
+        super().__init__(detail={"detalle": detail})
 
 
 def _entero_positivo(valor) -> int | None:
@@ -72,3 +91,30 @@ class EsAdminEscolarOPadre(BasePermission):
         if rol == "PADRE":
             return obtener_perfil_id(request) is not None
         return False
+
+
+class InstitucionActivaPermission(BasePermission):
+    """Rechaza llamadas si la institución está suspendida o inactiva (Redis + ms-instituciones)."""
+
+    message = "La institución no se encuentra activa."
+
+    def has_permission(self, request, view) -> bool:
+        institucion_id = obtener_institucion_id_usuario(request.user)
+        if institucion_id is None:
+            return False
+        try:
+            if jwt_auth._redis.sismember("instituciones_suspendidas", str(institucion_id)):
+                return False
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "No se pudo consultar instituciones_suspendidas en Redis; validando contra ms-instituciones.",
+                exc_info=True,
+            )
+
+        try:
+            return get_instituciones_client().institucion_esta_activa(
+                institucion_id,
+                auth_token=getattr(request, "auth", None),
+            )
+        except InstitucionesServicioError as exc:
+            raise ServicioInstitucionesNoDisponible(str(exc)) from exc

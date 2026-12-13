@@ -1,6 +1,7 @@
 """Pruebas de validador único de fotografías, strip EXIF y cifrado Fernet (#26, #30)."""
 from datetime import date
 from io import BytesIO
+import logging
 
 import pytest
 from cryptography.fernet import Fernet
@@ -19,6 +20,7 @@ from estudiantes.fotos import (
     validar_y_sanitizar_imagen,
 )
 from estudiantes.models import Estudiante, RelacionPadreEstudiante
+from estudiantes.storage import ObjectStorageError
 from tests.conftest import emitir_jwt, generar_jpeg_con_exif_bytes, generar_png_bytes
 
 pytestmark = pytest.mark.django_db
@@ -180,3 +182,125 @@ def test_endpoints_foto_documento_cifrado_fernet_strip_exif_y_control_acceso(fak
     assert clave_2 not in fake_storage.objetos
     est.refresh_from_db()
     assert est.foto_key is None
+
+
+def test_rechaza_foto_mayor_a_5mb_en_parser_y_sin_llamar_read(monkeypatch):
+    client = APIClient()
+    est = Estudiante.objects.create(
+        institucion_id=1,
+        cedula="1710034065",
+        nombres="Carlos",
+        apellidos="Vera",
+        fecha_nacimiento=date(2016, 8, 20),
+        curso_id=1,
+    )
+    _auth(client, sub="10", rol="ADMIN_ESCOLAR", institucion_id=1)
+
+    # Subida HTTP multipart > 5 MB -> 413 desde el parser acotado
+    cuerpo_excedido = MAGIC_PNG + (b"0" * (MAX_FOTO_BYTES + 1 - len(MAGIC_PNG)))
+    resp_grande = client.put(
+        f"/api/v1/estudiantes/{est.pk}/foto-documento/",
+        {"foto": SimpleUploadedFile("grande.png", cuerpo_excedido, content_type="image/png")},
+        format="multipart",
+    )
+    assert resp_grande.status_code == 413
+
+    # Comprobación directa de que archivo.size > MAX_FOTO_BYTES y size == 0 se rechazan sin llamar .read()
+    from django.http import QueryDict
+    from django.utils.datastructures import MultiValueDict
+    from rest_framework.parsers import DataAndFiles
+
+    from estudiantes.uploads import LimitedMultiPartParser
+
+    class ArchivoNoLeible:
+        def __init__(self, size: int) -> None:
+            self.size = size
+
+        def read(self, *_args, **_kwargs):
+            raise AssertionError("No debe leer el archivo cuando size es 0 o supera MAX_FOTO_BYTES.")
+
+    archivo_actual = {"obj": ArchivoNoLeible(MAX_FOTO_BYTES + 1)}
+    monkeypatch.setattr(
+        LimitedMultiPartParser,
+        "parse",
+        lambda self, stream, media_type=None, parser_context=None: DataAndFiles(
+            QueryDict(),
+            MultiValueDict({"foto": [archivo_actual["obj"]]}),
+        ),
+    )
+
+    resp_sin_leer_grande = client.put(
+        f"/api/v1/estudiantes/{est.pk}/foto-documento/",
+        data=b"ignorado",
+        content_type="multipart/form-data; boundary=testboundary",
+    )
+    assert resp_sin_leer_grande.status_code == 413
+
+    archivo_actual["obj"] = ArchivoNoLeible(0)
+    resp_sin_leer_vacio = client.put(
+        f"/api/v1/estudiantes/{est.pk}/foto-documento/",
+        data=b"ignorado",
+        content_type="multipart/form-data; boundary=testboundary",
+    )
+    assert resp_sin_leer_vacio.status_code == 400
+
+
+def test_reemplazo_foto_reintenta_y_revierte_registrando_huerfana_si_borrado_falla(fake_storage, caplog):
+    client = APIClient()
+    est = Estudiante.objects.create(
+        institucion_id=1,
+        cedula="1710034065",
+        nombres="Elena",
+        apellidos="Mora",
+        fecha_nacimiento=date(2016, 4, 15),
+        curso_id=1,
+    )
+    _auth(client, sub="10", rol="ADMIN_ESCOLAR", institucion_id=1)
+
+    clave_1 = client.put(
+        f"/api/v1/estudiantes/{est.pk}/foto-documento/",
+        {"foto": SimpleUploadedFile("uno.png", generar_png_bytes(250, 250), content_type="image/png")},
+        format="multipart",
+    ).json()["foto_key"]
+
+    original_eliminar = fake_storage.eliminar
+    intentos = {"count": 0}
+
+    def eliminar_con_fallo_transitorio(key: str) -> None:
+        if key == clave_1:
+            intentos["count"] += 1
+            if intentos["count"] == 1:
+                raise ObjectStorageError("Fallo transitorio de MinIO")
+        original_eliminar(key)
+
+    fake_storage.eliminar = eliminar_con_fallo_transitorio
+    resp_reintento = client.put(
+        f"/api/v1/estudiantes/{est.pk}/foto-documento/",
+        {"foto": SimpleUploadedFile("dos.png", generar_png_bytes(260, 260), content_type="image/png")},
+        format="multipart",
+    )
+    assert resp_reintento.status_code == 200
+    clave_2 = resp_reintento.json()["foto_key"]
+    assert clave_2 != clave_1
+    assert clave_1 not in fake_storage.objetos
+    assert clave_2 in fake_storage.objetos
+
+    # Si ambos intentos de borrado de clave_2 fallan, registra error con la clave huérfana y revierte
+    def eliminar_siempre_falla_clave_2(key: str) -> None:
+        if key == clave_2:
+            raise ObjectStorageError("MinIO no pudo eliminar")
+        original_eliminar(key)
+
+    fake_storage.eliminar = eliminar_siempre_falla_clave_2
+    with caplog.at_level(logging.ERROR):
+        resp_error = client.put(
+            f"/api/v1/estudiantes/{est.pk}/foto-documento/",
+            {"foto": SimpleUploadedFile("tres.png", generar_png_bytes(270, 270), content_type="image/png")},
+            format="multipart",
+        )
+
+    assert resp_error.status_code == 503
+    est.refresh_from_db()
+    assert est.foto_key == clave_2
+    assert list(fake_storage.objetos.keys()) == [clave_2]
+    assert clave_2 in caplog.text

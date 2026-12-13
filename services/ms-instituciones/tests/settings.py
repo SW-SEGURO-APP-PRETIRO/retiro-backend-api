@@ -17,7 +17,7 @@ _public_pem = _private_key.public_key().public_bytes(
 
 os.environ.setdefault("SERVICE_NAME", "ms-instituciones")
 os.environ.setdefault("DJANGO_SECRET_KEY", "test-only-secret-key-ms-instituciones")
-os.environ.setdefault("DJANGO_DEBUG", "true")
+os.environ.setdefault("DJANGO_DEBUG", "false")
 os.environ.setdefault("DB_NAME", "db_instituciones")
 os.environ.setdefault("DB_USER", "usr_instituciones")
 os.environ.setdefault("DB_PASSWORD", "test-only-password")

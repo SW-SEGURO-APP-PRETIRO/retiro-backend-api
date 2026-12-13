@@ -13,30 +13,30 @@ Microservicio de gestión institucional, cursos y puertas físicas (issues `#8`,
 Contrato OpenAPI publicado en [`contracts/openapi-ms-instituciones.yaml`](../../contracts/openapi-ms-instituciones.yaml).
 
 - `GET /health` — público; verifica conexión a BD.
-- `POST /api/v1/instituciones/` — público (`AllowAny`); registra postulación en estado `PENDIENTE` (sin verificación previa de correo). Valida RUC, cédula y contraseña inicial `FIA_SOS.1` sin almacenar ni devolver contraseñas.
+- `POST /api/v1/instituciones/` — público (`AllowAny`); registra postulación en estado `PENDIENTE` (sin verificación previa de correo). Valida RUC, cédula y contraseña inicial `FIA_SOS.1` (lista real de contraseñas comunes + normalización NFKD sin tildes/mayúsculas), deriva hash **Argon2id** (`m>=19456`, `t>=2`, `p>=1`) sin guardar texto plano y falla cerrado (`503`) si `ms-auth` no está disponible.
 - `GET /api/v1/instituciones/` — `ADMIN_SISTEMA`; listado filtrable por `?estado=`.
 - `GET /api/v1/instituciones/pendientes/` — `ADMIN_SISTEMA`; bandeja de pendientes exponiendo `creada_por_id`, `resuelta_por_id`, `resuelta_en` y `motivo_estado`.
-- `GET /api/v1/instituciones/<id>/` — `ADMIN_SISTEMA` o miembro autenticado de esa misma institución (`403` cruzado).
-- `POST /api/v1/instituciones/<id>/aprobar/` — `ADMIN_SISTEMA` + `step_up=true` (`403` si falta).
+- `GET /api/v1/instituciones/<id>/` — `ADMIN_SISTEMA` o miembro autenticado de esa misma institución cuando está `ACTIVA` (`403` si no está activa o es cruzado).
+- `POST /api/v1/instituciones/<id>/aprobar/` — `ADMIN_SISTEMA` + `step_up=true` (`403` si falta); activa la misma credencial registrada en la postulación (`503` si falla).
 - `POST /api/v1/instituciones/<id>/rechazar/` — `ADMIN_SISTEMA` + `step_up=true`, exige `motivo` obligatorio.
-- `POST /api/v1/instituciones/<id>/suspender/` — `ADMIN_SISTEMA` + `step_up=true`, exige `motivo` obligatorio.
-- `POST /api/v1/instituciones/<id>/reactivar/` — `ADMIN_SISTEMA` + `step_up=true`.
-- `GET /api/v1/instituciones/mi-institucion/` — miembros escolares (`403` a `ADMIN_SISTEMA`).
-- `PATCH /api/v1/instituciones/mi-institucion/` — solo `ADMIN_ESCOLAR` sobre su `institucion_id` del JWT (ignora `institucion_id`, `rol`, `usuario_id` y `estado` en el body):
+- `POST /api/v1/instituciones/<id>/suspender/` — `ADMIN_SISTEMA` + `step_up=true`, exige `motivo` obligatorio, emite señal en `auth.revocaciones` y marca `instituciones_suspendidas` en Redis.
+- `POST /api/v1/instituciones/<id>/reactivar/` — `ADMIN_SISTEMA` + `step_up=true`, emite señal en `auth.revocaciones` y limpia `instituciones_suspendidas` en Redis.
+- `GET /api/v1/instituciones/mi-institucion/` — miembros escolares de institución `ACTIVA` (`403` a `ADMIN_SISTEMA` o institución no activa).
+- `PATCH /api/v1/instituciones/mi-institucion/` — solo `ADMIN_ESCOLAR` de institución `ACTIVA` sobre su `institucion_id` del JWT (ignora `institucion_id`, `rol`, `usuario_id` y `estado` en el body):
   - `nombre`, `ruc`, `direccion`, `telefono`, `responsable` y `zona_horaria`: sin `step_up`.
   - `retencion_foto_entrega_dias` (30–365) y `holgura_minutos` (15–45): **exigen `step_up=true`** (`403` si falta).
-- `GET/POST /api/v1/instituciones/cursos/` y `GET/PATCH/DELETE /api/v1/instituciones/cursos/<id>/` — lectura para miembros del plantel (`403` a `ADMIN_SISTEMA`); escritura exclusiva de `ADMIN_ESCOLAR` dentro de su `institucion_id`.
+- `GET/POST /api/v1/instituciones/cursos/` y `GET/PATCH/DELETE /api/v1/instituciones/cursos/<id>/` — lectura para miembros de institución `ACTIVA` (`403` a `ADMIN_SISTEMA` o institución no activa); escritura exclusiva de `ADMIN_ESCOLAR` dentro de su `institucion_id`. Todo consumidor debe consultar siempre por `(institucion_id, id)` y nunca solo por clave primaria.
 - `GET/POST /api/v1/instituciones/puertas/` y `GET/PATCH/DELETE /api/v1/instituciones/puertas/<id>/` — mismas reglas que cursos.
 
-### Coordinación desacoplada con `ms-auth` / `ms-identidades`
+### Coordinación fail-closed con `ms-auth`
 
-Mientras `ms-auth` (`#6`) y `ms-identidades` (`#9`) no publiquen contrato HTTP definitivo, `instituciones/services.py` define el puerto `ProvisionadorCuentaPort` (`NoOpProvisionadorCuenta` por defecto) para enlazar el alta/activación del administrador postulado sin inventar rutas HTTP no contratadas.
+`instituciones/services.py` define `ProvisionadorCuentaPort`, `HttpProvisionadorCuenta` (habilitado mediante `MS_AUTH_URL`) y `ProvisionadorNoDisponible`. La postulación deriva localmente el hash Argon2id y exige persistencia exitosa en `ms-auth` (nunca responde `201` si no queda guardada); la aprobación exige activar ese mismo secreto (`503` con rollback si falla).
 
-## Eventos RabbitMQ publicados (`audit.events`)
+## Eventos RabbitMQ publicados (`audit.events` y `auth.revocaciones`)
 
-Usa `shared/event_bus.py` hacia la cola `audit.events` con degradación segura en log si RabbitMQ no está disponible localmente.
+Usa `shared/event_bus.py`. Las operaciones con `step_up` (`aprobar`, `rechazar`, `suspender`, `reactivar` y cambios de retención/holgura) exigen publicación obligatoria (`503` y rollback si RabbitMQ/Redis falla); `suspender` y `reactivar` además emiten en `auth.revocaciones` y sincronizan `instituciones_suspendidas` en Redis.
 
-- **Sobre estándar:**
+- **Sobre estándar (`audit.events`):**
   - `version`: `"1.0"`
   - `event_id`: UUID v4 único para deduplicación/idempotencia en consumidores
   - `institucion_id`: entero de la institución

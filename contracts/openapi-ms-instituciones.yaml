@@ -68,11 +68,17 @@ paths:
               schema:
                 $ref: '#/components/schemas/DetalleError'
           description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
   /api/v1/instituciones/{id}/:
     get:
       operationId: api_v1_instituciones_retrieve
       description: Consulta una institución específica (ADMIN_SISTEMA o miembro de
-        esa misma institución).
+        esa misma institución activa).
       parameters:
       - in: path
         name: id
@@ -122,6 +128,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Institucion'
           description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
         '404':
           content:
             application/json:
@@ -129,6 +141,12 @@ paths:
                 $ref: '#/components/schemas/DetalleError'
           description: ''
         '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
           content:
             application/json:
               schema:
@@ -154,6 +172,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Institucion'
           description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
         '404':
           content:
             application/json:
@@ -161,6 +185,12 @@ paths:
                 $ref: '#/components/schemas/DetalleError'
           description: ''
         '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
           content:
             application/json:
               schema:
@@ -204,6 +234,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/DetalleError'
           description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
         '404':
           content:
             application/json:
@@ -211,6 +247,12 @@ paths:
                 $ref: '#/components/schemas/DetalleError'
           description: ''
         '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
           content:
             application/json:
               schema:
@@ -254,6 +296,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/DetalleError'
           description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
         '404':
           content:
             application/json:
@@ -261,6 +309,12 @@ paths:
                 $ref: '#/components/schemas/DetalleError'
           description: ''
         '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
           content:
             application/json:
               schema:
@@ -287,6 +341,12 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Curso'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
           description: ''
     post:
       operationId: api_v1_instituciones_cursos_create
@@ -319,6 +379,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/DetalleError'
           description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
         '409':
           content:
             application/json:
@@ -328,6 +394,8 @@ paths:
   /api/v1/instituciones/cursos/{id}/:
     get:
       operationId: api_v1_instituciones_cursos_retrieve
+      description: Consulta un curso acotado al institucion_id del JWT. Todo consumidor
+        debe filtrar siempre por (institucion_id, id) y nunca solo por clave primaria.
       parameters:
       - in: path
         name: id
@@ -344,6 +412,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Curso'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
           description: ''
         '404':
           content:
@@ -381,6 +455,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Curso'
           description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
         '404':
           content:
             application/json:
@@ -408,6 +488,12 @@ paths:
       responses:
         '204':
           description: No response body
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
         '404':
           content:
             application/json:
@@ -429,6 +515,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Institucion'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
           description: ''
         '404':
           content:
@@ -486,6 +578,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/DetalleError'
           description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
   /api/v1/instituciones/pendientes/:
     get:
       operationId: api_v1_instituciones_pendientes_list
@@ -525,6 +623,12 @@ paths:
                 items:
                   $ref: '#/components/schemas/Puerta'
           description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
     post:
       operationId: api_v1_instituciones_puertas_create
       tags:
@@ -556,6 +660,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/DetalleError'
           description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
         '409':
           content:
             application/json:
@@ -581,6 +691,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Puerta'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
           description: ''
         '404':
           content:
@@ -618,6 +734,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Puerta'
           description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
         '404':
           content:
             application/json:
@@ -645,6 +767,12 @@ paths:
       responses:
         '204':
           description: No response body
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
         '404':
           content:
             application/json:

@@ -1,6 +1,8 @@
 """Permisos RBAC y extracción segura de claims JWT para ms-instituciones."""
 from rest_framework.permissions import BasePermission
 
+from instituciones.models import Institucion
+
 ROLES_VALIDOS = frozenset(
     {
         "ADMIN_SISTEMA",
@@ -69,3 +71,18 @@ class EsMiembroInstitucion(BasePermission):
             getattr(request.user, "rol", None) in ROLES_INSTITUCIONALES
             and obtener_institucion_id_usuario(request.user) is not None
         )
+
+
+class EsInstitucionActiva(BasePermission):
+    """Rechaza llamadas escolares si la institución no está en estado ACTIVA."""
+
+    message = "La institución no se encuentra activa."
+
+    def has_permission(self, request, view) -> bool:
+        institucion_id = obtener_institucion_id_usuario(request.user)
+        if institucion_id is None:
+            return False
+        return Institucion.objects.filter(
+            pk=institucion_id,
+            estado=Institucion.Estado.ACTIVA,
+        ).exists()
