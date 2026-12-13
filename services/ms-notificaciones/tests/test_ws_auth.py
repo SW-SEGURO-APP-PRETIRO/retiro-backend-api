@@ -7,9 +7,11 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from rest_framework.exceptions import AuthenticationFailed
 
 from core import ws_auth
 from core.ws_auth import _jti_revocado, _usuario_desde_token
+from shared.jwt_auth import validar_access
 
 
 def _par_de_prueba():
@@ -60,6 +62,7 @@ async def test_token_valido_autentica_al_usuario():
     usuario = await _usuario_desde_token(_token())
     assert usuario is not None
     assert usuario.id == "1"
+    assert usuario.perfil_id == "45"
     assert usuario.institucion_id == 4
 
 
@@ -128,6 +131,30 @@ async def test_hs256_no_autentica():
 async def test_vida_distinta_no_autentica():
     ahora = int(time.time())
     assert await _usuario_desde_token(_token(iat=ahora, exp=ahora + 60)) is None
+
+
+def test_validar_access_rechaza_un_iat_futuro():
+    """No pasa por jwt.decode: el rechazo vive en validar_access, sea cual sea PyJWT."""
+    futuro = int(time.time()) + 3600
+    claims = {
+        "sub": "1",
+        "perfil_id": "45",
+        "rol": "PADRE",
+        "institucion_id": 4,
+        "jti": "jti-de-prueba",
+        "token_type": "access",
+        "step_up": False,
+        "iat": futuro,
+        "exp": futuro + 900,
+    }
+    with pytest.raises(AuthenticationFailed):
+        validar_access(claims)
+
+
+@pytest.mark.asyncio
+async def test_iat_futuro_no_autentica():
+    futuro = int(time.time()) + 3600
+    assert await _usuario_desde_token(_token(iat=futuro, exp=futuro + 900)) is None
 
 
 @pytest.mark.asyncio

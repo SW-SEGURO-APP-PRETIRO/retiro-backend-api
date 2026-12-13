@@ -73,7 +73,7 @@ Un access de reautenticación, emitido en ese mismo `iat`, queda así:
 - `institucion_id`: entero, o `null` solo si el rol es `ADMIN_SISTEMA`. Los otros cuatro roles traen el id del plantel. El cuerpo de una petición no puede sustituir este valor.
 - `token_type`: `access` o `refresh`.
 - `jti`: id único del token. Sirve para `jti_revocados`.
-- `iat` y `exp`: segundos Unix. Sin holgura de reloj: si `exp` ya pasó, el token no sirve.
+- `iat` y `exp`: segundos Unix. Sin holgura de reloj: si `exp` ya pasó, o si `iat` es posterior al reloj del servicio, el token no sirve.
 - `step_up`: booleano, siempre presente. En el refresh es `false`. Un refresh con `step_up: true` es inválido. En el access normal es `false`. En el access de reautenticación es `true` y `exp - iat` es 300, no 900.
 
 Los identificadores del cuerpo (`usuario_id`, `rol`, `institucion_id`) no pisan los claims.

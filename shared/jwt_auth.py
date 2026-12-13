@@ -3,6 +3,8 @@
 Cada servicio solo necesita la llave PÚBLICA de ms-auth (JWT_PUBLIC_KEY en settings).
 Nunca llama a ms-auth para validar un token: todo se verifica localmente, en memoria.
 """
+import time
+
 import jwt
 import redis
 from django.conf import settings
@@ -10,17 +12,9 @@ from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.permissions import BasePermission
 
-_redis = redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
+from shared.jwt_plazos import ROLES_CERRADOS, VIDA_ACCESS_SEGUNDOS, VIDA_STEP_UP_SEGUNDOS
 
-ROLES_CERRADOS = frozenset({
-    "ADMIN_SISTEMA",
-    "ADMIN_ESCOLAR",
-    "PADRE",
-    "GUARDIA",
-    "CUIDADOR_FIJO",
-})
-VIDA_ACCESS_SEGUNDOS = 900
-VIDA_STEP_UP_SEGUNDOS = 300
+_redis = redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
 
 
 def _entero(valor) -> bool:
@@ -35,6 +29,7 @@ class Usuario:
 
     def __init__(self, claims: dict):
         self.id = claims["sub"]
+        self.perfil_id = claims["perfil_id"]
         self.rol = claims["rol"]
         self.institucion_id = claims.get("institucion_id")
         self.jti = claims["jti"]
@@ -56,6 +51,9 @@ def validar_access(claims: dict) -> None:
     if not isinstance(claims.get("jti"), str) or not claims["jti"]:
         raise AuthenticationFailed("Token inválido")
     if not _entero(claims.get("iat")) or not _entero(claims.get("exp")):
+        raise AuthenticationFailed("Token inválido")
+    # Sin holgura: un iat futuro alargaría el access más allá de los 900 s.
+    if claims["iat"] > int(time.time()):
         raise AuthenticationFailed("Token inválido")
     vida = claims["exp"] - claims["iat"]
     vida_esperada = VIDA_STEP_UP_SEGUNDOS if claims["step_up"] else VIDA_ACCESS_SEGUNDOS

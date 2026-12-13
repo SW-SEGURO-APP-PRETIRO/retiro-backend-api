@@ -29,11 +29,12 @@ from core.services import (
     marcar_mensaje_leido,
 )
 from core.ws_auth import _usuario_desde_token
+from shared.jwt_plazos import ESPERA_WSS_SEGUNDOS
 
 logger = logging.getLogger(__name__)
 
 CODIGO_NO_AUTENTICADO = 4001
-ESPERA_AUTH_S = 5
+ESPERA_AUTH_S = ESPERA_WSS_SEGUNDOS
 PRESENCIA_TTL = 120
 MAX_BYTES_MENSAJE = 4096
 

@@ -219,7 +219,7 @@ La articulación entre los tres repositorios en desarrollo y producción se basa
 Para erradicar la saturación sobre `ms-auth`, se descartan las llamadas síncronas de validación de tokens en cada petición HTTP entrante. En su lugar:
 
 * `ms-auth` firma los JWT utilizando su clave privada (RSA-256).
-* Los microservicios restantes (`ms-instituciones`, `ms-identidades`, `ms-estudiantes`, `ms-cuidadores`, `ms-retiros`, etc.) incorporan un módulo compartido (`shared/jwt_auth.py`) que valida la firma de manera local e instantánea en memoria utilizando la clave pública montada como secreto/volumen de solo lectura (`JWT_PUBLIC_KEY_PATH`, sin versionar llaves en Git ni romper `.gitignore`) o inyectada por variable de entorno.
+* Los microservicios restantes (`ms-instituciones`, `ms-identidades`, `ms-estudiantes`, `ms-cuidadores`, `ms-retiros`, etc.) incorporan un módulo compartido (`shared/jwt_auth.py`) que valida la firma de manera local e instantánea en memoria. La clave pública va montada como secreto o volumen de solo lectura: el proceso la lee de `JWT_PUBLIC_KEY_PATH` y la carga en el setting `JWT_PUBLIC_KEY`. No hay un segundo origen. Las llaves no se versionan y `.gitignore` las cubre.
 * Esta validación descentralizada otorga autonomía total y una latencia de verificación cercana a $0\text{ ms}$.
 
 ### 4.3. Operación Ultra-Ligera de `ms-auditoria`

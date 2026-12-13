@@ -336,17 +336,32 @@
         }
       },
       "ReautenticacionFallida": {
-        "description": "La contraseña o el TOTP no cierran. El mismo cuerpo en los dos casos. No incrementa el contador de bloqueo del ingreso.",
+        "description": "Dos cuerpos distintos, el mismo status. Si el Bearer no es un access vigente, `TOKEN_INVALIDO`. Si el access vale y la contraseña o el TOTP fallan, `REAUTENTICACION_FALLIDA`; ese caso no incrementa el contador de bloqueo del ingreso y no dice cuál de los dos factores falló.",
         "content": {
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/Error"
             },
-            "example": {
-              "error": {
-                "codigo": "REAUTENTICACION_FALLIDA",
-                "mensaje": "No se pudo comprobar la identidad.",
-                "detalles": {}
+            "examples": {
+              "token_invalido": {
+                "summary": "El Bearer no es un access vigente.",
+                "value": {
+                  "error": {
+                    "codigo": "TOKEN_INVALIDO",
+                    "mensaje": "La sesión no es válida.",
+                    "detalles": {}
+                  }
+                }
+              },
+              "reautenticacion_fallida": {
+                "summary": "La contraseña o el TOTP no cierran.",
+                "value": {
+                  "error": {
+                    "codigo": "REAUTENTICACION_FALLIDA",
+                    "mensaje": "No se pudo comprobar la identidad.",
+                    "detalles": {}
+                  }
+                }
               }
             }
           }

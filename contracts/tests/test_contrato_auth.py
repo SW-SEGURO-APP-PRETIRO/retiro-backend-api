@@ -1,9 +1,19 @@
 """Invariantes del contrato de auth. No levanta Django ni base de datos."""
 
 import json
+import sys
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(RAIZ))
+
+from shared.jwt_plazos import (  # noqa: E402
+    ESPERA_WSS_SEGUNDOS,
+    ROLES_CERRADOS,
+    VIDA_ACCESS_SEGUNDOS,
+    VIDA_STEP_UP_SEGUNDOS,
+)
+
 OPENAPI = RAIZ / "contracts" / "auth.openapi.json"
 JWT = RAIZ / "contracts" / "jwt.md"
 GITIGNORE = RAIZ / ".gitignore"
@@ -70,6 +80,18 @@ def test_duraciones_claims_y_roles():
     assert duraciones["ticket_segundos"] == 900
     assert duraciones["clave_temporal_horas"] == 72
     assert duraciones["wss_auth_segundos"] == 5
+    assert VIDA_ACCESS_SEGUNDOS == duraciones["access_segundos"]
+    assert VIDA_STEP_UP_SEGUNDOS == duraciones["step_up_segundos"]
+    assert ESPERA_WSS_SEGUNDOS == duraciones["wss_auth_segundos"]
+    assert ROLES_CERRADOS == frozenset(ROLES)
+    auth = (RAIZ / "shared" / "jwt_auth.py").read_text(encoding="utf-8")
+    consumers = (
+        RAIZ / "services" / "ms-notificaciones" / "core" / "consumers.py"
+    ).read_text(encoding="utf-8")
+    assert "from shared.jwt_plazos import" in auth
+    assert "VIDA_ACCESS_SEGUNDOS = 900" not in auth
+    assert "from shared.jwt_plazos import ESPERA_WSS_SEGUNDOS" in consumers
+    assert "ESPERA_AUTH_S = ESPERA_WSS_SEGUNDOS" in consumers
     assert doc["x-retiro-claims"] == CLAIMS
     assert doc["x-retiro-roles"] == ROLES
 
@@ -118,6 +140,14 @@ def test_rutas_y_quien_lleva_bearer():
     assert respuesta("/api/v1/auth/refresh/", "401").endswith("/TokenInvalido")
     assert respuesta("/api/v1/auth/cerrar-sesion/", "401").endswith("/TokenInvalido")
     assert respuesta("/api/v1/auth/reautenticar/", "401").endswith("/ReautenticacionFallida")
+    reaut = doc["components"]["responses"]["ReautenticacionFallida"]["content"][
+        "application/json"
+    ]["examples"]
+    assert reaut["token_invalido"]["value"]["error"]["codigo"] == "TOKEN_INVALIDO"
+    assert (
+        reaut["reautenticacion_fallida"]["value"]["error"]["codigo"]
+        == "REAUTENTICACION_FALLIDA"
+    )
     ingreso = doc["components"]["responses"]["AutenticacionFallida"]["content"]["application/json"]["example"]
     assert ingreso["error"]["mensaje"] == "No se pudo iniciar sesión."
     assert "REAUTENTICACION_FALLIDA" in esquema(doc, "Error")["properties"]["error"]["properties"]["codigo"]["enum"]
@@ -195,6 +225,12 @@ def test_jwt_md_dice_lo_mismo_que_el_openapi():
     assert "JWT_PRIVATE_KEY_PATH" in texto
     assert "JWT_PUBLIC_KEY_PATH" in texto
     assert "Ninguna llave se commitea." in texto
+    assert "posterior al reloj del servicio" in texto
+    arquitectura = (RAIZ / "docs" / "microservices-architecture.md").read_text(
+        encoding="utf-8"
+    )
+    assert "inyectada por variable de entorno" not in arquitectura
+    assert "JWT_PUBLIC_KEY_PATH" in arquitectura
     assert "jwt_public.pem" not in texto
     assert "vive en el repo" not in texto
     assert "PENDIENTE" in texto
