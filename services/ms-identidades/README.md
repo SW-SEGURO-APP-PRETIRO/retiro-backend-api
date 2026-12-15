@@ -16,11 +16,26 @@ Perfiles civiles y roles por plantel. Base propia: `db_identidades`, con dos tab
 - No se puede desactivar al último `ADMIN_ESCOLAR` activo.
 - Desactivar no borra la fila: se reactiva la misma.
 
-## Estado
+## Endpoints
 
-Están las tablas, las reglas y sus pruebas. Faltan los endpoints, el OpenAPI, la comprobación de
-que la puerta pertenece al plantel y el evento `membresia.desactivada`. Por ahora solo responde
-`GET /health`.
+Contrato: [`contracts/openapi-ms-identidades.yaml`](../../contracts/openapi-ms-identidades.yaml).
+
+| Método y ruta | Quién | Para qué |
+|---|---|---|
+| `GET /api/v1/identidades/membresias/` | `ADMIN_ESCOLAR` | Listar su plantel. Filtros `rol` y `estado`; 20 por página, máximo 100. |
+| `POST /api/v1/identidades/membresias/` | `ADMIN_ESCOLAR` + `step_up` | Alta |
+| `GET /api/v1/identidades/membresias/<id>/` | `ADMIN_ESCOLAR` | Ver una |
+| `POST /api/v1/identidades/membresias/<id>/desactivar/` | `ADMIN_ESCOLAR` + `step_up` | Baja |
+| `POST /api/v1/identidades/membresias/<id>/reactivar/` | `ADMIN_ESCOLAR` + `step_up` | Reactivación |
+| `GET /api/v1/identidades/mi-perfil/` | Cualquier rol | Datos propios y, para el guardia, puerta y jornada |
+
+Errores: `{"detalle": "..."}`, salvo los de datos, que van por campo: `{"rol": ["..."]}`.
+
+## Pendiente
+
+- Comprobar que la puerta pertenece al plantel (necesita `ms-instituciones`).
+- Publicar `membresia.desactivada` (contrato de eventos, #41).
+- Registrar el servicio en `docker-compose.yml` y en el gateway.
 
 ## Pruebas
 
@@ -30,4 +45,11 @@ No necesitan SQL Server, Redis ni RabbitMQ:
 cd services/ms-identidades
 pip install -r requirements.txt
 pytest
+```
+
+Para regenerar el contrato después de cambiar un endpoint:
+
+```bash
+PYTHONPATH=../.. python manage.py spectacular --settings=tests.settings \
+  --file ../../contracts/openapi-ms-identidades.yaml --validate --fail-on-warn
 ```

@@ -44,13 +44,19 @@ DATABASES = {
 }
 
 REST_FRAMEWORK = {
-    "DEFAULT_AUTHENTICATION_CLASSES": ["shared.jwt_auth.JWTAuthentication"],
+    "DEFAULT_AUTHENTICATION_CLASSES": ["identidades.authentication.BearerJWTAuthentication"],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
+    "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
+    "EXCEPTION_HANDLER": "identidades.errores.manejar_error",
 }
 
 SPECTACULAR_SETTINGS = {
     "TITLE": f"Retiro Escolar Seguro · {SERVICE_NAME}",
+    "DESCRIPTION": "Perfiles civiles y membresías por plantel.",
+    "VERSION": "0.1.0",
+    "SERVE_INCLUDE_SCHEMA": False,
 }
 
 with open(env("JWT_PUBLIC_KEY_PATH")) as _f:
@@ -58,5 +64,9 @@ with open(env("JWT_PUBLIC_KEY_PATH")) as _f:
 
 REDIS_URL = env("REDIS_URL")
 RABBITMQ_URL = env("RABBITMQ_URL")
+
+LANGUAGE_CODE = "es"
+TIME_ZONE = "America/Guayaquil"
+USE_TZ = True
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

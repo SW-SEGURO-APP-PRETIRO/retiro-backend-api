@@ -1,0 +1,72 @@
+from rest_framework import serializers
+
+from identidades.models import MembresiaInstitucion, PerfilPersona
+
+ID_MAXIMO = 2**63 - 1
+
+
+class DetalleErrorSerializer(serializers.Serializer):
+    detalle = serializers.CharField()
+
+
+class HealthSerializer(serializers.Serializer):
+    estado = serializers.CharField()
+    servicio = serializers.CharField()
+
+
+class DiasSemanaField(serializers.ListField):
+    """En la API es una lista de enteros; en la tabla, texto separado por comas."""
+
+    child = serializers.IntegerField(min_value=1, max_value=7)
+
+    def to_representation(self, value):
+        return [int(dia) for dia in value.split(",")] if value else []
+
+
+class AltaMembresiaSerializer(serializers.Serializer):
+    usuario_id = serializers.IntegerField(min_value=1, max_value=ID_MAXIMO)
+    rol = serializers.ChoiceField(choices=MembresiaInstitucion.Rol.choices)
+    puerta_id = serializers.IntegerField(
+        min_value=1, max_value=ID_MAXIMO, required=False, allow_null=True, help_text="Obligatorio para GUARDIA."
+    )
+    hora_inicio = serializers.TimeField(required=False, allow_null=True, help_text="Obligatorio para GUARDIA.")
+    hora_fin = serializers.TimeField(
+        required=False, allow_null=True, help_text="Obligatorio para GUARDIA. Posterior a hora_inicio."
+    )
+    dias_semana = DiasSemanaField(
+        required=False, max_length=7, help_text="Obligatorio para GUARDIA. 1 es lunes y 7 es domingo, sin repetir."
+    )
+
+
+class JornadaSerializer(serializers.ModelSerializer):
+    dias_semana = DiasSemanaField(read_only=True)
+
+    class Meta:
+        model = MembresiaInstitucion
+        fields = [
+            "id", "institucion_id", "rol", "puerta_id", "hora_inicio", "hora_fin", "dias_semana", "estado",
+            "asignada_en",
+        ]
+        read_only_fields = fields
+
+
+class MembresiaSerializer(JornadaSerializer):
+    # `perfil` lo asigna services.con_perfiles() antes de serializar.
+    nombres = serializers.CharField(source="perfil.nombres", read_only=True, default="")
+    apellidos = serializers.CharField(source="perfil.apellidos", read_only=True, default="")
+
+    class Meta(JornadaSerializer.Meta):
+        fields = ["usuario_id", "nombres", "apellidos", *JornadaSerializer.Meta.fields]
+        read_only_fields = fields
+
+
+class MiPerfilSerializer(serializers.ModelSerializer):
+    # Sin `foto_documento_key`: es la ubicación del objeto cifrado.
+    membresia = JornadaSerializer(
+        read_only=True, allow_null=True, help_text="La del rol y plantel del token. Null para ADMIN_SISTEMA."
+    )
+
+    class Meta:
+        model = PerfilPersona
+        fields = ["id", "usuario_id", "cedula", "nombres", "apellidos", "telefono", "actualizado_en", "membresia"]
+        read_only_fields = fields
