@@ -62,7 +62,7 @@ class Cuidador(models.Model):
 
 
 class AutorizacionCuidador(models.Model):
-    """Permiso de un cuidador para retirar a un estudiante. Sus reglas llegan con BE-2.5."""
+    """Permiso de un cuidador para retirar a un estudiante. Sus reglas están en `autorizaciones.py`."""
 
     class Estado(models.TextChoices):
         PENDIENTE = "PENDIENTE", "Pendiente"

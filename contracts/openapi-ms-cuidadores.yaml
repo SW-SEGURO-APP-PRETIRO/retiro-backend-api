@@ -1,0 +1,529 @@
+openapi: 3.0.3
+info:
+  title: Retiro Escolar Seguro · ms-cuidadores
+  version: 0.1.0
+  description: Cuidadores fijos y temporales, autorizaciones y personas bloqueadas.
+paths:
+  /api/v1/cuidadores/autorizaciones/:
+    get:
+      operationId: listar_autorizaciones
+      description: '`ADMIN_ESCOLAR` ve las de su plantel. `PADRE` ve las que solicitó
+        y su propio pase. `CUIDADOR_FIJO` ve las suyas aprobadas o revocadas.'
+      summary: Listar autorizaciones, de la más reciente a la más antigua
+      parameters:
+      - in: query
+        name: estado
+        schema:
+          enum:
+          - PENDIENTE
+          - APROBADA
+          - RECHAZADA
+          - REVOCADA
+          - COMPLETADA
+          type: string
+          minLength: 1
+        description: |-
+          * `PENDIENTE` - Pendiente
+          * `APROBADA` - Aprobada
+          * `RECHAZADA` - Rechazada
+          * `REVOCADA` - Revocada
+          * `COMPLETADA` - Completada
+      - in: query
+        name: estudiante_id
+        schema:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
+        schema:
+          type: integer
+      - in: query
+        name: tipo
+        schema:
+          enum:
+          - FIJO
+          - TEMPORAL
+          type: string
+          minLength: 1
+        description: |-
+          * `FIJO` - Fijo
+          * `TEMPORAL` - Temporal
+      tags:
+      - Autorizaciones
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedAutorizacionList'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El rol no consulta autorizaciones.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: La página pedida no existe.
+  /api/v1/cuidadores/autorizaciones/{id}/:
+    get:
+      operationId: ver_autorizacion
+      summary: Ver una autorización, con la cédula del cuidador
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Autorizaciones
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutorizacionDetalle'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El rol no consulta autorizaciones.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No existe entre las autorizaciones visibles para la cuenta.
+  /api/v1/cuidadores/autorizaciones/{id}/rechazar/:
+    post:
+      operationId: rechazar_autorizacion
+      description: 'Solo `ADMIN_ESCOLAR`, con `step_up: true`.'
+      summary: Rechazar la solicitud de un cuidador fijo
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Autorizaciones
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Rechazo'
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutorizacionDetalle'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: 'El rol no permite la operación, o falta `step_up: true`.'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No existe entre las autorizaciones visibles para la cuenta.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: La solicitud ya fue resuelta, o su firma no es válida.
+  /api/v1/cuidadores/autorizaciones/{id}/revocar/:
+    post:
+      operationId: revocar_autorizacion
+      description: '`ADMIN_ESCOLAR`, o el `PADRE` que la solicitó, con `step_up: true`.
+        Libera el cupo. Todavía no publica `autorizacion.revocada`, ni permite que
+        revoque otro representante del estudiante.'
+      summary: Revocar una autorización vigente
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Autorizaciones
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutorizacionDetalle'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: 'El rol no permite la operación, o falta `step_up: true`.'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No existe entre las autorizaciones visibles para la cuenta.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No está vigente, es el pase del propio padre, o su firma no
+            es válida.
+  /health:
+    get:
+      operationId: health_retrieve
+      tags:
+      - Infraestructura
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+          description: ''
+components:
+  schemas:
+    Autorizacion:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        estudiante_id:
+          type: integer
+          readOnly: true
+        cuidador:
+          allOf:
+          - $ref: '#/components/schemas/Cuidador'
+          readOnly: true
+        estado:
+          allOf:
+          - $ref: '#/components/schemas/EstadoEnum'
+          readOnly: true
+          default: PENDIENTE
+        vigente:
+          type: boolean
+          readOnly: true
+          description: Aprobada, sin vencer y con la firma correcta. Un temporal vencido
+            sigue en APROBADA.
+        fecha_inicio:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        fecha_fin:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        solicitada_por_perfil_id:
+          type: integer
+          readOnly: true
+        solicitada_en:
+          type: string
+          format: date-time
+          readOnly: true
+        acceso_emitido_en:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        rechazada_en:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        motivo_rechazo:
+          type: string
+          readOnly: true
+        revocada_en:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+      required:
+      - acceso_emitido_en
+      - cuidador
+      - estado
+      - estudiante_id
+      - fecha_fin
+      - fecha_inicio
+      - id
+      - motivo_rechazo
+      - rechazada_en
+      - revocada_en
+      - solicitada_en
+      - solicitada_por_perfil_id
+      - vigente
+    AutorizacionDetalle:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        estudiante_id:
+          type: integer
+          readOnly: true
+        cuidador:
+          allOf:
+          - $ref: '#/components/schemas/CuidadorDetalle'
+          readOnly: true
+        estado:
+          allOf:
+          - $ref: '#/components/schemas/EstadoEnum'
+          readOnly: true
+          default: PENDIENTE
+        vigente:
+          type: boolean
+          readOnly: true
+          description: Aprobada, sin vencer y con la firma correcta. Un temporal vencido
+            sigue en APROBADA.
+        fecha_inicio:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        fecha_fin:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        solicitada_por_perfil_id:
+          type: integer
+          readOnly: true
+        solicitada_en:
+          type: string
+          format: date-time
+          readOnly: true
+        acceso_emitido_en:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        rechazada_en:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        motivo_rechazo:
+          type: string
+          readOnly: true
+        revocada_en:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+      required:
+      - acceso_emitido_en
+      - cuidador
+      - estado
+      - estudiante_id
+      - fecha_fin
+      - fecha_inicio
+      - id
+      - motivo_rechazo
+      - rechazada_en
+      - revocada_en
+      - solicitada_en
+      - solicitada_por_perfil_id
+      - vigente
+    Cuidador:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        tipo:
+          allOf:
+          - $ref: '#/components/schemas/TipoEnum'
+          readOnly: true
+        es_titular:
+          type: boolean
+          readOnly: true
+        nombres:
+          type: string
+          readOnly: true
+        apellidos:
+          type: string
+          readOnly: true
+      required:
+      - apellidos
+      - es_titular
+      - id
+      - nombres
+      - tipo
+    CuidadorDetalle:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        tipo:
+          allOf:
+          - $ref: '#/components/schemas/TipoEnum'
+          readOnly: true
+        es_titular:
+          type: boolean
+          readOnly: true
+        nombres:
+          type: string
+          readOnly: true
+        apellidos:
+          type: string
+          readOnly: true
+        cedula:
+          type: string
+          readOnly: true
+      required:
+      - apellidos
+      - cedula
+      - es_titular
+      - id
+      - nombres
+      - tipo
+    DetalleError:
+      type: object
+      properties:
+        detalle:
+          type: string
+      required:
+      - detalle
+    EstadoEnum:
+      enum:
+      - PENDIENTE
+      - APROBADA
+      - RECHAZADA
+      - REVOCADA
+      - COMPLETADA
+      type: string
+      description: |-
+        * `PENDIENTE` - Pendiente
+        * `APROBADA` - Aprobada
+        * `RECHAZADA` - Rechazada
+        * `REVOCADA` - Revocada
+        * `COMPLETADA` - Completada
+    Health:
+      type: object
+      properties:
+        estado:
+          type: string
+        servicio:
+          type: string
+      required:
+      - estado
+      - servicio
+    PaginatedAutorizacionList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Autorizacion'
+    Rechazo:
+      type: object
+      properties:
+        motivo_rechazo:
+          type: string
+          default: ''
+          maxLength: 255
+    TipoEnum:
+      enum:
+      - FIJO
+      - TEMPORAL
+      type: string
+      description: |-
+        * `FIJO` - Fijo
+        * `TEMPORAL` - Temporal
+  securitySchemes:
+    BearerJWT:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access RS256 emitido por ms-auth (ver contracts/jwt.md).
