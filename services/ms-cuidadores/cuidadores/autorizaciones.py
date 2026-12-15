@@ -63,6 +63,40 @@ def vigentes(institucion_id: int, estudiante_id: int) -> QuerySet[AutorizacionCu
     )
 
 
+def esta_vigente(autorizacion: AutorizacionCuidador) -> bool:
+    """Igual que `vigentes`, para una fila ya leída. Una firma alterada nunca está vigente."""
+    return (
+        autorizacion.estado == Estado.APROBADA
+        and (autorizacion.fecha_fin is None or autorizacion.fecha_fin >= timezone.localdate())
+        and firma_valida(autorizacion)
+    )
+
+
+def visibles(actor) -> QuerySet[AutorizacionCuidador]:
+    """Las que el actor puede consultar. Leer no exige `step_up`."""
+    consulta = AutorizacionCuidador.objects.filter(institucion_id=actor.institucion_id).select_related("cuidador")
+    if actor.institucion_id:
+        if actor.rol == "ADMIN_ESCOLAR":
+            return consulta
+        if actor.rol == "PADRE":
+            return consulta.filter(solicitada_por_perfil_id=_perfil(actor))
+        if actor.rol == "CUIDADOR_FIJO":
+            # No ve solicitudes pendientes ni rechazadas: serían de estudiantes que no le confiaron.
+            return consulta.filter(
+                cuidador__perfil_id=_perfil(actor),
+                cuidador__es_titular=False,
+                estado__in=[Estado.APROBADA, Estado.REVOCADA],
+            )
+    raise PermisoDenegado("Su rol no permite consultar autorizaciones.")
+
+
+def obtener(actor, autorizacion_id: int) -> AutorizacionCuidador:
+    autorizacion = visibles(actor).filter(pk=autorizacion_id).first()
+    if autorizacion is None:
+        raise AutorizacionNoEncontrada("La autorización no existe.")
+    return autorizacion
+
+
 def solicitar_fijo(
     actor, *, estudiante_id: int, vinculos: Vinculos, almacen: Almacen, **datos
 ) -> AutorizacionCuidador:
