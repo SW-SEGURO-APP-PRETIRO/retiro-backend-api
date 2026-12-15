@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import environ
+from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -64,6 +65,12 @@ with open(env("JWT_PUBLIC_KEY_PATH")) as _f:
 # Llave que cifra las fotos de documento. Vive fuera de la base y del repositorio.
 with open(env("FERNET_KEY_PATH")) as _f:
     FERNET_KEY = _f.read().strip()
+
+# Clave que firma las autorizaciones (RS-25). Vive fuera de la base y del repositorio.
+with open(env("HMAC_AUTORIZACIONES_KEY_PATH"), "rb") as _f:
+    HMAC_AUTORIZACIONES_KEY = _f.read().strip()
+if len(HMAC_AUTORIZACIONES_KEY) < 32:
+    raise ImproperlyConfigured("La clave HMAC debe tener al menos 32 bytes.")
 
 REDIS_URL = env("REDIS_URL")
 RABBITMQ_URL = env("RABBITMQ_URL")

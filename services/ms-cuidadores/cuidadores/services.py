@@ -1,7 +1,7 @@
 """Registro de cuidadores fijos y temporales (BE-2.4).
 
 El plantel sale de `actor.institucion_id`, que viene del JWT. La autorización para retirar a
-un estudiante, con su cupo, estados y firma, corresponde a BE-2.5.
+un estudiante, con su cupo, estados y firma, está en `autorizaciones.py`.
 """
 import logging
 import uuid
@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 class PermisoDenegado(Exception):
-    """El actor no puede registrar cuidadores."""
+    """El actor no puede realizar la operación."""
 
 
 class ReautenticacionRequerida(PermisoDenegado):
@@ -90,11 +90,16 @@ def asegurar_titular(*, institucion_id: int, perfil_id: int, cedula: str, nombre
     )[0]
 
 
-def _preparar(actor, tipo: str, cedula: str, nombres: str, apellidos: str) -> Cuidador:
-    if actor.rol != "PADRE" or not actor.institucion_id:
-        raise PermisoDenegado("Solo un padre registra cuidadores.")
+def exigir(actor, *roles: str) -> None:
+    """Exige uno de los roles, un plantel en el token y `step_up`."""
+    if actor.rol not in roles or not actor.institucion_id:
+        raise PermisoDenegado("Su rol no permite esta operación.")
     if actor.step_up is not True:
         raise ReautenticacionRequerida("La operación exige reautenticación.")
+
+
+def _preparar(actor, tipo: str, cedula: str, nombres: str, apellidos: str) -> Cuidador:
+    exigir(actor, "PADRE")
     cuidador = Cuidador(
         institucion_id=actor.institucion_id,
         tipo=tipo,
