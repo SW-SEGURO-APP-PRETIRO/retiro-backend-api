@@ -1,0 +1,37 @@
+# ms-cuidadores
+
+Cuidadores fijos y temporales. Base propia: `db_cuidadores`, con tres tablas.
+
+- `Cuidador`: persona que retira. No guarda correo ni teléfono.
+- `AutorizacionCuidador`: permiso de un cuidador para un estudiante. Sus reglas llegan con BE-2.5.
+- `PersonaBloqueada`: quién no puede retirar a un estudiante. Sus reglas llegan con BE-2.6.
+
+## Reglas (`cuidadores/services.py`)
+
+- Solo un `PADRE` con `step_up: true` registra cuidadores. El plantel sale del JWT.
+- **Fijo:** una fila por persona y plantel. Si otro padre ya la registró, se reutiliza sin cambiar
+  sus datos. `perfil_id` queda vacío hasta que el colegio lo aprueba.
+- **Temporal:** una fila por registro, sin cuenta ni perfil.
+- **Titular** (`es_titular`): el propio padre. Usa su perfil, no crea otra cuenta y no guarda foto.
+
+## Foto del documento (`cuidadores/fotos.py`)
+
+Solo PNG: se comprueban la extensión, el tipo MIME y la cabecera. Máximo 5 MB y 20 megapíxeles,
+mínimo 200 px por lado. Se vuelve a codificar sin metadatos y se cifra con Fernet. La llave se lee
+de `FERNET_KEY_PATH`.
+
+## Pendiente
+
+- Endpoints y contrato OpenAPI.
+- Al aprobar un fijo: crear cuenta y perfil, y enviar la clave temporal (`ms-auth`, `ms-identidades`, SMTP).
+- Guardar las fotos en MinIO (BE-5.2). `services.py` ya recibe el almacén como parámetro.
+- Registrar el servicio en `docker-compose.yml` y en el gateway.
+
+## Pruebas
+
+Usan SQLite en memoria, sin servicios externos ni llaves reales. Desde esta carpeta:
+
+```bash
+pip install -r requirements.txt
+pytest
+```
