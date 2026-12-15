@@ -36,6 +36,19 @@ Cuidadores fijos y temporales. Base propia: `db_cuidadores`, con cuatro tablas.
 - **Firma (`cuidadores/firma.py`):** HMAC-SHA256 con la clave de `HMAC_AUTORIZACIONES_KEY_PATH`, de al
   menos 32 bytes. Si la fila se cambió fuera del servicio, la operación se deniega.
 
+## Endpoints
+
+Contrato: [`contracts/openapi-ms-cuidadores.yaml`](../../contracts/openapi-ms-cuidadores.yaml).
+
+| Método y ruta | Quién |
+|---|---|
+| `GET /api/v1/cuidadores/autorizaciones/` | `ADMIN_ESCOLAR`: las de su plantel. `PADRE`: las que solicitó y su propio pase. `CUIDADOR_FIJO`: las suyas aprobadas o revocadas. |
+| `GET /api/v1/cuidadores/autorizaciones/<id>/` | Los mismos. Incluye la cédula del cuidador. |
+| `POST /api/v1/cuidadores/autorizaciones/<id>/rechazar/` | `ADMIN_ESCOLAR` + `step_up` |
+| `POST /api/v1/cuidadores/autorizaciones/<id>/revocar/` | `ADMIN_ESCOLAR`, o el `PADRE` que la solicitó, + `step_up` |
+
+El listado admite los filtros `estado`, `tipo` y `estudiante_id`; 20 por página, máximo 100.
+
 ## Foto del documento (`cuidadores/fotos.py`)
 
 Solo PNG: se comprueban la extensión y el tipo MIME. La validación, la limpieza de metadatos y el
@@ -44,7 +57,7 @@ cifrado son los de `shared/fotos_documento.py`: cabecera, máximo 5 MB y 20 mega
 
 ## Pendiente
 
-- Endpoints y contrato OpenAPI.
+- Endpoints para solicitar un fijo, crear un temporal y aprobar: esperan a `ms-estudiantes` y `ms-auth`.
 - Publicar `autorizacion.revocada` (contrato de eventos, #41).
 - Consultar el vínculo del padre a `ms-estudiantes`. `autorizaciones.py` ya recibe esa consulta como parámetro.
 - Conectar el puerto `Cuentas` con `ms-auth`, `ms-identidades` y el correo SMTP.
@@ -58,4 +71,11 @@ Usan SQLite en memoria, sin servicios externos ni llaves reales. Desde esta carp
 ```bash
 pip install -r requirements.txt
 pytest
+```
+
+Para regenerar el contrato después de cambiar un endpoint:
+
+```bash
+PYTHONPATH=../.. python manage.py spectacular --settings=tests.settings \
+  --file ../../contracts/openapi-ms-cuidadores.yaml --validate --fail-on-warn
 ```
