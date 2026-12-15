@@ -1,14 +1,17 @@
 """Configuración aislada para pruebas; no requiere SQL Server, Redis, RabbitMQ ni llaves."""
 import os
+import secrets
 import tempfile
 from pathlib import Path
 
 from cryptography.fernet import Fernet
 
 with tempfile.TemporaryDirectory() as _carpeta:
-    # Llave Fernet de un solo uso: no se guarda en el repositorio.
+    # Llaves de un solo uso: no se guardan en el repositorio.
     _fernet = Path(_carpeta, "fernet.key")
     _fernet.write_bytes(Fernet.generate_key())
+    _hmac = Path(_carpeta, "hmac.key")
+    _hmac.write_text(secrets.token_hex(32))
     # Ningún endpoint pide JWT todavía, así que el contenido no se usa.
     _jwt = Path(_carpeta, "jwt_public.pem")
     _jwt.write_text("sin uso")
@@ -22,6 +25,7 @@ with tempfile.TemporaryDirectory() as _carpeta:
         DB_HOST="localhost",
         JWT_PUBLIC_KEY_PATH=str(_jwt),
         FERNET_KEY_PATH=str(_fernet),
+        HMAC_AUTORIZACIONES_KEY_PATH=str(_hmac),
         REDIS_URL="redis://127.0.0.1:6399/0",
         RABBITMQ_URL="amqp://127.0.0.1:5699/",
     )

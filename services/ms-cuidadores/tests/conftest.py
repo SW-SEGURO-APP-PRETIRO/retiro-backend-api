@@ -30,8 +30,8 @@ def subida(contenido=None, nombre="cedula.png", tipo="image/png") -> SimpleUploa
 
 
 def actor(rol="PADRE", institucion_id=PLANTEL, step_up=True):
-    """Mismos atributos que shared.jwt_auth.Usuario."""
-    return SimpleNamespace(id="10", perfil_id=10, rol=rol, institucion_id=institucion_id, step_up=step_up)
+    """Mismos atributos que shared.jwt_auth.Usuario: `sub` y `perfil_id` son texto en el JWT."""
+    return SimpleNamespace(id="10", perfil_id="10", rol=rol, institucion_id=institucion_id, step_up=step_up)
 
 
 class AlmacenEnMemoria:
