@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 shared/keys/
+*.pem
 
 # Python
 __pycache__/

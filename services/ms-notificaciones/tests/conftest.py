@@ -12,6 +12,7 @@ import pytest
 # ambos deben ver el mismo set de "quién está conectado", igual que un Redis real.
 _hashes: dict = {}
 _sets: dict = {}
+_claves: dict = {}
 
 
 class _FakeRedisBase:
@@ -52,6 +53,12 @@ class FakeSyncRedis(_FakeRedisBase):
     def sismember(self, clave, valor):
         return valor in self._set(clave)
 
+    def exists(self, clave):
+        return 1 if clave in _claves else 0
+
+    def set(self, clave, valor, ex=None):
+        _claves[clave] = valor
+
     def close(self):
         pass
 
@@ -60,5 +67,6 @@ class FakeSyncRedis(_FakeRedisBase):
 def fake_redis(monkeypatch):
     _hashes.clear()
     _sets.clear()
+    _claves.clear()
     monkeypatch.setattr(redis_async, "from_url", lambda *a, **k: FakeAsyncRedis())
     monkeypatch.setattr(redis_sync.Redis, "from_url", staticmethod(lambda *a, **k: FakeSyncRedis()))

@@ -1,0 +1,951 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "ms-auth",
+    "version": "0.1.0",
+    "description": "Contrato de `/api/v1/auth/*`. Aún no está implementado: `ms-auth` lo cumple en un issue posterior. La emisión y la validación del JWT están en `contracts/jwt.md`, y este archivo no puede contradecirlo.\n\nEl monolito de referencia vive en `/api/v1/autenticacion/` y usa sesión. Esas rutas no forman parte de este contrato.\n\nReglas que no son un campo del JSON: Argon2id con al menos m=19456, t=2 y p=1. Contraseña de 10 a 64 caracteres, sin regla de composición y sin caducidad periódica. Se rechaza si es una clave común o si contiene el correo de la cuenta o el nombre del colegio. Tres fallos seguidos del mismo correo normalizado, exista o no la cuenta, bloquean el ingreso 15 minutos. El mensaje de ingreso es el mismo si el correo no existe, si la clave o el TOTP fallan, si la cuenta está bloqueada o si está `PENDIENTE`. Una cuenta `PENDIENTE` no recibe JWT ni ticket. La clave temporal dura 72 horas, se envía solo por correo y obliga a cambiarla y a enrolar TOTP antes del primer JWT. El secreto TOTP se muestra una sola vez, en `cambiar-contrasena-temporal` o en `enrolar-totp`, y `totp_activo` sigue en falso hasta que `confirmar-enrolamiento` acepta un código. El primer administrador escolar no cambia la contraseña del formulario: su ingreso pide solo enrolamiento. Tres fallos de `reautenticar` bloquean ese endpoint 15 minutos y no suman al bloqueo del ingreso. El token de recuperación es de un solo uso y dura 15 minutos. El ticket de cambio no es un JWT. Esos plazos están fijos en `x-retiro-duraciones`. Los logs no guardan contraseñas, códigos TOTP, tokens, tickets ni el secreto."
+  },
+  "x-retiro-duraciones": {
+    "access_segundos": 900,
+    "refresh_segundos": 604800,
+    "step_up_segundos": 300,
+    "bloqueo_intentos": 3,
+    "bloqueo_segundos": 900,
+    "recuperacion_segundos": 900,
+    "ticket_segundos": 900,
+    "clave_temporal_horas": 72,
+    "wss_auth_segundos": 5
+  },
+  "x-retiro-roles": [
+    "ADMIN_SISTEMA",
+    "ADMIN_ESCOLAR",
+    "PADRE",
+    "GUARDIA",
+    "CUIDADOR_FIJO"
+  ],
+  "x-retiro-claims": [
+    "sub",
+    "perfil_id",
+    "rol",
+    "institucion_id",
+    "token_type",
+    "jti",
+    "iat",
+    "exp",
+    "step_up"
+  ],
+  "x-retiro-wss": {
+    "token_en_la_url": false,
+    "primer_mensaje": {
+      "evento": "auth",
+      "token": "<access>"
+    },
+    "respuesta": {
+      "evento": "auth.ok"
+    },
+    "espera_segundos": 5,
+    "cierre_si_falla": 4001
+  },
+  "paths": {
+    "/api/v1/auth/ingresar/": {
+      "post": {
+        "operationId": "ingresar",
+        "tags": ["auth"],
+        "summary": "Ingresar con contraseña y TOTP",
+        "description": "Público. Si la cuenta está activa, la clave ya no es temporal y el TOTP está enrolado, exige `codigo_totp` y devuelve access (900 s, `step_up: false`) y refresh (604800 s). Si la clave es correcta y todavía no se puede emitir JWT, devuelve un ticket opaco de 900 s y de un solo uso. Si la clave es temporal, `requiere_cambio_contrasena` y `requiere_enrolamiento` vienen los dos en true. El primer administrador escolar, que ya eligió su clave en el formulario, trae `requiere_cambio_contrasena` en false y `requiere_enrolamiento` en true: no se le pide otra contraseña. El ticket no trae JWT ni secreto. El secreto sale una sola vez en `cambiar-contrasena-temporal` o en `enrolar-totp`, y `totp_activo` sigue en falso hasta `confirmar-enrolamiento`. Una cuenta `PENDIENTE` no llega a ese ticket: aunque la clave sea correcta, responde 401 como el correo desconocido, la clave mala, el TOTP malo y la cuenta bloqueada.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Ingreso"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Sesión, cambio obligatorio o enrolamiento. Solo el primer caso trae JWT.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaIngreso"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/AutenticacionFallida"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/refresh/": {
+      "post": {
+        "operationId": "refrescar",
+        "tags": ["auth"],
+        "summary": "Canjear un refresh por un access nuevo",
+        "description": "Público: la credencial es el refresh del cuerpo, no un Bearer. Devuelve un access de 900 s con `step_up: false`. No rota el refresh y no arrastra la marca de reautenticación. Un access, un refresh revocado o un refresh con `step_up: true` responden 401.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Refresh"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Access nuevo, sin step-up.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaAccess"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/TokenInvalido"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/cerrar-sesion/": {
+      "post": {
+        "operationId": "cerrarSesion",
+        "tags": ["auth"],
+        "summary": "Revocar el access y el refresh de esta sesión",
+        "description": "Exige el access en `Authorization: Bearer` y el refresh en el cuerpo. El refresh tiene que ser del mismo `sub`. Si no coincide, o si alguno no valida, responde 401 y no revoca ninguno. Si los dos validan, revoca los dos `jti` hasta el `exp` de cada uno. No acepta el refresh en la URL.",
+        "security": [
+          {
+            "bearerAccess": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Refresh"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Sesión cerrada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaVacia"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/TokenInvalido"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/reautenticar/": {
+      "post": {
+        "operationId": "reautenticar",
+        "tags": ["auth"],
+        "summary": "Emitir un access con step-up",
+        "description": "Exige el access vigente, la contraseña y el TOTP. Si ambos factores cierran, devuelve otro access con `step_up: true` y `exp - iat` de 300 s. El access anterior sigue valiendo, con `step_up: false`, hasta su propio `exp`. El refresh no cambia. Usar la marca no la renueva. Los otros servicios responden 403 si la acción sensible no trae `step_up: true` todavía vigente. Mostrar el QR del día, escanear y confirmar la entrega no usan este endpoint. Si el Bearer no es un access vigente, el cuerpo es `TOKEN_INVALIDO`. Si el access vale y la contraseña o el TOTP fallan, el cuerpo es `REAUTENTICACION_FALLIDA`. Tres fallos seguidos de esa cuenta bloquean solo `reautenticar` durante 900 s. No incrementan el bloqueo del ingreso y la respuesta no dice si falló la contraseña, el TOTP o ese bloqueo.",
+        "security": [
+          {
+            "bearerAccess": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Reautenticacion"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Access de 5 minutos con step-up.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaStepUp"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ReautenticacionFallida"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/cambiar-contrasena-temporal/": {
+      "post": {
+        "operationId": "cambiarContrasenaTemporal",
+        "tags": ["auth"],
+        "summary": "Cambiar la clave temporal y enrolar TOTP",
+        "description": "Público: autoriza el `ticket` de `ingresar`, no un Bearer. La cuenta todavía no tiene TOTP activo y el ticket pide cambio de clave. Guarda la clave nueva, genera el secreto y lo devuelve junto con `ticket_confirmacion`. Deja `totp_activo` en falso: pasa a verdadero solo cuando `confirmar-enrolamiento` acepta un código. No hay segunda lectura del secreto y no devuelve JWT. Un ticket que solo pide enrolamiento responde `TICKET_INVALIDO`: ese va a `enrolar-totp`. Si el ticket falta, venció, se usó o no existe, responde `TICKET_INVALIDO` sin decir cuál. Si el ticket vale y la clave actual no, responde `CONTRASENA_ACTUAL_INVALIDA` y no lo consume. Si el ticket y la clave actual valen pero la nueva no cumple la política, responde `POLITICA_CONTRASENA` y no lo consume. Un cuerpo que no cumple el esquema responde `SOLICITUD_INVALIDA`.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CambioTemporal"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Clave reemplazada y secreto TOTP mostrado una sola vez. `totp_activo` sigue en falso.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaEnrolamiento"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/SolicitudInvalida"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/enrolar-totp/": {
+      "post": {
+        "operationId": "enrolarTotp",
+        "tags": ["auth"],
+        "summary": "Mostrar el secreto TOTP sin cambiar la clave",
+        "description": "Público: autoriza el ticket de `ingresar` cuando `requiere_cambio_contrasena` es false. El primer administrador escolar usa este camino: la contraseña del formulario se queda. Genera el secreto, lo devuelve una sola vez junto con `ticket_confirmacion` y deja `totp_activo` en falso. No devuelve JWT. Un ticket que también pide cambio de clave responde `TICKET_INVALIDO`.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TicketOpaco"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Secreto mostrado una sola vez. `totp_activo` sigue en falso.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaEnrolamiento"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/SolicitudInvalida"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/confirmar-enrolamiento/": {
+      "post": {
+        "operationId": "confirmarEnrolamiento",
+        "tags": ["auth"],
+        "summary": "Activar el TOTP con el primer código",
+        "description": "Público. Recibe el `ticket_confirmacion` y un código de 6 dígitos. Si el código cierra, deja `totp_activo` en verdadero y consume el ticket. Si el código no cierra, responde `CODIGO_TOTP_INVALIDO` y no lo consume, para poder reintentar. Si el ticket falta, venció, se usó o no existe, responde `TICKET_INVALIDO` sin decir cuál. No devuelve JWT. Sin este código el secreto mostrado no activa la cuenta: si se pierde antes de confirmar, `totp_activo` sigue en falso y `ingresar` vuelve a dar un ticket de enrolamiento.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmacionEnrolamiento"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "TOTP activo.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaVacia"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/SolicitudInvalida"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/solicitar-recuperacion/": {
+      "post": {
+        "operationId": "solicitarRecuperacion",
+        "tags": ["auth"],
+        "summary": "Pedir el correo de recuperación",
+        "description": "Público. Responde siempre 200 con el mismo mensaje, exista o no el correo. Si la cuenta existe, envía por correo un token de un solo uso que dura 900 s. El token no sale en esta respuesta ni en la URL de la API.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SolicitudRecuperacion"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Respuesta idéntica si el correo no está registrado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaVacia"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/confirmar-recuperacion/": {
+      "post": {
+        "operationId": "confirmarRecuperacion",
+        "tags": ["auth"],
+        "summary": "Consumir el token de recuperación",
+        "description": "Público. El token viaja en el cuerpo, nunca en la URL. Sirve una vez. Si está vencido, usado o no existe, la respuesta es la misma `TOKEN_INVALIDO`, aunque la clave nueva tampoco cumpla la política. Si el token es válido y la clave no cumple, responde `POLITICA_CONTRASENA` y no lo consume. Un cuerpo que no cumple el esquema responde `SOLICITUD_INVALIDA`. No devuelve JWT ni un secreto TOTP nuevo: después hay que ingresar con la clave nueva y el TOTP que ya estaba enrolado.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmacionRecuperacion"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Clave reemplazada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaVacia"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/SolicitudInvalida"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAccess": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Access RS256. No se acepta un refresh en este header. No se acepta el token en la URL ni en una cookie."
+      }
+    },
+    "responses": {
+      "AutenticacionFallida": {
+        "description": "Mismo cuerpo para correo desconocido, clave o TOTP incorrectos, cuenta bloqueada y cuenta PENDIENTE. Solo lo usa el ingreso.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "codigo": "AUTENTICACION_FALLIDA",
+                "mensaje": "No se pudo iniciar sesión.",
+                "detalles": {}
+              }
+            }
+          }
+        }
+      },
+      "TokenInvalido": {
+        "description": "El access o el refresh no es del tipo esperado, no firma, está vencido, su jti está revocado, o el refresh no pertenece al mismo sub. El mensaje no dice cuál fue. Si el par de cerrar-sesion no cierra, no se revoca ninguno.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "codigo": "TOKEN_INVALIDO",
+                "mensaje": "La sesión no es válida.",
+                "detalles": {}
+              }
+            }
+          }
+        }
+      },
+      "ReautenticacionFallida": {
+        "description": "Dos cuerpos distintos, el mismo status. Si el Bearer no es un access vigente, `TOKEN_INVALIDO`. Si el access vale y la contraseña o el TOTP fallan, `REAUTENTICACION_FALLIDA`; ese caso no incrementa el contador de bloqueo del ingreso. Tres seguidos bloquean solo la reautenticación 900 s, con el mismo cuerpo, y no dice cuál de los dos factores falló.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "token_invalido": {
+                "summary": "El Bearer no es un access vigente.",
+                "value": {
+                  "error": {
+                    "codigo": "TOKEN_INVALIDO",
+                    "mensaje": "La sesión no es válida.",
+                    "detalles": {}
+                  }
+                }
+              },
+              "reautenticacion_fallida": {
+                "summary": "La contraseña o el TOTP no cierran.",
+                "value": {
+                  "error": {
+                    "codigo": "REAUTENTICACION_FALLIDA",
+                    "mensaje": "No se pudo comprobar la identidad.",
+                    "detalles": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "SolicitudInvalida": {
+        "description": "El codigo depende de la operación: ticket, clave actual, política, token de recuperación o cuerpo mal formado. `TOKEN_INVALIDO` y `TICKET_INVALIDO` no distinguen vencido, usado o desconocido.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "ticket": {
+                "value": {
+                  "error": {
+                    "codigo": "TICKET_INVALIDO",
+                    "mensaje": "El ticket no es válido.",
+                    "detalles": {}
+                  }
+                }
+              },
+              "clave_actual": {
+                "value": {
+                  "error": {
+                    "codigo": "CONTRASENA_ACTUAL_INVALIDA",
+                    "mensaje": "La clave actual no coincide.",
+                    "detalles": {}
+                  }
+                }
+              },
+              "politica": {
+                "value": {
+                  "error": {
+                    "codigo": "POLITICA_CONTRASENA",
+                    "mensaje": "La clave nueva no cumple la política.",
+                    "detalles": {}
+                  }
+                }
+              },
+              "esquema": {
+                "value": {
+                  "error": {
+                    "codigo": "SOLICITUD_INVALIDA",
+                    "mensaje": "La solicitud no es válida.",
+                    "detalles": {}
+                  }
+                }
+              },
+              "recuperacion": {
+                "value": {
+                  "error": {
+                    "codigo": "TOKEN_INVALIDO",
+                    "mensaje": "El token no es válido.",
+                    "detalles": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["codigo", "mensaje", "detalles"],
+            "properties": {
+              "codigo": {
+                "type": "string",
+                "enum": [
+                  "AUTENTICACION_FALLIDA",
+                  "REAUTENTICACION_FALLIDA",
+                  "SOLICITUD_INVALIDA",
+                  "POLITICA_CONTRASENA",
+                  "CONTRASENA_ACTUAL_INVALIDA",
+                  "TICKET_INVALIDO",
+                  "CODIGO_TOTP_INVALIDO",
+                  "TOKEN_INVALIDO"
+                ]
+              },
+              "mensaje": {
+                "type": "string"
+              },
+              "detalles": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      },
+      "ClaimsAccess": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Payload del access. `sub` es el `usuario_id`. `exp - iat` es 900 si `step_up` es false, y 300 si es true.",
+        "required": [
+          "sub",
+          "perfil_id",
+          "rol",
+          "institucion_id",
+          "token_type",
+          "jti",
+          "iat",
+          "exp",
+          "step_up"
+        ],
+        "properties": {
+          "sub": {
+            "type": "string"
+          },
+          "perfil_id": {
+            "type": "string"
+          },
+          "rol": {
+            "type": "string",
+            "enum": [
+              "ADMIN_SISTEMA",
+              "ADMIN_ESCOLAR",
+              "PADRE",
+              "GUARDIA",
+              "CUIDADOR_FIJO"
+            ]
+          },
+          "institucion_id": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Null solo cuando el rol es ADMIN_SISTEMA."
+          },
+          "token_type": {
+            "type": "string",
+            "enum": ["access"]
+          },
+          "jti": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "iat": {
+            "type": "integer"
+          },
+          "exp": {
+            "type": "integer"
+          },
+          "step_up": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ClaimsRefresh": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Mismos claims que el access. `step_up` es false. Si viene true, el refresh es inválido.",
+        "required": [
+          "sub",
+          "perfil_id",
+          "rol",
+          "institucion_id",
+          "token_type",
+          "jti",
+          "iat",
+          "exp",
+          "step_up"
+        ],
+        "properties": {
+          "sub": {
+            "type": "string"
+          },
+          "perfil_id": {
+            "type": "string"
+          },
+          "rol": {
+            "type": "string",
+            "enum": ["ADMIN_SISTEMA", "ADMIN_ESCOLAR", "PADRE", "GUARDIA", "CUIDADOR_FIJO"]
+          },
+          "institucion_id": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Null solo cuando el rol es ADMIN_SISTEMA."
+          },
+          "token_type": {
+            "type": "string",
+            "enum": ["refresh"]
+          },
+          "jti": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "iat": {
+            "type": "integer"
+          },
+          "exp": {
+            "type": "integer"
+          },
+          "step_up": {
+            "type": "boolean",
+            "enum": [false]
+          }
+        }
+      },
+      "Ingreso": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["correo", "contrasena"],
+        "properties": {
+          "correo": {
+            "type": "string",
+            "format": "email"
+          },
+          "contrasena": {
+            "type": "string",
+            "format": "password"
+          },
+          "codigo_totp": {
+            "type": "string",
+            "pattern": "^[0-9]{6}$",
+            "description": "Obligatorio cuando `totp_activo` ya es verdadero. Seis dígitos, paso de 30 s (RFC 6238)."
+          }
+        }
+      },
+      "Refresh": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["refresh"],
+        "properties": {
+          "refresh": {
+            "type": "string",
+            "description": "JWT de refresco. Va en el cuerpo, nunca en la URL."
+          }
+        }
+      },
+      "Reautenticacion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["contrasena", "codigo_totp"],
+        "properties": {
+          "contrasena": {
+            "type": "string",
+            "format": "password"
+          },
+          "codigo_totp": {
+            "type": "string",
+            "pattern": "^[0-9]{6}$"
+          }
+        }
+      },
+      "ContrasenaNueva": {
+        "type": "string",
+        "minLength": 10,
+        "maxLength": 64,
+        "description": "De 10 a 64 caracteres. Sin mayúscula, número ni símbolo obligatorios. Se rechaza si es común o si contiene el correo o el nombre del colegio."
+      },
+      "CambioTemporal": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ticket", "contrasena_actual", "nueva_contrasena"],
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "description": "Opaco, de un solo uso, 900 s. No es un JWT y no se acepta como Bearer."
+          },
+          "contrasena_actual": {
+            "type": "string",
+            "format": "password"
+          },
+          "nueva_contrasena": {
+            "$ref": "#/components/schemas/ContrasenaNueva"
+          }
+        }
+      },
+      "SolicitudRecuperacion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["correo"],
+        "properties": {
+          "correo": {
+            "type": "string",
+            "format": "email"
+          }
+        }
+      },
+      "ConfirmacionRecuperacion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["token", "nueva_contrasena"],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Token de un solo uso enviado por correo. Va en el cuerpo, nunca en la URL."
+          },
+          "nueva_contrasena": {
+            "$ref": "#/components/schemas/ContrasenaNueva"
+          }
+        }
+      },
+      "DatosTokens": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["access", "refresh", "expira_en"],
+        "properties": {
+          "access": {
+            "type": "string",
+            "description": "JWT cuyo payload es ClaimsAccess, con step_up false y expira_en 900."
+          },
+          "refresh": {
+            "type": "string",
+            "description": "JWT cuyo payload es ClaimsRefresh."
+          },
+          "expira_en": {
+            "type": "integer",
+            "enum": [900]
+          }
+        }
+      },
+      "TicketOpaco": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ticket"],
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "description": "Opaco, de un solo uso, 900 s. No es un JWT y no se acepta como Bearer."
+          }
+        }
+      },
+      "ConfirmacionEnrolamiento": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ticket", "codigo_totp"],
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "description": "El `ticket_confirmacion` devuelto al mostrar el secreto."
+          },
+          "codigo_totp": {
+            "type": "string",
+            "pattern": "^[0-9]{6}$",
+            "description": "Primer código del secreto recién mostrado. Seis dígitos, paso de 30 s (RFC 6238)."
+          }
+        }
+      },
+      "DatosCambioObligatorio": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Clave temporal: hay que cambiarla y enrolar TOTP. El primer administrador escolar no usa este cuerpo.",
+        "required": ["requiere_cambio_contrasena", "requiere_enrolamiento", "ticket"],
+        "properties": {
+          "requiere_cambio_contrasena": {
+            "type": "boolean",
+            "enum": [true]
+          },
+          "requiere_enrolamiento": {
+            "type": "boolean",
+            "enum": [true]
+          },
+          "ticket": {
+            "type": "string"
+          }
+        }
+      },
+      "DatosSoloEnrolamiento": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "El primer administrador escolar ya eligió su contraseña. Solo enrola TOTP.",
+        "required": ["requiere_cambio_contrasena", "requiere_enrolamiento", "ticket"],
+        "properties": {
+          "requiere_cambio_contrasena": {
+            "type": "boolean",
+            "enum": [false]
+          },
+          "requiere_enrolamiento": {
+            "type": "boolean",
+            "enum": [true]
+          },
+          "ticket": {
+            "type": "string"
+          }
+        }
+      },
+      "ResultadoIngreso": {
+        "description": "O tokens, o un ticket para cambiar la clave y enrolar, o un ticket para enrolar sin cambiar la clave. El secreto TOTP no sale en esta respuesta.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/DatosTokens"
+          },
+          {
+            "$ref": "#/components/schemas/DatosCambioObligatorio"
+          },
+          {
+            "$ref": "#/components/schemas/DatosSoloEnrolamiento"
+          }
+        ]
+      },
+      "RespuestaIngreso": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["datos", "mensaje"],
+        "properties": {
+          "datos": {
+            "$ref": "#/components/schemas/ResultadoIngreso"
+          },
+          "mensaje": {
+            "type": "string"
+          }
+        }
+      },
+      "DatosAccess": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["access", "expira_en", "step_up"],
+        "properties": {
+          "access": {
+            "type": "string"
+          },
+          "expira_en": {
+            "type": "integer",
+            "enum": [900]
+          },
+          "step_up": {
+            "type": "boolean",
+            "enum": [false]
+          }
+        }
+      },
+      "RespuestaAccess": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["datos", "mensaje"],
+        "properties": {
+          "datos": {
+            "$ref": "#/components/schemas/DatosAccess"
+          },
+          "mensaje": {
+            "type": "string"
+          }
+        }
+      },
+      "DatosStepUp": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["access", "expira_en", "step_up"],
+        "properties": {
+          "access": {
+            "type": "string"
+          },
+          "expira_en": {
+            "type": "integer",
+            "enum": [300]
+          },
+          "step_up": {
+            "type": "boolean",
+            "enum": [true]
+          }
+        }
+      },
+      "RespuestaStepUp": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["datos", "mensaje"],
+        "properties": {
+          "datos": {
+            "$ref": "#/components/schemas/DatosStepUp"
+          },
+          "mensaje": {
+            "type": "string"
+          }
+        }
+      },
+      "DatosEnrolado": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["secreto_totp", "ticket_confirmacion"],
+        "properties": {
+          "secreto_totp": {
+            "type": "string"
+          },
+          "ticket_confirmacion": {
+            "type": "string",
+            "description": "Opaco, de un solo uso, 900 s. Lo consume `confirmar-enrolamiento` cuando el código es válido. Un código malo no lo consume."
+          }
+        }
+      },
+      "RespuestaEnrolamiento": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["datos", "mensaje"],
+        "properties": {
+          "datos": {
+            "$ref": "#/components/schemas/DatosEnrolado"
+          },
+          "mensaje": {
+            "type": "string"
+          }
+        }
+      },
+      "DatosVacios": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "RespuestaVacia": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["datos", "mensaje"],
+        "properties": {
+          "datos": {
+            "$ref": "#/components/schemas/DatosVacios"
+          },
+          "mensaje": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

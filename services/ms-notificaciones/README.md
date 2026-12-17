@@ -29,9 +29,13 @@ identidades publicados por backend.
 - `POST /api/v1/chat/mensajes/<id>/leido/` — marca un mensaje como leído (estado de entrega).
 - `GET /api/v1/chat/contactos/` — ids de usuarios con quienes ya comparto alguna sala.
 - `GET /api/v1/chat/conectados/` — quién está en línea en mi institución (HU-28).
-- `WS /ws/notificaciones/?token=<access_token>` — notificaciones en vivo (HU-25), chat en vivo,
-  alertas de actividad sospechosa a administradores (HU-27) y presencia (HU-28). El JWT va en
-  el query string porque el navegador no puede mandar headers en el handshake WS.
+- `WS /ws/notificaciones/` — notificaciones en vivo (HU-25), chat en vivo, alertas de
+  actividad sospechosa a administradores (HU-27) y presencia (HU-28). El contrato de los
+  clientes nuevos está en `contracts/jwt.md`: el access va en el primer mensaje JSON
+  `{"evento":"auth","token":"<access>"}` y la respuesta es `{"evento":"auth.ok"}`. No va en
+  la URL. Si la URL trae `token`, o el primer mensaje no valida en 5 segundos, el servidor
+  acepta el handshake y cierra con `4001`: no usa el query string como credencial. Un
+  socket ya abierto cierra con `4001` cuando el access vence o su `jti` queda revocado.
 
 ## Push de Firebase Cloud Messaging (HU-25)
 

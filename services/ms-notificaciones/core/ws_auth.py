@@ -1,12 +1,10 @@
-"""Autenticación JWT para el handshake WebSocket (HU-25 a HU-28).
+"""Autenticación JWT del WebSocket, según contracts/jwt.md.
 
-El monolito usaba sesiones de Django (AuthMiddlewareStack), que no aplica aquí: todo
-el proyecto se autentica con JWT (shared/jwt_auth.py). El navegador no puede mandar
-un header Authorization en la conexión WS, así que el token viaja en el query string:
-    wss://.../ws/notificaciones/?token=<access_token>
+El access va en el primer mensaje JSON. No se lee de la URL. Si el query string
+trae `token`, la conexión se rechaza: ese valor no es credencial.
 """
 import logging
-from urllib.parse import parse_qs
+from urllib.parse import unquote_plus
 
 import jwt
 import redis
@@ -14,7 +12,9 @@ from channels.db import database_sync_to_async
 from channels.middleware import BaseMiddleware
 from django.conf import settings
 
-from shared.jwt_auth import Usuario
+from rest_framework.exceptions import AuthenticationFailed
+
+from shared.jwt_auth import Usuario, clave_jti_revocado, validar_access
 
 logger = logging.getLogger(__name__)
 
@@ -32,14 +32,29 @@ def _cliente_redis():
     return _redis
 
 
+def consulta_trae_token(consulta: str) -> bool:
+    """True si la query nombra la clave `token`, con o sin valor.
+
+    parse_qs tira los valores vacíos y no ve un `token` suelto. El contrato
+    cierra en ambos casos y no usa el valor.
+    """
+    for parte in consulta.split("&"):
+        if not parte:
+            continue
+        nombre, _, _valor = parte.partition("=")
+        if unquote_plus(nombre) == "token":
+            return True
+    return False
+
+
 def _jti_revocado(jti: str) -> bool:
     """True si el jti está revocado. Si Redis no responde, no podemos confirmar que
     NO esté revocado: por seguridad se rechaza la conexión (fail-closed), en vez de
     dejar pasar un token potencialmente revocado o colgar el handshake sin límite."""
     try:
-        return bool(_cliente_redis().sismember("jti_revocados", jti))
+        return bool(_cliente_redis().exists(clave_jti_revocado(jti)))
     except Exception:  # noqa: BLE001
-        logger.warning("No se pudo verificar jti_revocados en Redis; se rechaza la conexión WS.", exc_info=True)
+        logger.warning("No se pudo verificar jti_revocado en Redis; se rechaza la conexión WS.", exc_info=True)
         return True
 
 
@@ -49,7 +64,9 @@ def _usuario_desde_token(token: str) -> Usuario | None:
         claims = jwt.decode(token, settings.JWT_PUBLIC_KEY, algorithms=["RS256"])
     except jwt.InvalidTokenError:
         return None
-    if claims.get("token_type") != "access":
+    try:
+        validar_access(claims)
+    except AuthenticationFailed:
         return None
     if _jti_revocado(claims["jti"]):
         return None
@@ -58,9 +75,10 @@ def _usuario_desde_token(token: str) -> Usuario | None:
 
 class JWTAuthMiddleware(BaseMiddleware):
     async def __call__(self, scope, receive, send):
-        query = parse_qs((scope.get("query_string") or b"").decode())
-        token = query.get("token", [None])[0]
-        scope["user"] = await _usuario_desde_token(token) if token else None
+        consulta = (scope.get("query_string") or b"").decode("utf-8", "replace")
+        # Aunque el valor venga vacío, o la clave vaya sola, `token` no autentica.
+        scope["token_en_url"] = consulta_trae_token(consulta)
+        scope["user"] = None
         return await super().__call__(scope, receive, send)
 
 
