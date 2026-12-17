@@ -10,6 +10,7 @@ presencia es accesoria, nunca debe romper notificaciones ni chat.
 import asyncio
 import json
 import logging
+import time
 
 import redis.asyncio as redis
 from channels.db import database_sync_to_async
@@ -27,7 +28,7 @@ from core.services import (
     marcar_leida,
     marcar_mensaje_leido,
 )
-from core.ws_auth import _usuario_desde_token, consulta_trae_token
+from core.ws_auth import _jti_revocado, _usuario_desde_token, consulta_trae_token
 from shared.jwt_plazos import ESPERA_WSS_SEGUNDOS
 
 logger = logging.getLogger(__name__)
@@ -54,6 +55,9 @@ class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
         self._espera_auth = None
         self.usuario = None
         if _url_trae_token(self.scope):
+            # El navegador solo enseña el código si el handshake ya se aceptó.
+            # Cerrar antes de accept() le llega como 1006.
+            await self.accept()
             await self.close(code=CODIGO_NO_AUTENTICADO)
             return
 
@@ -102,6 +106,10 @@ class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
             asyncio.create_task(self._guardar_presencia()),
             asyncio.create_task(self._anunciar_presencia(conectado=True)),
         ]
+        exp = getattr(self.usuario, "exp", None)
+        self._cierre_por_exp = (
+            asyncio.create_task(self._cerrar_cuando_vence_el_access(exp)) if exp is not None else None
+        )
 
     def _cancelar_espera_auth(self):
         espera = getattr(self, "_espera_auth", None)
@@ -149,11 +157,42 @@ class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
             return
         await self._entrar(usuario, ya_aceptado=True)
 
+    async def _cerrar_cuando_vence_el_access(self, exp):
+        try:
+            await asyncio.sleep(max(0, exp - time.time()))
+        except asyncio.CancelledError:
+            return
+        self._cierre_por_exp = None
+        if self._plazo_vencido:
+            return
+        self._plazo_vencido = True
+        await self.close(code=CODIGO_NO_AUTENTICADO)
+
+    async def _access_ya_no_sirve(self):
+        exp = getattr(self.usuario, "exp", None)
+        if exp is not None and exp <= time.time():
+            return True
+        jti = getattr(self.usuario, "jti", None)
+        if not jti:
+            return False
+        return await database_sync_to_async(_jti_revocado)(jti)
+
+    async def _cortar_si_el_access_ya_no_sirve(self):
+        if self._plazo_vencido or not await self._access_ya_no_sirve():
+            return False
+        self._plazo_vencido = True
+        await self.close(code=CODIGO_NO_AUTENTICADO)
+        return True
+
     async def disconnect(self, close_code):
         espera = getattr(self, "_espera_auth", None)
         self._espera_auth = None
         if espera is not None and espera is not asyncio.current_task():
             espera.cancel()
+        cierre = getattr(self, "_cierre_por_exp", None)
+        self._cierre_por_exp = None
+        if cierre is not None and not cierre.done():
+            cierre.cancel()
         usuario = getattr(self, "usuario", None)
         if usuario is None:
             return
@@ -187,6 +226,8 @@ class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
             return
         if self.usuario is None:
             await self._autenticar_primer_mensaje(text_data)
+            return
+        if await self._cortar_si_el_access_ya_no_sirve():
             return
         if text_data is None or len(text_data) > MAX_BYTES_MENSAJE:
             await self.close(code=1009)
@@ -241,6 +282,8 @@ class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
             await self._error("EVENTO_DESCONOCIDO")
 
     async def notificacion_mensaje(self, event):
+        if await self._cortar_si_el_access_ya_no_sirve():
+            return
         por_usuario = event["por_usuario"]
         # "*" es el valor explícito para un aviso igual para todos (ver
         # consumir_alertas.py). Si no hay una entrada para este usuario ni un "*",
@@ -252,12 +295,18 @@ class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
         await self.send_json({"evento": event["evento"], "subevento": event.get("subevento", ""), "notificacion": datos})
 
     async def chat_mensaje(self, event):
+        if await self._cortar_si_el_access_ya_no_sirve():
+            return
         await self.send_json({"evento": event.get("evento", "chat.mensaje"), "mensaje": event.get("mensaje", {})})
 
     async def chat_leido(self, event):
+        if await self._cortar_si_el_access_ya_no_sirve():
+            return
         await self.send_json({"evento": event.get("evento", "chat.leido"), "lectura": event.get("lectura", {})})
 
     async def presencia_cambio(self, event):
+        if await self._cortar_si_el_access_ya_no_sirve():
+            return
         if event["usuario_id"] == self.usuario.id:
             return
         await self.send_json({"evento": "presencia.cambio", "usuario_id": event["usuario_id"], "conectado": event["conectado"]})

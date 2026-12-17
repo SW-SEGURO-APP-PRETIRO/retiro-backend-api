@@ -34,7 +34,8 @@ identidades publicados por backend.
   clientes nuevos está en `contracts/jwt.md`: el access va en el primer mensaje JSON
   `{"evento":"auth","token":"<access>"}` y la respuesta es `{"evento":"auth.ok"}`. No va en
   la URL. Si la URL trae `token`, o el primer mensaje no valida en 5 segundos, el servidor
-  cierra con `4001` y no usa el query string como credencial.
+  acepta el handshake y cierra con `4001`: no usa el query string como credencial. Un
+  socket ya abierto cierra con `4001` cuando el access vence o su `jti` queda revocado.
 
 ## Push de Firebase Cloud Messaging (HU-25)
 

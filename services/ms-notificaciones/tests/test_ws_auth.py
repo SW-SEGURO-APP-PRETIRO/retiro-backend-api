@@ -13,7 +13,7 @@ from rest_framework.exceptions import AuthenticationFailed
 
 from core import ws_auth
 from core.ws_auth import _jti_revocado, _usuario_desde_token
-from shared.jwt_auth import validar_access
+from shared.jwt_auth import JWTAuthentication, validar_access
 
 
 def _par_de_prueba():
@@ -210,6 +210,19 @@ async def test_el_middleware_no_toma_el_token_de_la_url():
             {"type": "websocket", "query_string": consulta}, None, None
         )
         assert visto == {"user": None, "token_en_url": trae_token}
+
+
+def test_el_401_anuncia_bearer():
+    assert JWTAuthentication().authenticate_header(None) == "Bearer"
+
+
+def test_jti_revocado_mira_la_clave_con_vencimiento():
+    from shared.jwt_auth import clave_jti_revocado
+
+    cliente = ws_auth._cliente_redis()
+    assert _jti_revocado("todavia-no") is False
+    cliente.set(clave_jti_revocado("ya"), "1", ex=30)
+    assert _jti_revocado("ya") is True
 
 
 def test_jti_revocado_falla_cerrado_si_redis_no_responde(monkeypatch):

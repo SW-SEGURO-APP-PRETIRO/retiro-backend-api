@@ -14,7 +14,7 @@ from django.conf import settings
 
 from rest_framework.exceptions import AuthenticationFailed
 
-from shared.jwt_auth import Usuario, validar_access
+from shared.jwt_auth import Usuario, clave_jti_revocado, validar_access
 
 logger = logging.getLogger(__name__)
 
@@ -52,9 +52,9 @@ def _jti_revocado(jti: str) -> bool:
     NO esté revocado: por seguridad se rechaza la conexión (fail-closed), en vez de
     dejar pasar un token potencialmente revocado o colgar el handshake sin límite."""
     try:
-        return bool(_cliente_redis().sismember("jti_revocados", jti))
+        return bool(_cliente_redis().exists(clave_jti_revocado(jti)))
     except Exception:  # noqa: BLE001
-        logger.warning("No se pudo verificar jti_revocados en Redis; se rechaza la conexión WS.", exc_info=True)
+        logger.warning("No se pudo verificar jti_revocado en Redis; se rechaza la conexión WS.", exc_info=True)
         return True
 
 

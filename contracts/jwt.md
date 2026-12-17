@@ -31,7 +31,7 @@ Ninguna llave se commitea. `.gitignore` cubre `.env`, `.env.*` (salvo `.env.exam
 
 El refresh no se rota en cada uso: sigue valiendo hasta su propio `exp` o hasta que `cerrar-sesion` (o un bloqueo) revoca su `jti`. Pedir un access nuevo no arrastra `step_up`.
 
-El ticket de cambio no es un tercer token. Lo devuelve `ingresar` cuando la clave es correcta y todavía no se puede emitir JWT, porque la clave es temporal o porque el TOTP no está enrolado. Es opaco, de un solo uso, dura 900 segundos y solo lo acepta `POST /api/v1/auth/cambiar-contrasena-temporal/`. Esa llamada guarda la clave nueva y muestra el secreto TOTP una sola vez. No se valida con `shared/jwt_auth.py` y no se acepta como Bearer. Una cuenta `PENDIENTE` no recibe access, refresh ni ticket.
+El ticket de cambio no es un tercer token. Lo devuelve `ingresar` cuando la clave es correcta y todavía no se puede emitir JWT, porque la clave es temporal o porque el TOTP no está enrolado. Es opaco, de un solo uso, dura 900 segundos y no se acepta como Bearer. Si la clave es temporal, `requiere_cambio_contrasena` y `requiere_enrolamiento` vienen los dos en true y el ticket solo lo acepta `POST /api/v1/auth/cambiar-contrasena-temporal/`. Esa llamada guarda la clave nueva y muestra el secreto una sola vez, pero deja `totp_activo` en falso. El primer administrador escolar no cambia la contraseña que ya eligió en el formulario: al aprobarse, el ingreso trae `requiere_cambio_contrasena: false` y `requiere_enrolamiento: true`, y ese ticket solo lo acepta `POST /api/v1/auth/enrolar-totp/`. En los dos casos el secreto se confirma con `POST /api/v1/auth/confirmar-enrolamiento/` y un código válido; recién ahí `totp_activo` pasa a verdadero. Un código malo no consume el ticket de confirmación. No se valida con `shared/jwt_auth.py`. Una cuenta `PENDIENTE` no recibe access, refresh ni ticket.
 
 ## Claims
 
@@ -72,7 +72,7 @@ Un access de reautenticación, emitido en ese mismo `iat`, queda así:
 - `rol`: uno de `ADMIN_SISTEMA`, `ADMIN_ESCOLAR`, `PADRE`, `GUARDIA`, `CUIDADOR_FIJO`. Lista cerrada. Otro valor invalida el token.
 - `institucion_id`: entero, o `null` solo si el rol es `ADMIN_SISTEMA`. Los otros cuatro roles traen el id del plantel. El cuerpo de una petición no puede sustituir este valor.
 - `token_type`: `access` o `refresh`.
-- `jti`: id único del token. Sirve para `jti_revocados`.
+- `jti`: id único del token. Sirve para la clave Redis `jti_revocado:<jti>`.
 - `iat` y `exp`: segundos Unix. Sin holgura de reloj: si `exp` ya pasó, o si `iat` es posterior al reloj del servicio, el token no sirve.
 - `step_up`: booleano, siempre presente. En el refresh es `false`. Un refresh con `step_up: true` es inválido. En el access normal es `false`. En el access de reautenticación es `true` y `exp - iat` es 300, no 900.
 
@@ -93,19 +93,21 @@ Esos 5 segundos incluyen la validación del access. Si la firma, el `exp`, el `i
 {"evento": "auth.ok"}
 ```
 
-Si el mensaje no llega, no es ese JSON, trae un refresh, el access no valida o la URL trae `token` en el query string, el servidor cierra con `4001`. No usa ese query string como credencial.
+Si el mensaje no llega, no es ese JSON, trae un refresh, el access no valida o la URL trae `token` en el query string, el servidor cierra con `4001`. No usa ese query string como credencial. Cuando la URL trae `token`, igual acepta el handshake y cierra enseguida: si cierra antes de aceptar, el navegador ve `1006` y no `4001`.
+
+Un socket ya abierto se cierra al llegar el `exp` del access, aunque el cliente no mande nada. Si el `jti` queda revocado, se cierra en el siguiente mensaje del cliente o en el siguiente evento que se le iba a entregar, también con `4001`.
 
 ## Revocación inmediata
 
 El JWT no se puede borrar antes de `exp`. Para cortar el acceso ya (cuenta bloqueada, institución suspendida, cierre de sesión):
 
-1. `ms-auth` guarda en Redis el set `jti_revocados`. El TTL de cada `jti` es el tiempo que le queda al token.
-2. `shared/jwt_auth.py` comprueba la firma, el `exp` y ese set. Si el `jti` está, responde 401 aunque la firma sea válida.
-3. Bloquear una cuenta mete en el set los `jti` de access y refresh emitidos a ese `sub` que sigan vigentes (como máximo, los de los últimos 15 minutos para el access y los de los últimos 7 días para el refresh).
+1. `ms-auth` escribe una clave Redis `jti_revocado:<jti>` con `EX` igual al tiempo que le queda al token. Un set no sirve: Redis no pone un TTL distinto en cada miembro.
+2. `shared/jwt_auth.py` comprueba la firma, el `exp` y esa clave. Si existe, responde 401 aunque la firma sea válida. El header es `WWW-Authenticate: Bearer`; sin él, DRF devolvería 403.
+3. Bloquear una cuenta escribe la clave de cada `jti` de access y refresh emitido a ese `sub` que siga vigente (como máximo, los de los últimos 15 minutos para el access y los de los últimos 7 días para el refresh).
 
 ## Reautenticación
 
-`POST /api/v1/auth/reautenticar/` exige el access vigente, la contraseña y el TOTP. Si los dos factores cierran, emite otro access con `step_up: true` y vida de 5 minutos. El access anterior sigue valiendo, con `step_up: false`, hasta su propio `exp`. El refresh no cambia.
+`POST /api/v1/auth/reautenticar/` exige el access vigente, la contraseña y el TOTP. Si los dos factores cierran, emite otro access con `step_up: true` y vida de 5 minutos. El access anterior sigue valiendo, con `step_up: false`, hasta su propio `exp`. El refresh no cambia. Tres `REAUTENTICACION_FALLIDA` seguidas de la misma cuenta bloquean solo ese endpoint 15 minutos. No suman al contador del ingreso y la respuesta no dice si falló la contraseña, el TOTP o el bloqueo.
 
 La marca no se renueva al completar la acción. Otra acción sensible dentro de esos 5 minutos reutiliza el mismo access. El servicio exige `step_up: true` y un `exp` que no haya pasado; si falta, responde 403.
 

@@ -5,6 +5,7 @@ Aquí el primer mensaje también es obligatorio: un reemplazo de
 `_usuario_desde_token` devuelve el usuario del caso.
 """
 import asyncio
+import time
 
 import pytest
 from channels.db import database_sync_to_async
@@ -51,27 +52,27 @@ async def test_sin_mensaje_de_auth_cierra_con_4001(monkeypatch):
     assert salida["code"] == 4001
 
 
-@pytest.mark.asyncio
-async def test_token_en_la_url_cierra_con_4001():
+async def _cierra_porque_la_url_trae_token(consulta):
     comunicador = WebsocketCommunicator(
-        NotificacionesConsumer.as_asgi(), "/ws/notificaciones/?token=no-es-credencial"
+        NotificacionesConsumer.as_asgi(), f"/ws/notificaciones/?{consulta}"
     )
     comunicador.scope["user"] = _UsuarioFalso(id=1)
-    conectado, codigo = await comunicador.connect()
-    assert conectado is False
-    assert codigo == 4001
+    conectado, _ = await comunicador.connect()
+    assert conectado is True
+    salida = await comunicador.receive_output(timeout=1)
+    assert salida["type"] == "websocket.close"
+    assert salida["code"] == 4001
+
+
+@pytest.mark.asyncio
+async def test_token_en_la_url_cierra_con_4001():
+    await _cierra_porque_la_url_trae_token("token=no-es-credencial")
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("consulta", ["token", "token=", "token=&a=1"])
 async def test_token_vacio_en_la_url_cierra_con_4001(consulta):
-    comunicador = WebsocketCommunicator(
-        NotificacionesConsumer.as_asgi(), f"/ws/notificaciones/?{consulta}"
-    )
-    comunicador.scope["user"] = _UsuarioFalso(id=1)
-    conectado, codigo = await comunicador.connect()
-    assert conectado is False
-    assert codigo == 4001
+    await _cierra_porque_la_url_trae_token(consulta)
 
 
 @pytest.mark.asyncio
@@ -150,6 +151,45 @@ async def test_tras_el_4001_un_frame_siguiente_no_autentica(monkeypatch, primero
     assert salida["code"] == 4001
     assert entradas == []
     assert await comunicador.receive_nothing(timeout=0.2)
+
+
+@pytest.mark.asyncio
+async def test_el_socket_cierra_cuando_el_access_vence(monkeypatch):
+    async def _falso(token):
+        usuario = _UsuarioFalso(id=7, institucion_id=0)
+        usuario.exp = time.time() + 0.05
+        usuario.jti = "access-vigente"
+        return usuario
+
+    monkeypatch.setattr("core.consumers._usuario_desde_token", _falso)
+    comunicador = WebsocketCommunicator(NotificacionesConsumer.as_asgi(), "/ws/notificaciones/")
+    conectado, _ = await comunicador.connect()
+    assert conectado is True
+    await comunicador.send_json_to({"evento": "auth", "token": "access-de-prueba"})
+    assert await comunicador.receive_json_from(timeout=1) == {"evento": "auth.ok"}
+    salida = await comunicador.receive_output(timeout=1)
+    assert salida["type"] == "websocket.close"
+    assert salida["code"] == 4001
+
+
+@pytest.mark.asyncio
+async def test_un_jti_revocado_cierra_el_socket_abierto(monkeypatch):
+    async def _falso(token):
+        usuario = _UsuarioFalso(id=7, institucion_id=0)
+        usuario.jti = "access-revocado"
+        return usuario
+
+    monkeypatch.setattr("core.consumers._usuario_desde_token", _falso)
+    monkeypatch.setattr("core.consumers._jti_revocado", lambda jti: jti == "access-revocado")
+    comunicador = WebsocketCommunicator(NotificacionesConsumer.as_asgi(), "/ws/notificaciones/")
+    conectado, _ = await comunicador.connect()
+    assert conectado is True
+    await comunicador.send_json_to({"evento": "auth", "token": "access-de-prueba"})
+    assert await comunicador.receive_json_from(timeout=1) == {"evento": "auth.ok"}
+    await comunicador.send_json_to({"evento": "ping"})
+    salida = await comunicador.receive_output(timeout=1)
+    assert salida["type"] == "websocket.close"
+    assert salida["code"] == 4001
 
 
 @pytest.mark.asyncio

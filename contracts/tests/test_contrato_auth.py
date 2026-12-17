@@ -43,6 +43,8 @@ RUTAS = [
     "/api/v1/auth/cerrar-sesion/",
     "/api/v1/auth/reautenticar/",
     "/api/v1/auth/cambiar-contrasena-temporal/",
+    "/api/v1/auth/enrolar-totp/",
+    "/api/v1/auth/confirmar-enrolamiento/",
     "/api/v1/auth/solicitar-recuperacion/",
     "/api/v1/auth/confirmar-recuperacion/",
 ]
@@ -124,6 +126,8 @@ def test_rutas_y_quien_lleva_bearer():
         "/api/v1/auth/ingresar/",
         "/api/v1/auth/refresh/",
         "/api/v1/auth/cambiar-contrasena-temporal/",
+        "/api/v1/auth/enrolar-totp/",
+        "/api/v1/auth/confirmar-enrolamiento/",
         "/api/v1/auth/solicitar-recuperacion/",
         "/api/v1/auth/confirmar-recuperacion/",
     }
@@ -165,7 +169,10 @@ def test_el_ingreso_solo_entrega_jwt_con_la_cuenta_lista():
     doc = contrato()
     resultado = esquema(doc, "ResultadoIngreso")
     nombres = [ref["$ref"].rsplit("/", 1)[-1] for ref in resultado["oneOf"]]
-    assert nombres == ["DatosTokens", "DatosCambioObligatorio"]
+    assert nombres == ["DatosTokens", "DatosCambioObligatorio", "DatosSoloEnrolamiento"]
+    solo = esquema(doc, "DatosSoloEnrolamiento")
+    assert solo["properties"]["requiere_cambio_contrasena"]["enum"] == [False]
+    assert solo["properties"]["requiere_enrolamiento"]["enum"] == [True]
     cambio = esquema(doc, "DatosCambioObligatorio")
     assert cambio["properties"]["requiere_cambio_contrasena"]["enum"] == [True]
     assert cambio["properties"]["requiere_enrolamiento"]["enum"] == [True]
@@ -173,7 +180,7 @@ def test_el_ingreso_solo_entrega_jwt_con_la_cuenta_lista():
     assert "refresh" not in cambio["properties"]
     assert "secreto_totp" not in cambio["properties"]
     assert "secreto_totp" not in esquema(doc, "DatosTokens")["properties"]
-    assert esquema(doc, "DatosEnrolado")["required"] == ["secreto_totp"]
+    assert esquema(doc, "DatosEnrolado")["required"] == ["secreto_totp", "ticket_confirmacion"]
     assert "access" not in esquema(doc, "DatosEnrolado")["properties"]
 
 
@@ -220,6 +227,10 @@ def test_jwt_md_dice_lo_mismo_que_el_openapi():
         duraciones["step_up_segundos"]
     ]
     assert "4001" in texto
+    assert "jti_revocado:<jti>" in texto
+    assert "WWW-Authenticate: Bearer" in texto
+    assert "confirmar-enrolamiento" in texto
+    assert "no cambia la contraseña que ya eligió" in texto
     assert '{"evento": "auth", "token": "<access>"}' in texto
     assert "auth.ok" in texto
     assert "JWT_PRIVATE_KEY_PATH" in texto

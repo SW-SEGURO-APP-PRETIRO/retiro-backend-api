@@ -33,6 +33,7 @@ class Usuario:
         self.rol = claims["rol"]
         self.institucion_id = claims.get("institucion_id")
         self.jti = claims["jti"]
+        self.exp = claims["exp"]
         self.step_up = claims["step_up"]
 
 
@@ -69,11 +70,20 @@ def validar_access(claims: dict) -> None:
         raise AuthenticationFailed("Token inválido")
 
 
+def clave_jti_revocado(jti: str) -> str:
+    # Redis no guarda un TTL por miembro de un set. Una clave por token sí expira.
+    return f"jti_revocado:{jti}"
+
+
 def _jti_revocado(jti: str) -> bool:
-    return bool(_redis.sismember("jti_revocados", jti))
+    return bool(_redis.exists(clave_jti_revocado(jti)))
 
 
 class JWTAuthentication(BaseAuthentication):
+    def authenticate_header(self, request):
+        # Sin este método DRF convierte AuthenticationFailed en 403.
+        return "Bearer"
+
     def authenticate(self, request):
         auth_header = request.headers.get("Authorization", "")
         if not auth_header.startswith("Bearer "):

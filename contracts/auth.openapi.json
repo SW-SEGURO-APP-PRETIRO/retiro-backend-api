@@ -3,7 +3,7 @@
   "info": {
     "title": "ms-auth",
     "version": "0.1.0",
-    "description": "Contrato de `/api/v1/auth/*`. Aún no está implementado: `ms-auth` lo cumple en un issue posterior. La emisión y la validación del JWT están en `contracts/jwt.md`, y este archivo no puede contradecirlo.\n\nEl monolito de referencia vive en `/api/v1/autenticacion/` y usa sesión. Esas rutas no forman parte de este contrato.\n\nReglas que no son un campo del JSON: Argon2id con al menos m=19456, t=2 y p=1. Contraseña de 10 a 64 caracteres, sin regla de composición y sin caducidad periódica. Se rechaza si es una clave común o si contiene el correo de la cuenta o el nombre del colegio. Tres fallos seguidos del mismo correo normalizado, exista o no la cuenta, bloquean el ingreso 15 minutos. El mensaje de ingreso es el mismo si el correo no existe, si la clave o el TOTP fallan, si la cuenta está bloqueada o si está `PENDIENTE`. Una cuenta `PENDIENTE` no recibe JWT ni ticket. La clave temporal dura 72 horas, se envía solo por correo y obliga a cambiarla y a enrolar TOTP antes del primer JWT. El secreto TOTP se muestra una sola vez, y solo en `cambiar-contrasena-temporal`. El token de recuperación es de un solo uso y dura 15 minutos. El ticket de cambio no es un JWT. Esos plazos están fijos en `x-retiro-duraciones`. Los logs no guardan contraseñas, códigos TOTP, tokens, tickets ni el secreto."
+    "description": "Contrato de `/api/v1/auth/*`. Aún no está implementado: `ms-auth` lo cumple en un issue posterior. La emisión y la validación del JWT están en `contracts/jwt.md`, y este archivo no puede contradecirlo.\n\nEl monolito de referencia vive en `/api/v1/autenticacion/` y usa sesión. Esas rutas no forman parte de este contrato.\n\nReglas que no son un campo del JSON: Argon2id con al menos m=19456, t=2 y p=1. Contraseña de 10 a 64 caracteres, sin regla de composición y sin caducidad periódica. Se rechaza si es una clave común o si contiene el correo de la cuenta o el nombre del colegio. Tres fallos seguidos del mismo correo normalizado, exista o no la cuenta, bloquean el ingreso 15 minutos. El mensaje de ingreso es el mismo si el correo no existe, si la clave o el TOTP fallan, si la cuenta está bloqueada o si está `PENDIENTE`. Una cuenta `PENDIENTE` no recibe JWT ni ticket. La clave temporal dura 72 horas, se envía solo por correo y obliga a cambiarla y a enrolar TOTP antes del primer JWT. El secreto TOTP se muestra una sola vez, en `cambiar-contrasena-temporal` o en `enrolar-totp`, y `totp_activo` sigue en falso hasta que `confirmar-enrolamiento` acepta un código. El primer administrador escolar no cambia la contraseña del formulario: su ingreso pide solo enrolamiento. Tres fallos de `reautenticar` bloquean ese endpoint 15 minutos y no suman al bloqueo del ingreso. El token de recuperación es de un solo uso y dura 15 minutos. El ticket de cambio no es un JWT. Esos plazos están fijos en `x-retiro-duraciones`. Los logs no guardan contraseñas, códigos TOTP, tokens, tickets ni el secreto."
   },
   "x-retiro-duraciones": {
     "access_segundos": 900,
@@ -52,7 +52,7 @@
         "operationId": "ingresar",
         "tags": ["auth"],
         "summary": "Ingresar con contraseña y TOTP",
-        "description": "Público. Si la cuenta está activa, la clave ya no es temporal y el TOTP está enrolado, exige `codigo_totp` y devuelve access (900 s, `step_up: false`) y refresh (604800 s). Si la clave es correcta y todavía no se puede emitir JWT, porque la clave es temporal o porque el TOTP no está enrolado, devuelve un ticket opaco de 900 s y de un solo uso. En ese resultado `requiere_cambio_contrasena` y `requiere_enrolamiento` vienen los dos en true: no hay un caso con solo uno. El ticket no trae JWT ni secreto. El secreto sale una sola vez en `cambiar-contrasena-temporal`, que también guarda la clave nueva. Una cuenta `PENDIENTE` no llega a ese ticket: aunque la clave sea correcta, responde 401 como el correo desconocido, la clave mala, el TOTP malo y la cuenta bloqueada.",
+        "description": "Público. Si la cuenta está activa, la clave ya no es temporal y el TOTP está enrolado, exige `codigo_totp` y devuelve access (900 s, `step_up: false`) y refresh (604800 s). Si la clave es correcta y todavía no se puede emitir JWT, devuelve un ticket opaco de 900 s y de un solo uso. Si la clave es temporal, `requiere_cambio_contrasena` y `requiere_enrolamiento` vienen los dos en true. El primer administrador escolar, que ya eligió su clave en el formulario, trae `requiere_cambio_contrasena` en false y `requiere_enrolamiento` en true: no se le pide otra contraseña. El ticket no trae JWT ni secreto. El secreto sale una sola vez en `cambiar-contrasena-temporal` o en `enrolar-totp`, y `totp_activo` sigue en falso hasta `confirmar-enrolamiento`. Una cuenta `PENDIENTE` no llega a ese ticket: aunque la clave sea correcta, responde 401 como el correo desconocido, la clave mala, el TOTP malo y la cuenta bloqueada.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -158,7 +158,7 @@
         "operationId": "reautenticar",
         "tags": ["auth"],
         "summary": "Emitir un access con step-up",
-        "description": "Exige el access vigente, la contraseña y el TOTP. Si ambos factores cierran, devuelve otro access con `step_up: true` y `exp - iat` de 300 s. El access anterior sigue valiendo, con `step_up: false`, hasta su propio `exp`. El refresh no cambia. Usar la marca no la renueva. Los otros servicios responden 403 si la acción sensible no trae `step_up: true` todavía vigente. Mostrar el QR del día, escanear y confirmar la entrega no usan este endpoint. Si el Bearer no es un access vigente, el cuerpo es `TOKEN_INVALIDO`. Si el access vale y la contraseña o el TOTP fallan, el cuerpo es `REAUTENTICACION_FALLIDA` y no incrementa el bloqueo del ingreso.",
+        "description": "Exige el access vigente, la contraseña y el TOTP. Si ambos factores cierran, devuelve otro access con `step_up: true` y `exp - iat` de 300 s. El access anterior sigue valiendo, con `step_up: false`, hasta su propio `exp`. El refresh no cambia. Usar la marca no la renueva. Los otros servicios responden 403 si la acción sensible no trae `step_up: true` todavía vigente. Mostrar el QR del día, escanear y confirmar la entrega no usan este endpoint. Si el Bearer no es un access vigente, el cuerpo es `TOKEN_INVALIDO`. Si el access vale y la contraseña o el TOTP fallan, el cuerpo es `REAUTENTICACION_FALLIDA`. Tres fallos seguidos de esa cuenta bloquean solo `reautenticar` durante 900 s. No incrementan el bloqueo del ingreso y la respuesta no dice si falló la contraseña, el TOTP o ese bloqueo.",
         "security": [
           {
             "bearerAccess": []
@@ -196,7 +196,7 @@
         "operationId": "cambiarContrasenaTemporal",
         "tags": ["auth"],
         "summary": "Cambiar la clave temporal y enrolar TOTP",
-        "description": "Público: autoriza el `ticket` de `ingresar`, no un Bearer. La cuenta todavía no tiene TOTP activo. Guarda la clave nueva, genera el secreto, deja `totp_activo` en verdadero y devuelve el secreto en esta respuesta. No hay segunda lectura y no devuelve JWT. El ingreso siguiente usa la clave nueva y el código TOTP. Si el ticket falta, venció, se usó o no existe, responde `TICKET_INVALIDO` sin decir cuál. Si el ticket vale y la clave actual no, responde `CONTRASENA_ACTUAL_INVALIDA` y no lo consume. Si el ticket y la clave actual valen pero la nueva no cumple la política, responde `POLITICA_CONTRASENA` y no lo consume. Un cuerpo que no cumple el esquema responde `SOLICITUD_INVALIDA`.",
+        "description": "Público: autoriza el `ticket` de `ingresar`, no un Bearer. La cuenta todavía no tiene TOTP activo y el ticket pide cambio de clave. Guarda la clave nueva, genera el secreto y lo devuelve junto con `ticket_confirmacion`. Deja `totp_activo` en falso: pasa a verdadero solo cuando `confirmar-enrolamiento` acepta un código. No hay segunda lectura del secreto y no devuelve JWT. Un ticket que solo pide enrolamiento responde `TICKET_INVALIDO`: ese va a `enrolar-totp`. Si el ticket falta, venció, se usó o no existe, responde `TICKET_INVALIDO` sin decir cuál. Si el ticket vale y la clave actual no, responde `CONTRASENA_ACTUAL_INVALIDA` y no lo consume. Si el ticket y la clave actual valen pero la nueva no cumple la política, responde `POLITICA_CONTRASENA` y no lo consume. Un cuerpo que no cumple el esquema responde `SOLICITUD_INVALIDA`.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -210,11 +210,79 @@
         },
         "responses": {
           "200": {
-            "description": "Clave reemplazada y secreto TOTP mostrado una sola vez.",
+            "description": "Clave reemplazada y secreto TOTP mostrado una sola vez. `totp_activo` sigue en falso.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RespuestaEnrolamiento"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/SolicitudInvalida"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/enrolar-totp/": {
+      "post": {
+        "operationId": "enrolarTotp",
+        "tags": ["auth"],
+        "summary": "Mostrar el secreto TOTP sin cambiar la clave",
+        "description": "Público: autoriza el ticket de `ingresar` cuando `requiere_cambio_contrasena` es false. El primer administrador escolar usa este camino: la contraseña del formulario se queda. Genera el secreto, lo devuelve una sola vez junto con `ticket_confirmacion` y deja `totp_activo` en falso. No devuelve JWT. Un ticket que también pide cambio de clave responde `TICKET_INVALIDO`.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TicketOpaco"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Secreto mostrado una sola vez. `totp_activo` sigue en falso.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaEnrolamiento"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/SolicitudInvalida"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/confirmar-enrolamiento/": {
+      "post": {
+        "operationId": "confirmarEnrolamiento",
+        "tags": ["auth"],
+        "summary": "Activar el TOTP con el primer código",
+        "description": "Público. Recibe el `ticket_confirmacion` y un código de 6 dígitos. Si el código cierra, deja `totp_activo` en verdadero y consume el ticket. Si el código no cierra, responde `CODIGO_TOTP_INVALIDO` y no lo consume, para poder reintentar. Si el ticket falta, venció, se usó o no existe, responde `TICKET_INVALIDO` sin decir cuál. No devuelve JWT. Sin este código el secreto mostrado no activa la cuenta: si se pierde antes de confirmar, `totp_activo` sigue en falso y `ingresar` vuelve a dar un ticket de enrolamiento.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmacionEnrolamiento"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "TOTP activo.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaVacia"
                 }
               }
             }
@@ -336,7 +404,7 @@
         }
       },
       "ReautenticacionFallida": {
-        "description": "Dos cuerpos distintos, el mismo status. Si el Bearer no es un access vigente, `TOKEN_INVALIDO`. Si el access vale y la contraseña o el TOTP fallan, `REAUTENTICACION_FALLIDA`; ese caso no incrementa el contador de bloqueo del ingreso y no dice cuál de los dos factores falló.",
+        "description": "Dos cuerpos distintos, el mismo status. Si el Bearer no es un access vigente, `TOKEN_INVALIDO`. Si el access vale y la contraseña o el TOTP fallan, `REAUTENTICACION_FALLIDA`; ese caso no incrementa el contador de bloqueo del ingreso. Tres seguidos bloquean solo la reautenticación 900 s, con el mismo cuerpo, y no dice cuál de los dos factores falló.",
         "content": {
           "application/json": {
             "schema": {
@@ -445,6 +513,7 @@
                   "POLITICA_CONTRASENA",
                   "CONTRASENA_ACTUAL_INVALIDA",
                   "TICKET_INVALIDO",
+                  "CODIGO_TOTP_INVALIDO",
                   "TOKEN_INVALIDO"
                 ]
               },
@@ -679,10 +748,37 @@
           }
         }
       },
+      "TicketOpaco": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ticket"],
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "description": "Opaco, de un solo uso, 900 s. No es un JWT y no se acepta como Bearer."
+          }
+        }
+      },
+      "ConfirmacionEnrolamiento": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ticket", "codigo_totp"],
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "description": "El `ticket_confirmacion` devuelto al mostrar el secreto."
+          },
+          "codigo_totp": {
+            "type": "string",
+            "pattern": "^[0-9]{6}$",
+            "description": "Primer código del secreto recién mostrado. Seis dígitos, paso de 30 s (RFC 6238)."
+          }
+        }
+      },
       "DatosCambioObligatorio": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Los dos flags vienen en true. No hay un ingreso que pida solo el cambio o solo el enrolamiento.",
+        "description": "Clave temporal: hay que cambiarla y enrolar TOTP. El primer administrador escolar no usa este cuerpo.",
         "required": ["requiere_cambio_contrasena", "requiere_enrolamiento", "ticket"],
         "properties": {
           "requiere_cambio_contrasena": {
@@ -698,14 +794,36 @@
           }
         }
       },
+      "DatosSoloEnrolamiento": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "El primer administrador escolar ya eligió su contraseña. Solo enrola TOTP.",
+        "required": ["requiere_cambio_contrasena", "requiere_enrolamiento", "ticket"],
+        "properties": {
+          "requiere_cambio_contrasena": {
+            "type": "boolean",
+            "enum": [false]
+          },
+          "requiere_enrolamiento": {
+            "type": "boolean",
+            "enum": [true]
+          },
+          "ticket": {
+            "type": "string"
+          }
+        }
+      },
       "ResultadoIngreso": {
-        "description": "O tokens, o un ticket para cambiar la clave y enrolar. El secreto TOTP no sale en esta respuesta.",
+        "description": "O tokens, o un ticket para cambiar la clave y enrolar, o un ticket para enrolar sin cambiar la clave. El secreto TOTP no sale en esta respuesta.",
         "oneOf": [
           {
             "$ref": "#/components/schemas/DatosTokens"
           },
           {
             "$ref": "#/components/schemas/DatosCambioObligatorio"
+          },
+          {
+            "$ref": "#/components/schemas/DatosSoloEnrolamiento"
           }
         ]
       },
@@ -787,10 +905,14 @@
       "DatosEnrolado": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["secreto_totp"],
+        "required": ["secreto_totp", "ticket_confirmacion"],
         "properties": {
           "secreto_totp": {
             "type": "string"
+          },
+          "ticket_confirmacion": {
+            "type": "string",
+            "description": "Opaco, de un solo uso, 900 s. Lo consume `confirmar-enrolamiento` cuando el código es válido. Un código malo no lo consume."
           }
         }
       },
