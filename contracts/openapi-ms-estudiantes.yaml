@@ -1,0 +1,767 @@
+openapi: 3.0.3
+info:
+  title: Retiro Escolar Seguro · ms-estudiantes
+  version: 1.0.0
+  description: Microservicio de padrón estudiantil, vínculos padre-estudiante y fotos
+    cifradas.
+paths:
+  /api/v1/estudiantes/:
+    get:
+      operationId: api_v1_estudiantes_list
+      parameters:
+      - in: query
+        name: curso_id
+        schema:
+          type: integer
+        description: Filtra por ID de curso.
+      - in: query
+        name: estado
+        schema:
+          type: string
+        description: ACTIVO o INACTIVO.
+      - in: query
+        name: page
+        schema:
+          type: integer
+        description: Activa paginación (20 por página).
+      - in: query
+        name: page_size
+        schema:
+          type: integer
+        description: Tamaño de página (máx. 100).
+      - in: query
+        name: q
+        schema:
+          type: string
+        description: Búsqueda en nombres, apellidos o cédula.
+      tags:
+      - Estudiantes
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Estudiante'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+    post:
+      operationId: api_v1_estudiantes_create
+      tags:
+      - Estudiantes
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Estudiante'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Estudiante'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Estudiante'
+        required: true
+      security:
+      - BearerJWT: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Estudiante'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+  /api/v1/estudiantes/{id}/:
+    get:
+      operationId: api_v1_estudiantes_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Estudiantes
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Estudiante'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+    patch:
+      operationId: api_v1_estudiantes_partial_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Estudiantes
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedEstudiante'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedEstudiante'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedEstudiante'
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Estudiante'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+  /api/v1/estudiantes/{id}/foto-documento/:
+    get:
+      operationId: api_v1_estudiantes_foto_documento_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Fotos de Documento
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+          description: Imagen PNG/JPEG descifrada.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+    put:
+      operationId: api_v1_estudiantes_foto_documento_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Fotos de Documento
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/FotoDocumentoUpload'
+        required: true
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Estudiante'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '413':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+    delete:
+      operationId: api_v1_estudiantes_foto_documento_destroy
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Fotos de Documento
+      security:
+      - BearerJWT: []
+      responses:
+        '204':
+          description: No response body
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+  /api/v1/estudiantes/relaciones-padre-estudiante/:
+    get:
+      operationId: api_v1_estudiantes_relaciones_padre_estudiante_list
+      parameters:
+      - in: query
+        name: estudiante_id
+        schema:
+          type: integer
+        description: Filtra por estudiante.
+      - in: query
+        name: padre_perfil_id
+        schema:
+          type: integer
+        description: Filtra por perfil del padre.
+      - in: query
+        name: vigente
+        schema:
+          type: boolean
+        description: Filtra por vigencia.
+      tags:
+      - Vínculos Padre-Estudiante
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RelacionPadreEstudiante'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+    post:
+      operationId: api_v1_estudiantes_relaciones_padre_estudiante_create
+      tags:
+      - Vínculos Padre-Estudiante
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CrearRelacionPadreEstudiante'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CrearRelacionPadreEstudiante'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CrearRelacionPadreEstudiante'
+        required: true
+      security:
+      - BearerJWT: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RelacionPadreEstudiante'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+  /api/v1/estudiantes/relaciones-padre-estudiante/{id}/:
+    get:
+      operationId: api_v1_estudiantes_relaciones_padre_estudiante_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Vínculos Padre-Estudiante
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RelacionPadreEstudiante'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+    delete:
+      operationId: api_v1_estudiantes_relaciones_padre_estudiante_destroy
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Vínculos Padre-Estudiante
+      security:
+      - BearerJWT: []
+      responses:
+        '204':
+          description: No response body
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+  /api/v1/estudiantes/relaciones-padre-estudiante/{id}/revocar/:
+    post:
+      operationId: api_v1_estudiantes_relaciones_padre_estudiante_revocar_create
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Vínculos Padre-Estudiante
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RelacionPadreEstudiante'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+  /api/v1/estudiantes/sin-representante/:
+    get:
+      operationId: api_v1_estudiantes_sin_representante_list
+      tags:
+      - Estudiantes
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Estudiante'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+  /health:
+    get:
+      operationId: health_retrieve
+      tags:
+      - Infraestructura
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+          description: ''
+components:
+  schemas:
+    CrearRelacionPadreEstudiante:
+      type: object
+      properties:
+        padre_perfil_id:
+          type: integer
+          minimum: 1
+        estudiante_id:
+          type: integer
+          minimum: 1
+      required:
+      - estudiante_id
+      - padre_perfil_id
+    DetalleError:
+      type: object
+      properties:
+        detalle:
+          type: string
+      required:
+      - detalle
+    EstadoEnum:
+      enum:
+      - ACTIVO
+      - INACTIVO
+      type: string
+      description: |-
+        * `ACTIVO` - Activo
+        * `INACTIVO` - Inactivo
+    Estudiante:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        institucion_id:
+          type: integer
+          readOnly: true
+        cedula:
+          type: string
+          maxLength: 10
+        nombres:
+          type: string
+          maxLength: 100
+        apellidos:
+          type: string
+          maxLength: 100
+        fecha_nacimiento:
+          type: string
+          format: date
+        curso_id:
+          type: integer
+          minimum: 1
+        hora_salida_especial:
+          type: string
+          format: time
+          nullable: true
+        foto_key:
+          type: string
+          readOnly: true
+          nullable: true
+        estado:
+          $ref: '#/components/schemas/EstadoEnum'
+      required:
+      - apellidos
+      - cedula
+      - curso_id
+      - fecha_nacimiento
+      - foto_key
+      - id
+      - institucion_id
+      - nombres
+    FotoDocumentoUpload:
+      type: object
+      properties:
+        foto:
+          type: string
+          format: uri
+      required:
+      - foto
+    Health:
+      type: object
+      properties:
+        estado:
+          type: string
+        servicio:
+          type: string
+      required:
+      - estado
+      - servicio
+    PatchedEstudiante:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        institucion_id:
+          type: integer
+          readOnly: true
+        cedula:
+          type: string
+          maxLength: 10
+        nombres:
+          type: string
+          maxLength: 100
+        apellidos:
+          type: string
+          maxLength: 100
+        fecha_nacimiento:
+          type: string
+          format: date
+        curso_id:
+          type: integer
+          minimum: 1
+        hora_salida_especial:
+          type: string
+          format: time
+          nullable: true
+        foto_key:
+          type: string
+          readOnly: true
+          nullable: true
+        estado:
+          $ref: '#/components/schemas/EstadoEnum'
+    RelacionPadreEstudiante:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        institucion_id:
+          type: integer
+          readOnly: true
+        padre_perfil_id:
+          type: integer
+          readOnly: true
+        estudiante_id:
+          type: integer
+          readOnly: true
+        vigente:
+          type: boolean
+          readOnly: true
+      required:
+      - estudiante_id
+      - id
+      - institucion_id
+      - padre_perfil_id
+      - vigente
+  securitySchemes:
+    BearerJWT:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Token JWT RS256 emitido por ms-auth (ver contracts/jwt.md).
