@@ -1,0 +1,2 @@
+*.sh text eol=lf
+sql-init/*.sql text eol=lf
