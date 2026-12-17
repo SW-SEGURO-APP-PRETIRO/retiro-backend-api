@@ -10,7 +10,6 @@ presencia es accesoria, nunca debe romper notificaciones ni chat.
 import asyncio
 import json
 import logging
-from urllib.parse import parse_qs
 
 import redis.asyncio as redis
 from channels.db import database_sync_to_async
@@ -28,7 +27,7 @@ from core.services import (
     marcar_leida,
     marcar_mensaje_leido,
 )
-from core.ws_auth import _usuario_desde_token
+from core.ws_auth import _usuario_desde_token, consulta_trae_token
 from shared.jwt_plazos import ESPERA_WSS_SEGUNDOS
 
 logger = logging.getLogger(__name__)
@@ -43,8 +42,8 @@ def _url_trae_token(scope) -> bool:
     """True si la URL trae la clave `token`. El valor no se lee: no es credencial."""
     if scope.get("token_en_url"):
         return True
-    consulta = parse_qs((scope.get("query_string") or b"").decode("utf-8", "replace"))
-    return "token" in consulta
+    consulta = (scope.get("query_string") or b"").decode("utf-8", "replace")
+    return consulta_trae_token(consulta)
 
 
 class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
@@ -113,6 +112,8 @@ class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
     async def _rechazar_si_sigue_abierto(self):
         if self._plazo_vencido:
             return
+        # El 4001 es terminal: un frame ya encolado no puede autenticar después.
+        self._plazo_vencido = True
         self._cancelar_espera_auth()
         await self.close(code=CODIGO_NO_AUTENTICADO)
 
@@ -182,6 +183,8 @@ class NotificacionesConsumer(AsyncJsonWebsocketConsumer):
             await self._anunciar_presencia(conectado=False)
 
     async def receive(self, text_data=None, bytes_data=None, **kwargs):
+        if self._plazo_vencido:
+            return
         if self.usuario is None:
             await self._autenticar_primer_mensaje(text_data)
             return

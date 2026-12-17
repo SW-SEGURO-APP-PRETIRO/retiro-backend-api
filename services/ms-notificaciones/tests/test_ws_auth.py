@@ -198,15 +198,18 @@ async def test_el_middleware_no_toma_el_token_de_la_url():
         visto["user"] = scope.get("user")
         visto["token_en_url"] = scope.get("token_en_url")
 
-    await ws_auth.JWTAuthMiddleware(app)(
-        {"type": "websocket", "query_string": b"token=abc"}, None, None
-    )
-    assert visto == {"user": None, "token_en_url": True}
-
-    await ws_auth.JWTAuthMiddleware(app)(
-        {"type": "websocket", "query_string": b""}, None, None
-    )
-    assert visto == {"user": None, "token_en_url": False}
+    for consulta, trae_token in (
+        (b"token=abc", True),
+        (b"token=", True),
+        (b"token", True),
+        (b"token=&a=1", True),
+        (b"", False),
+        (b"a=1", False),
+    ):
+        await ws_auth.JWTAuthMiddleware(app)(
+            {"type": "websocket", "query_string": consulta}, None, None
+        )
+        assert visto == {"user": None, "token_en_url": trae_token}
 
 
 def test_jti_revocado_falla_cerrado_si_redis_no_responde(monkeypatch):

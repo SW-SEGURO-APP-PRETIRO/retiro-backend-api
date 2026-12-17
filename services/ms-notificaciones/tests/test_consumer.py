@@ -63,6 +63,18 @@ async def test_token_en_la_url_cierra_con_4001():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("consulta", ["token", "token=", "token=&a=1"])
+async def test_token_vacio_en_la_url_cierra_con_4001(consulta):
+    comunicador = WebsocketCommunicator(
+        NotificacionesConsumer.as_asgi(), f"/ws/notificaciones/?{consulta}"
+    )
+    comunicador.scope["user"] = _UsuarioFalso(id=1)
+    conectado, codigo = await comunicador.connect()
+    assert conectado is False
+    assert codigo == 4001
+
+
+@pytest.mark.asyncio
 async def test_el_primer_mensaje_autentica(monkeypatch):
     async def _falso(token):
         assert token == "access-de-prueba"
@@ -107,6 +119,37 @@ async def test_un_primer_mensaje_que_no_es_auth_cierra_con_4001():
     salida = await comunicador.receive_output(timeout=1)
     assert salida["type"] == "websocket.close"
     assert salida["code"] == 4001
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "primero",
+    [{"evento": "ping"}, {"evento": "auth", "token": "no-vale"}],
+)
+async def test_tras_el_4001_un_frame_siguiente_no_autentica(monkeypatch, primero):
+    entradas = []
+
+    async def _falso(token):
+        if token != "access-de-prueba":
+            return None
+        return _UsuarioFalso(id=7, institucion_id=0)
+
+    async def _entrar(self, usuario, *, ya_aceptado=False):
+        entradas.append(usuario.id)
+
+    monkeypatch.setattr("core.consumers._usuario_desde_token", _falso)
+    monkeypatch.setattr(NotificacionesConsumer, "_entrar", _entrar)
+    comunicador = WebsocketCommunicator(NotificacionesConsumer.as_asgi(), "/ws/notificaciones/")
+    comunicador.scope["user"] = None
+    conectado, _ = await comunicador.connect()
+    assert conectado is True
+    await comunicador.send_json_to(primero)
+    await comunicador.send_json_to({"evento": "auth", "token": "access-de-prueba"})
+    salida = await comunicador.receive_output(timeout=1)
+    assert salida["type"] == "websocket.close"
+    assert salida["code"] == 4001
+    assert entradas == []
+    assert await comunicador.receive_nothing(timeout=0.2)
 
 
 @pytest.mark.asyncio

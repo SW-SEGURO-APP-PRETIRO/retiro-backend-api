@@ -4,7 +4,7 @@ El access va en el primer mensaje JSON. No se lee de la URL. Si el query string
 trae `token`, la conexión se rechaza: ese valor no es credencial.
 """
 import logging
-from urllib.parse import parse_qs
+from urllib.parse import unquote_plus
 
 import jwt
 import redis
@@ -30,6 +30,21 @@ def _cliente_redis():
             settings.REDIS_URL, decode_responses=True, socket_timeout=2, socket_connect_timeout=2
         )
     return _redis
+
+
+def consulta_trae_token(consulta: str) -> bool:
+    """True si la query nombra la clave `token`, con o sin valor.
+
+    parse_qs tira los valores vacíos y no ve un `token` suelto. El contrato
+    cierra en ambos casos y no usa el valor.
+    """
+    for parte in consulta.split("&"):
+        if not parte:
+            continue
+        nombre, _, _valor = parte.partition("=")
+        if unquote_plus(nombre) == "token":
+            return True
+    return False
 
 
 def _jti_revocado(jti: str) -> bool:
@@ -60,9 +75,9 @@ def _usuario_desde_token(token: str) -> Usuario | None:
 
 class JWTAuthMiddleware(BaseMiddleware):
     async def __call__(self, scope, receive, send):
-        query = parse_qs((scope.get("query_string") or b"").decode("utf-8", "replace"))
-        # Aunque el valor venga vacío, `token` en la URL no autentica.
-        scope["token_en_url"] = "token" in query
+        consulta = (scope.get("query_string") or b"").decode("utf-8", "replace")
+        # Aunque el valor venga vacío, o la clave vaya sola, `token` no autentica.
+        scope["token_en_url"] = consulta_trae_token(consulta)
         scope["user"] = None
         return await super().__call__(scope, receive, send)
 
