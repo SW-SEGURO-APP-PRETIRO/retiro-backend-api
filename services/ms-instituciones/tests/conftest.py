@@ -33,6 +33,9 @@ class FakeRedis:
     def delete(self, clave: str) -> None:
         self._values.pop(clave, None)
 
+    def exists(self, clave: str) -> int:
+        return int(clave in self._values or clave in self._sets)
+
     def clear(self) -> None:
         self._sets.clear()
         self._values.clear()
@@ -43,6 +46,8 @@ class InMemoryProvisionadorCuenta:
 
     def __init__(self) -> None:
         self.registros: dict[int, dict] = {}
+        self.llamadas_activar: list[int] = []
+        self.compensaciones: list[dict] = []
         self._seq = 100
 
     def registrar_postulante(self, *, institucion, admin_escolar: dict) -> int:
@@ -62,10 +67,29 @@ class InMemoryProvisionadorCuenta:
         return uid
 
     def activar_postulante(self, *, institucion) -> None:
+        self.llamadas_activar.append(institucion.pk)
         registro = self.registros.get(institucion.pk)
         assert registro is not None, "La institución no tiene cuenta postulante registrada."
         assert registro["usuario_id"] == institucion.creada_por_id
         registro["estado"] = "ACTIVA"
+
+    def compensar_postulante(
+        self,
+        *,
+        institucion_id: int,
+        usuario_id: int | None = None,
+        correo: str | None = None,
+    ) -> None:
+        self.compensaciones.append(
+            {
+                "institucion_id": institucion_id,
+                "usuario_id": usuario_id,
+                "correo": correo,
+            }
+        )
+        registro = self.registros.get(institucion_id)
+        if registro is not None and registro.get("estado") == "PENDIENTE":
+            self.registros.pop(institucion_id, None)
 
 
 @pytest.fixture(autouse=True)
@@ -106,6 +130,7 @@ def emitir_jwt(
 ) -> tuple[str, str]:
     ahora = int(time.time())
     jti_valor = jti or str(uuid.uuid4())
+    vida_segundos = 300 if step_up else 900
     claims = {
         "sub": sub,
         "perfil_id": str(perfil_id),
@@ -114,7 +139,7 @@ def emitir_jwt(
         "token_type": token_type,
         "jti": jti_valor,
         "iat": ahora,
-        "exp": ahora + 900,
+        "exp": ahora + vida_segundos,
         "step_up": step_up,
     }
     token = jwt.encode(claims, settings.TEST_JWT_PRIVATE_KEY, algorithm="RS256")

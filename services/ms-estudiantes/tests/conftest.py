@@ -36,6 +36,9 @@ class FakeRedis:
     def delete(self, clave: str) -> None:
         self._values.pop(clave, None)
 
+    def exists(self, clave: str) -> int:
+        return int(clave in self._values or clave in self._sets)
+
     def clear(self) -> None:
         self._sets.clear()
         self._values.clear()
@@ -94,11 +97,14 @@ def eventos_publicados(monkeypatch):
     return capturados
 
 
+_UNSET = object()
+
+
 def emitir_jwt(
     *,
     sub: str = "10",
     rol: str = "ADMIN_ESCOLAR",
-    institucion_id: int | None = 1,
+    institucion_id: int | None | object = _UNSET,
     perfil_id: int | None = 100,
     step_up: bool = False,
     token_type: str = "access",
@@ -106,14 +112,19 @@ def emitir_jwt(
 ) -> tuple[str, str]:
     ahora = int(time.time())
     jti_valor = jti or str(uuid.uuid4())
+    vida_segundos = 300 if step_up else 900
+    if institucion_id is _UNSET:
+        institucion_claim = None if rol == "ADMIN_SISTEMA" else 1
+    else:
+        institucion_claim = institucion_id
     claims = {
         "sub": sub,
         "rol": rol,
-        "institucion_id": institucion_id,
+        "institucion_id": institucion_claim,
         "token_type": token_type,
         "jti": jti_valor,
         "iat": ahora,
-        "exp": ahora + 900,
+        "exp": ahora + vida_segundos,
         "step_up": step_up,
     }
     if perfil_id is not None:

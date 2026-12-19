@@ -418,6 +418,8 @@ def test_acciones_step_up_revierten_si_falla_publicacion_en_rabbitmq(monkeypatch
     assert client.post(f"/api/v1/instituciones/{inst.pk}/aprobar/", {}, format="json").status_code == 503
     inst.refresh_from_db()
     assert inst.estado == Institucion.Estado.PENDIENTE
+    assert provisionador_en_memoria.registros[inst.pk]["estado"] == "PENDIENTE"
+    assert provisionador_en_memoria.llamadas_activar == []
 
     assert client.post(f"/api/v1/instituciones/{inst.pk}/rechazar/", {"motivo": "No"}, format="json").status_code == 503
     inst.refresh_from_db()
@@ -679,3 +681,188 @@ def test_degradacion_segura_si_rabbitmq_falla_en_postulacion(monkeypatch):
     resp = client.post("/api/v1/instituciones/", _payload_postulacion(), format="json")
     assert resp.status_code == 201
     assert Institucion.objects.count() == 1
+
+
+def test_aprobar_institucion_compensa_bd_y_redis_si_falla_activar_postulante(
+    fake_redis,
+    provisionador_en_memoria,
+    eventos_publicados,
+):
+    client = APIClient()
+    inst = Institucion.objects.create(
+        nombre="Colegio Compensa Aprobación",
+        ruc="1790012345007",
+        direccion="Dir 7",
+        telefono="022777777",
+        correo="compensa7@colegio.ec",
+        responsable="Resp 7",
+        estado=Institucion.Estado.PENDIENTE,
+        creada_por_id=77,
+    )
+    provisionador_en_memoria.registros[inst.pk] = {
+        "usuario_id": 77,
+        "correo": "admin@compensa7.ec",
+        "password_hash": "argon2$argon2id$v=19$m=102400,t=2,p=8$dummy",
+        "contrasena_temporal": False,
+        "estado": "PENDIENTE",
+    }
+    fake_redis.set(f"institucion:estado:{inst.pk}", "PENDIENTE")
+    fake_redis.sadd("instituciones_suspendidas", str(inst.pk))
+
+    def _fallo_activar(*, institucion):
+        raise ProvisionadorCuentaError("ms-auth cayó al activar")
+
+    provisionador_en_memoria.activar_postulante = _fallo_activar
+
+    _auth(client, sub="1", rol="ADMIN_SISTEMA", step_up=True)
+    resp = client.post(f"/api/v1/instituciones/{inst.pk}/aprobar/", {}, format="json")
+    assert resp.status_code == 503
+
+    inst.refresh_from_db()
+    assert inst.estado == Institucion.Estado.PENDIENTE
+    assert inst.resuelta_por_id is None
+    assert inst.resuelta_en is None
+    assert fake_redis.get(f"institucion:estado:{inst.pk}") == "PENDIENTE"
+    assert fake_redis.sismember("instituciones_suspendidas", str(inst.pk))
+    assert provisionador_en_memoria.registros[inst.pk]["estado"] == "PENDIENTE"
+    assert any(
+        ev["tipo"] == "institucion.estado"
+        and ev["resultado"] == "FALLO"
+        and ev["detalle"].get("accion") == "APROBACION_REVERTIDA"
+        for _, ev in eventos_publicados
+    )
+
+
+def test_registrar_institucion_compensa_si_respuesta_invalida_o_falla_guardado(
+    monkeypatch,
+    provisionador_en_memoria,
+):
+    client = APIClient()
+
+    # Caso 1: provisionador persiste la cuenta pero devuelve usuario_id inválido -> compensa y 503.
+    def _registro_con_id_invalido(*, institucion, admin_escolar):
+        provisionador_en_memoria.registros[institucion.pk] = {
+            "usuario_id": 501,
+            "correo": admin_escolar["correo"],
+            "estado": "PENDIENTE",
+        }
+        return 0
+
+    with monkeypatch.context() as mp:
+        mp.setattr(provisionador_en_memoria, "registrar_postulante", _registro_con_id_invalido)
+        resp_invalido = client.post("/api/v1/instituciones/", _payload_postulacion(), format="json")
+    assert resp_invalido.status_code == 503
+    assert Institucion.objects.count() == 0
+    assert provisionador_en_memoria.registros == {}
+    assert len(provisionador_en_memoria.compensaciones) == 1
+
+    # Caso 2: provisionador devuelve usuario_id válido pero falla el save local -> compensa con usuario_id.
+    provisionador_en_memoria.compensaciones.clear()
+    save_original = Institucion.save
+
+    def _save_controlado(self, *args, **kwargs):
+        if kwargs.get("update_fields") == ["creada_por_id"]:
+            raise RuntimeError("Fallo de escritura local")
+        return save_original(self, *args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(Institucion, "save", _save_controlado)
+        with pytest.raises(RuntimeError, match="Fallo de escritura local"):
+            client.post("/api/v1/instituciones/", _payload_postulacion(), format="json")
+
+    assert Institucion.objects.count() == 0
+    assert provisionador_en_memoria.registros == {}
+    assert len(provisionador_en_memoria.compensaciones) == 1
+    assert provisionador_en_memoria.compensaciones[0]["usuario_id"] == 101
+
+
+def test_suspender_y_reactivar_orden_redis_y_compensacion_auth_revocaciones(
+    fake_redis,
+    monkeypatch,
+    eventos_publicados,
+):
+    client = APIClient()
+    inst = Institucion.objects.create(
+        nombre="Colegio Orden",
+        ruc="1790012345008",
+        direccion="Dir 8",
+        telefono="022888888",
+        correo="orden@colegio.ec",
+        responsable="Resp 8",
+        estado=Institucion.Estado.ACTIVA,
+    )
+    fake_redis.set(f"institucion:estado:{inst.pk}", "ACTIVA")
+    _auth(client, sub="1", rol="ADMIN_SISTEMA", step_up=True)
+
+    # Si Redis falla, no se publica auditoría EXITO ni auth.revocaciones y la fila sigue ACTIVA.
+    def _redis_boom(*_args, **_kwargs):
+        raise RuntimeError("Redis caído")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(fake_redis, "set", _redis_boom)
+        assert client.post(f"/api/v1/instituciones/{inst.pk}/suspender/", {"motivo": "Mora"}, format="json").status_code == 503
+    inst.refresh_from_db()
+    assert inst.estado == Institucion.Estado.ACTIVA
+    assert eventos_publicados == []
+
+    # Si falla solo auth.revocaciones tras el commit, compensa BD y Redis.
+    def _solo_falla_revocacion(cola: str, evento: dict) -> None:
+        if cola == "auth.revocaciones":
+            raise ConnectionError("Cola auth.revocaciones caída")
+        eventos_publicados.append((cola, evento))
+
+    monkeypatch.setattr("instituciones.eventos.publicar", _solo_falla_revocacion)
+    assert client.post(f"/api/v1/instituciones/{inst.pk}/suspender/", {"motivo": "Mora"}, format="json").status_code == 503
+    inst.refresh_from_db()
+    assert inst.estado == Institucion.Estado.ACTIVA
+    assert fake_redis.get(f"institucion:estado:{inst.pk}") == "ACTIVA"
+    assert not fake_redis.sismember("instituciones_suspendidas", str(inst.pk))
+    assert any(ev["detalle"].get("accion") == "SUSPENSION_REVERTIDA" for _, ev in eventos_publicados)
+
+    inst.estado = Institucion.Estado.SUSPENDIDA
+    inst.save(update_fields=["estado"])
+    fake_redis.set(f"institucion:estado:{inst.pk}", "SUSPENDIDA")
+    fake_redis.sadd("instituciones_suspendidas", str(inst.pk))
+    assert client.post(f"/api/v1/instituciones/{inst.pk}/reactivar/", {}, format="json").status_code == 503
+    inst.refresh_from_db()
+    assert inst.estado == Institucion.Estado.SUSPENDIDA
+    assert fake_redis.get(f"institucion:estado:{inst.pk}") == "SUSPENDIDA"
+    assert fake_redis.sismember("instituciones_suspendidas", str(inst.pk))
+    assert any(ev["detalle"].get("accion") == "REACTIVACION_REVERTIDA" for _, ev in eventos_publicados)
+
+
+def test_http_provisionador_exige_internal_service_token_fail_closed(monkeypatch):
+    from instituciones.services import (
+        HttpProvisionadorCuenta,
+        ProvisionadorNoDisponible,
+        get_provisionador_cuenta,
+        set_provisionador_cuenta,
+    )
+
+    with pytest.raises(ValueError, match="INTERNAL_SERVICE_TOKEN"):
+        HttpProvisionadorCuenta("http://ms-auth:8000", internal_token="   ")
+
+    set_provisionador_cuenta(None)
+    monkeypatch.setattr(settings, "MS_AUTH_URL", "http://ms-auth:8000")
+    monkeypatch.setattr(settings, "INTERNAL_SERVICE_TOKEN", "")
+    assert isinstance(get_provisionador_cuenta(), ProvisionadorNoDisponible)
+
+    client = APIClient()
+    resp = client.post("/api/v1/instituciones/", _payload_postulacion(), format="json")
+    assert resp.status_code == 503
+    assert Institucion.objects.count() == 0
+
+    monkeypatch.setattr(settings, "INTERNAL_SERVICE_TOKEN", "token-secreto-de-prueba")
+    assert isinstance(get_provisionador_cuenta(), HttpProvisionadorCuenta)
+
+
+def test_emitir_jwt_step_up_dura_300s_y_normal_900s():
+    import jwt
+
+    token_step_up, _ = emitir_jwt(rol="ADMIN_SISTEMA", step_up=True)
+    claims_step_up = jwt.decode(token_step_up, settings.JWT_PUBLIC_KEY, algorithms=["RS256"])
+    assert claims_step_up["exp"] - claims_step_up["iat"] == 300
+
+    token_normal, _ = emitir_jwt(rol="ADMIN_SISTEMA", step_up=False)
+    claims_normal = jwt.decode(token_normal, settings.JWT_PUBLIC_KEY, algorithms=["RS256"])
+    assert claims_normal["exp"] - claims_normal["iat"] == 900

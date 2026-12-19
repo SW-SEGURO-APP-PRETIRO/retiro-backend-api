@@ -63,6 +63,14 @@ class ProvisionadorCuentaPort(Protocol):
 
     def activar_postulante(self, *, institucion: Institucion) -> None: ...
 
+    def compensar_postulante(
+        self,
+        *,
+        institucion_id: int,
+        usuario_id: int | None = None,
+        correo: str | None = None,
+    ) -> None: ...
+
 
 class ProvisionadorNoDisponible:
     """Implementación fail-closed cuando ms-auth no está configurado."""
@@ -77,22 +85,35 @@ class ProvisionadorNoDisponible:
             "El provisionador de cuentas (ms-auth) no está configurado; no se puede activar la credencial del administrador escolar."
         )
 
+    def compensar_postulante(
+        self,
+        *,
+        institucion_id: int,
+        usuario_id: int | None = None,
+        correo: str | None = None,
+    ) -> None:
+        raise ProvisionadorCuentaError(
+            "El provisionador de cuentas (ms-auth) no está configurado; no se puede compensar la cuenta postulante."
+        )
+
 
 class HttpProvisionadorCuenta:
     """Adaptador HTTP hacia el endpoint interno de ms-auth para registrar y activar postulantes."""
 
     def __init__(self, base_url: str, *, timeout: float = 5.0, internal_token: str = "") -> None:
+        token_limpio = internal_token.strip()
+        if not token_limpio:
+            raise ValueError("INTERNAL_SERVICE_TOKEN es obligatorio para HttpProvisionadorCuenta.")
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
-        self._internal_token = internal_token
+        self._internal_token = token_limpio
 
     def _post_json(self, path: str, payload: dict) -> dict:
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
+            "X-Internal-Service-Token": self._internal_token,
         }
-        if self._internal_token:
-            headers["X-Internal-Service-Token"] = self._internal_token
         body = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(f"{self._base_url}{path}", data=body, headers=headers, method="POST")
         try:
@@ -139,6 +160,20 @@ class HttpProvisionadorCuenta:
         }
         self._post_json(f"/api/v1/auth/internos/postulantes/{institucion.pk}/activar/", payload)
 
+    def compensar_postulante(
+        self,
+        *,
+        institucion_id: int,
+        usuario_id: int | None = None,
+        correo: str | None = None,
+    ) -> None:
+        payload = {
+            "institucion_id": institucion_id,
+            "usuario_id": usuario_id,
+            "correo": correo,
+        }
+        self._post_json(f"/api/v1/auth/internos/postulantes/{institucion_id}/compensar/", payload)
+
 
 _provisionador_cuenta: ProvisionadorCuentaPort | None = None
 
@@ -147,11 +182,16 @@ def get_provisionador_cuenta() -> ProvisionadorCuentaPort:
     if _provisionador_cuenta is not None:
         return _provisionador_cuenta
     ms_auth_url = getattr(settings, "MS_AUTH_URL", "").strip().rstrip("/")
-    if ms_auth_url:
+    internal_token = getattr(settings, "INTERNAL_SERVICE_TOKEN", "").strip()
+    if ms_auth_url and internal_token:
         return HttpProvisionadorCuenta(
             ms_auth_url,
             timeout=float(getattr(settings, "MS_AUTH_TIMEOUT_SECONDS", 5.0)),
-            internal_token=getattr(settings, "INTERNAL_SERVICE_TOKEN", ""),
+            internal_token=internal_token,
+        )
+    if ms_auth_url and not internal_token:
+        logger.error(
+            "MS_AUTH_URL está definido pero INTERNAL_SERVICE_TOKEN está vacío; se deshabilita el provisionador (fail-closed)."
         )
     return ProvisionadorNoDisponible()
 
@@ -159,6 +199,56 @@ def get_provisionador_cuenta() -> ProvisionadorCuentaPort:
 def set_provisionador_cuenta(provisionador: ProvisionadorCuentaPort | None) -> None:
     global _provisionador_cuenta
     _provisionador_cuenta = provisionador
+
+
+def _compensar_postulante_seguro(
+    prov: ProvisionadorCuentaPort,
+    *,
+    institucion_id: int,
+    usuario_id: int | None = None,
+    correo: str | None = None,
+) -> None:
+    if isinstance(prov, ProvisionadorNoDisponible):
+        return
+    try:
+        prov.compensar_postulante(
+            institucion_id=institucion_id,
+            usuario_id=usuario_id,
+            correo=correo,
+        )
+    except Exception:  # noqa: BLE001
+        logger.error(
+            "No se pudo compensar la cuenta postulante en ms-auth para institucion_id=%s (usuario_id=%s).",
+            institucion_id,
+            usuario_id,
+            exc_info=True,
+        )
+
+
+def _restaurar_institucion_y_redis(
+    institucion_id: int,
+    *,
+    estado_anterior: str,
+    motivo_anterior: str,
+    resuelta_por_anterior: int | None,
+    resuelta_en_anterior,
+) -> None:
+    try:
+        with transaction.atomic():
+            actual = Institucion.objects.select_for_update().get(pk=institucion_id)
+            actual.estado = estado_anterior
+            actual.motivo_estado = motivo_anterior
+            actual.resuelta_por_id = resuelta_por_anterior
+            actual.resuelta_en = resuelta_en_anterior
+            actual.save(update_fields=["estado", "motivo_estado", "resuelta_por_id", "resuelta_en"])
+    except Exception:  # noqa: BLE001
+        logger.error(
+            "No se pudo compensar el estado en BD de la institución %s hacia %s.",
+            institucion_id,
+            estado_anterior,
+            exc_info=True,
+        )
+    sincronizar_estado_institucion_redis(institucion_id, estado_anterior, obligatorio=False)
 
 
 @sensitive_variables("datos", "admin_escolar", "contrasena")
@@ -183,6 +273,9 @@ def registrar_institucion(
         "contrasena_temporal": False,
     }
     prov = provisionador or get_provisionador_cuenta()
+    institucion_id_local: int | None = None
+    creador_id: int | None = None
+    registro_remoto_iniciado = False
 
     try:
         with transaction.atomic():
@@ -199,18 +292,37 @@ def registrar_institucion(
                 holgura_minutos=30,
                 creada_por_id=actor_id,
             )
+            institucion_id_local = institucion.pk
+            registro_remoto_iniciado = True
             creador_id = prov.registrar_postulante(
                 institucion=institucion,
                 admin_escolar=datos_admin_seguros,
             )
             if isinstance(creador_id, bool) or not isinstance(creador_id, int) or creador_id <= 0:
+                creador_id = None
                 raise ProvisionadorCuentaError(
                     "El provisionador no devolvió un identificador de usuario válido al registrar la postulación."
                 )
             institucion.creada_por_id = creador_id
             institucion.save(update_fields=["creada_por_id"])
     except IntegrityError as exc:
+        if registro_remoto_iniciado and institucion_id_local is not None:
+            _compensar_postulante_seguro(
+                prov,
+                institucion_id=institucion_id_local,
+                usuario_id=creador_id,
+                correo=datos_admin_seguros["correo"],
+            )
         raise ConflictoInstitucionError("Ya existe una institución registrada con ese RUC o correo.") from exc
+    except Exception:
+        if registro_remoto_iniciado and institucion_id_local is not None:
+            _compensar_postulante_seguro(
+                prov,
+                institucion_id=institucion_id_local,
+                usuario_id=creador_id,
+                correo=datos_admin_seguros["correo"],
+            )
+        raise
 
     sincronizar_estado_institucion_redis(institucion.pk, institucion.estado, obligatorio=False)
     publicar_evento_auditoria(
@@ -248,27 +360,71 @@ def aprobar_institucion(
             raise ProvisionadorCuentaError(
                 "La institución no tiene una cuenta de administrador postulante registrada para activar."
             )
+        if isinstance(prov, ProvisionadorNoDisponible):
+            raise ProvisionadorCuentaError(
+                "El provisionador de cuentas (ms-auth) no está configurado; no se puede activar la credencial del administrador escolar."
+            )
+
+        estado_anterior = bloqueada.estado
+        motivo_anterior = bloqueada.motivo_estado
+        resuelta_por_anterior = bloqueada.resuelta_por_id
+        resuelta_en_anterior = bloqueada.resuelta_en
+
         bloqueada.estado = Institucion.Estado.ACTIVA
         bloqueada.motivo_estado = ""
         bloqueada.resuelta_por_id = actor_id
         bloqueada.resuelta_en = timezone.now()
         bloqueada.save(update_fields=["estado", "motivo_estado", "resuelta_por_id", "resuelta_en"])
+        sincronizar_estado_institucion_redis(bloqueada.pk, bloqueada.estado, obligatorio=True)
+        try:
+            publicar_evento_auditoria(
+                institucion_id=bloqueada.pk,
+                categoria="TECNICA",
+                tipo="institucion.estado",
+                actor_id=actor_id,
+                ip_origen=ip_origen,
+                resultado="EXITO",
+                detalle={
+                    "institucion_id": bloqueada.pk,
+                    "estado": bloqueada.estado,
+                    "accion": "APROBADA",
+                },
+                obligatorio=True,
+            )
+        except Exception:
+            sincronizar_estado_institucion_redis(bloqueada.pk, estado_anterior, obligatorio=False)
+            raise
+
+    # Solo activar la credencial en ms-auth una vez confirmado el commit local.
+    try:
         prov.activar_postulante(institucion=bloqueada)
+    except Exception as exc:
+        _restaurar_institucion_y_redis(
+            bloqueada.pk,
+            estado_anterior=estado_anterior,
+            motivo_anterior=motivo_anterior,
+            resuelta_por_anterior=resuelta_por_anterior,
+            resuelta_en_anterior=resuelta_en_anterior,
+        )
         publicar_evento_auditoria(
             institucion_id=bloqueada.pk,
             categoria="TECNICA",
             tipo="institucion.estado",
             actor_id=actor_id,
             ip_origen=ip_origen,
-            resultado="EXITO",
+            resultado="FALLO",
             detalle={
                 "institucion_id": bloqueada.pk,
-                "estado": bloqueada.estado,
-                "accion": "APROBADA",
+                "estado": estado_anterior,
+                "accion": "APROBACION_REVERTIDA",
             },
-            obligatorio=True,
+            obligatorio=False,
         )
-        sincronizar_estado_institucion_redis(bloqueada.pk, bloqueada.estado, obligatorio=True)
+        if isinstance(exc, ProvisionadorCuentaError):
+            raise
+        raise ProvisionadorCuentaError(
+            "No se pudo activar la credencial del administrador escolar; se revirtió la aprobación."
+        ) from exc
 
     return bloqueada
 
@@ -288,27 +444,32 @@ def rechazar_institucion(
         bloqueada = Institucion.objects.select_for_update().get(pk=institucion.pk)
         if bloqueada.estado != Institucion.Estado.PENDIENTE:
             raise EstadoInstitucionInvalidoError("Solo se pueden rechazar instituciones en estado PENDIENTE.")
+        estado_anterior = bloqueada.estado
         bloqueada.estado = Institucion.Estado.RECHAZADA
         bloqueada.motivo_estado = motivo_limpio
         bloqueada.resuelta_por_id = actor_id
         bloqueada.resuelta_en = timezone.now()
         bloqueada.save(update_fields=["estado", "motivo_estado", "resuelta_por_id", "resuelta_en"])
-        publicar_evento_auditoria(
-            institucion_id=bloqueada.pk,
-            categoria="TECNICA",
-            tipo="institucion.estado",
-            actor_id=actor_id,
-            ip_origen=ip_origen,
-            resultado="EXITO",
-            detalle={
-                "institucion_id": bloqueada.pk,
-                "estado": bloqueada.estado,
-                "accion": "RECHAZADA",
-                "motivo": motivo_limpio,
-            },
-            obligatorio=True,
-        )
         sincronizar_estado_institucion_redis(bloqueada.pk, bloqueada.estado, obligatorio=True)
+        try:
+            publicar_evento_auditoria(
+                institucion_id=bloqueada.pk,
+                categoria="TECNICA",
+                tipo="institucion.estado",
+                actor_id=actor_id,
+                ip_origen=ip_origen,
+                resultado="EXITO",
+                detalle={
+                    "institucion_id": bloqueada.pk,
+                    "estado": bloqueada.estado,
+                    "accion": "RECHAZADA",
+                    "motivo": motivo_limpio,
+                },
+                obligatorio=True,
+            )
+        except Exception:
+            sincronizar_estado_institucion_redis(bloqueada.pk, estado_anterior, obligatorio=False)
+            raise
 
     return bloqueada
 
@@ -328,26 +489,39 @@ def suspender_institucion(
         bloqueada = Institucion.objects.select_for_update().get(pk=institucion.pk)
         if bloqueada.estado != Institucion.Estado.ACTIVA:
             raise EstadoInstitucionInvalidoError("Solo se pueden suspender instituciones en estado ACTIVA.")
+        estado_anterior = bloqueada.estado
+        motivo_anterior = bloqueada.motivo_estado
+        resuelta_por_anterior = bloqueada.resuelta_por_id
+        resuelta_en_anterior = bloqueada.resuelta_en
+
         bloqueada.estado = Institucion.Estado.SUSPENDIDA
         bloqueada.motivo_estado = motivo_limpio
         bloqueada.resuelta_por_id = actor_id
         bloqueada.resuelta_en = timezone.now()
         bloqueada.save(update_fields=["estado", "motivo_estado", "resuelta_por_id", "resuelta_en"])
-        publicar_evento_auditoria(
-            institucion_id=bloqueada.pk,
-            categoria="TECNICA",
-            tipo="institucion.estado",
-            actor_id=actor_id,
-            ip_origen=ip_origen,
-            resultado="EXITO",
-            detalle={
-                "institucion_id": bloqueada.pk,
-                "estado": bloqueada.estado,
-                "accion": "SUSPENDIDA",
-                "motivo": motivo_limpio,
-            },
-            obligatorio=True,
-        )
+        sincronizar_estado_institucion_redis(bloqueada.pk, bloqueada.estado, obligatorio=True)
+        try:
+            publicar_evento_auditoria(
+                institucion_id=bloqueada.pk,
+                categoria="TECNICA",
+                tipo="institucion.estado",
+                actor_id=actor_id,
+                ip_origen=ip_origen,
+                resultado="EXITO",
+                detalle={
+                    "institucion_id": bloqueada.pk,
+                    "estado": bloqueada.estado,
+                    "accion": "SUSPENDIDA",
+                    "motivo": motivo_limpio,
+                },
+                obligatorio=True,
+            )
+        except Exception:
+            sincronizar_estado_institucion_redis(bloqueada.pk, estado_anterior, obligatorio=False)
+            raise
+
+    # Emitir auth.revocaciones solo tras confirmar el commit local y Redis.
+    try:
         publicar_senal_revocacion_institucion(
             institucion_id=bloqueada.pk,
             estado=bloqueada.estado,
@@ -356,7 +530,30 @@ def suspender_institucion(
             motivo=motivo_limpio,
             ip_origen=ip_origen,
         )
-        sincronizar_estado_institucion_redis(bloqueada.pk, bloqueada.estado, obligatorio=True)
+    except Exception:
+        _restaurar_institucion_y_redis(
+            bloqueada.pk,
+            estado_anterior=estado_anterior,
+            motivo_anterior=motivo_anterior,
+            resuelta_por_anterior=resuelta_por_anterior,
+            resuelta_en_anterior=resuelta_en_anterior,
+        )
+        publicar_evento_auditoria(
+            institucion_id=bloqueada.pk,
+            categoria="TECNICA",
+            tipo="institucion.estado",
+            actor_id=actor_id,
+            ip_origen=ip_origen,
+            resultado="FALLO",
+            detalle={
+                "institucion_id": bloqueada.pk,
+                "estado": estado_anterior,
+                "accion": "SUSPENSION_REVERTIDA",
+                "motivo": motivo_limpio,
+            },
+            obligatorio=False,
+        )
+        raise
 
     return bloqueada
 
@@ -371,25 +568,38 @@ def reactivar_institucion(
         bloqueada = Institucion.objects.select_for_update().get(pk=institucion.pk)
         if bloqueada.estado != Institucion.Estado.SUSPENDIDA:
             raise EstadoInstitucionInvalidoError("Solo se pueden reactivar instituciones en estado SUSPENDIDA.")
+        estado_anterior = bloqueada.estado
+        motivo_anterior = bloqueada.motivo_estado
+        resuelta_por_anterior = bloqueada.resuelta_por_id
+        resuelta_en_anterior = bloqueada.resuelta_en
+
         bloqueada.estado = Institucion.Estado.ACTIVA
         bloqueada.motivo_estado = ""
         bloqueada.resuelta_por_id = actor_id
         bloqueada.resuelta_en = timezone.now()
         bloqueada.save(update_fields=["estado", "motivo_estado", "resuelta_por_id", "resuelta_en"])
-        publicar_evento_auditoria(
-            institucion_id=bloqueada.pk,
-            categoria="TECNICA",
-            tipo="institucion.estado",
-            actor_id=actor_id,
-            ip_origen=ip_origen,
-            resultado="EXITO",
-            detalle={
-                "institucion_id": bloqueada.pk,
-                "estado": bloqueada.estado,
-                "accion": "REACTIVADA",
-            },
-            obligatorio=True,
-        )
+        sincronizar_estado_institucion_redis(bloqueada.pk, bloqueada.estado, obligatorio=True)
+        try:
+            publicar_evento_auditoria(
+                institucion_id=bloqueada.pk,
+                categoria="TECNICA",
+                tipo="institucion.estado",
+                actor_id=actor_id,
+                ip_origen=ip_origen,
+                resultado="EXITO",
+                detalle={
+                    "institucion_id": bloqueada.pk,
+                    "estado": bloqueada.estado,
+                    "accion": "REACTIVADA",
+                },
+                obligatorio=True,
+            )
+        except Exception:
+            sincronizar_estado_institucion_redis(bloqueada.pk, estado_anterior, obligatorio=False)
+            raise
+
+    # Emitir auth.revocaciones solo tras confirmar el commit local y Redis.
+    try:
         publicar_senal_revocacion_institucion(
             institucion_id=bloqueada.pk,
             estado=bloqueada.estado,
@@ -397,7 +607,29 @@ def reactivar_institucion(
             actor_id=actor_id,
             ip_origen=ip_origen,
         )
-        sincronizar_estado_institucion_redis(bloqueada.pk, bloqueada.estado, obligatorio=True)
+    except Exception:
+        _restaurar_institucion_y_redis(
+            bloqueada.pk,
+            estado_anterior=estado_anterior,
+            motivo_anterior=motivo_anterior,
+            resuelta_por_anterior=resuelta_por_anterior,
+            resuelta_en_anterior=resuelta_en_anterior,
+        )
+        publicar_evento_auditoria(
+            institucion_id=bloqueada.pk,
+            categoria="TECNICA",
+            tipo="institucion.estado",
+            actor_id=actor_id,
+            ip_origen=ip_origen,
+            resultado="FALLO",
+            detalle={
+                "institucion_id": bloqueada.pk,
+                "estado": estado_anterior,
+                "accion": "REACTIVACION_REVERTIDA",
+            },
+            obligatorio=False,
+        )
+        raise
 
     return bloqueada
 

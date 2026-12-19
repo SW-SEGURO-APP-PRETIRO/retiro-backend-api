@@ -181,6 +181,9 @@ def actualizar_estudiante(
 
     inactivando = datos.get("estado") == Estudiante.Estado.INACTIVO
     clave_foto_a_borrar = estudiante.foto_key if inactivando and estudiante.foto_key else None
+    storage = get_object_storage() if clave_foto_a_borrar else None
+    respaldo_cifrado = storage.obtener(clave_foto_a_borrar) if storage and clave_foto_a_borrar else None
+    borrado_en_storage = False
 
     try:
         with transaction.atomic():
@@ -189,6 +192,9 @@ def actualizar_estudiante(
             if inactivando:
                 estudiante.foto_key = None
             estudiante.save()
+            if clave_foto_a_borrar and storage is not None:
+                storage.eliminar(clave_foto_a_borrar)
+                borrado_en_storage = True
             if inactivando:
                 publicar_evento_auditoria(
                     institucion_id=estudiante.institucion_id,
@@ -204,10 +210,36 @@ def actualizar_estudiante(
                     },
                     obligatorio=True,
                 )
-            if clave_foto_a_borrar:
-                get_object_storage().eliminar(clave_foto_a_borrar)
     except IntegrityError as exc:
+        if inactivando and clave_foto_a_borrar:
+            estudiante.foto_key = clave_foto_a_borrar
+        if borrado_en_storage and storage is not None and clave_foto_a_borrar and respaldo_cifrado is not None:
+            try:
+                storage.guardar(clave_foto_a_borrar, respaldo_cifrado)
+            except Exception:  # noqa: BLE001
+                logger.error(
+                    "No se pudo restaurar la foto key=%s tras revertir inactivación del estudiante=%s (institucion=%s).",
+                    clave_foto_a_borrar,
+                    estudiante.pk,
+                    estudiante.institucion_id,
+                    exc_info=True,
+                )
         raise ConflictoEstudianteError("Ya existe otro estudiante con esa cédula en la institución.") from exc
+    except Exception:
+        if inactivando and clave_foto_a_borrar:
+            estudiante.foto_key = clave_foto_a_borrar
+        if borrado_en_storage and storage is not None and clave_foto_a_borrar and respaldo_cifrado is not None:
+            try:
+                storage.guardar(clave_foto_a_borrar, respaldo_cifrado)
+            except Exception:  # noqa: BLE001
+                logger.error(
+                    "No se pudo restaurar la foto key=%s tras revertir inactivación del estudiante=%s (institucion=%s).",
+                    clave_foto_a_borrar,
+                    estudiante.pk,
+                    estudiante.institucion_id,
+                    exc_info=True,
+                )
+        raise
 
     if not inactivando:
         publicar_evento_auditoria(
@@ -311,20 +343,39 @@ def eliminar_foto_estudiante(
     if not estudiante.foto_key:
         raise NoEncontradoError("El estudiante no tiene fotografía registrada.")
     clave_anterior = estudiante.foto_key
-    with transaction.atomic():
-        estudiante.foto_key = None
-        estudiante.save(update_fields=["foto_key"])
-        publicar_evento_auditoria(
-            institucion_id=estudiante.institucion_id,
-            categoria="OPERATIVA",
-            tipo="estudiante.foto_eliminada",
-            actor_id=actor_id,
-            ip_origen=ip_origen,
-            resultado="EXITO",
-            detalle={"estudiante_id": estudiante.pk},
-            obligatorio=True,
-        )
-        get_object_storage().eliminar(clave_anterior)
+    storage = get_object_storage()
+    respaldo_cifrado = storage.obtener(clave_anterior)
+    borrado_en_storage = False
+    try:
+        with transaction.atomic():
+            estudiante.foto_key = None
+            estudiante.save(update_fields=["foto_key"])
+            storage.eliminar(clave_anterior)
+            borrado_en_storage = True
+            publicar_evento_auditoria(
+                institucion_id=estudiante.institucion_id,
+                categoria="OPERATIVA",
+                tipo="estudiante.foto_eliminada",
+                actor_id=actor_id,
+                ip_origen=ip_origen,
+                resultado="EXITO",
+                detalle={"estudiante_id": estudiante.pk},
+                obligatorio=True,
+            )
+    except Exception:
+        estudiante.foto_key = clave_anterior
+        if borrado_en_storage:
+            try:
+                storage.guardar(clave_anterior, respaldo_cifrado)
+            except Exception:  # noqa: BLE001
+                logger.error(
+                    "No se pudo restaurar la foto key=%s tras revertir eliminación del estudiante=%s (institucion=%s).",
+                    clave_anterior,
+                    estudiante.pk,
+                    estudiante.institucion_id,
+                    exc_info=True,
+                )
+        raise
 
 
 def crear_relacion_padre_estudiante(

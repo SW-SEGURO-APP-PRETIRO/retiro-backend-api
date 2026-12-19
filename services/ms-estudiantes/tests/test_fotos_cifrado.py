@@ -159,7 +159,7 @@ def test_endpoints_foto_documento_cifrado_fernet_strip_exif_y_control_acceso(fak
     _auth(client, sub="20", rol="ADMIN_ESCOLAR", institucion_id=2)
     assert client.get(f"/api/v1/estudiantes/{est.pk}/foto-documento/").status_code == 404
 
-    _auth(client, sub="1", rol="ADMIN_SISTEMA")
+    _auth(client, sub="1", rol="ADMIN_SISTEMA", institucion_id=None)
     assert client.get(f"/api/v1/estudiantes/{est.pk}/foto-documento/").status_code == 403
 
     # Reemplazar foto por PNG borra el objeto anterior en storage
@@ -304,3 +304,91 @@ def test_reemplazo_foto_reintenta_y_revierte_registrando_huerfana_si_borrado_fal
     assert est.foto_key == clave_2
     assert list(fake_storage.objetos.keys()) == [clave_2]
     assert clave_2 in caplog.text
+
+
+def test_fallo_minio_al_eliminar_o_inactivar_no_emite_evento_exito(fake_storage, eventos_publicados):
+    client = APIClient()
+    _auth(client, sub="10", rol="ADMIN_ESCOLAR", institucion_id=1, step_up=True)
+    est = Estudiante.objects.create(
+        institucion_id=1,
+        cedula="1710034065",
+        nombres="Lucía",
+        apellidos="Paredes",
+        fecha_nacimiento=date(2016, 4, 15),
+        curso_id=1,
+    )
+    clave = client.put(
+        f"/api/v1/estudiantes/{est.pk}/foto-documento/",
+        {"foto": SimpleUploadedFile("doc.png", generar_png_bytes(250, 250), content_type="image/png")},
+        format="multipart",
+    ).json()["foto_key"]
+    eventos_publicados.clear()
+
+    def _fallo_eliminar(_key: str) -> None:
+        raise ObjectStorageError("MinIO indisponible")
+
+    fake_storage.eliminar = _fallo_eliminar
+
+    resp_del = client.delete(f"/api/v1/estudiantes/{est.pk}/foto-documento/")
+    assert resp_del.status_code == 503
+    est.refresh_from_db()
+    assert est.foto_key == clave
+    assert clave in fake_storage.objetos
+    assert not any(ev["tipo"] == "estudiante.foto_eliminada" for _, ev in eventos_publicados)
+
+    resp_inact = client.patch(f"/api/v1/estudiantes/{est.pk}/", {"estado": "INACTIVO"}, format="json")
+    assert resp_inact.status_code == 503
+    est.refresh_from_db()
+    assert est.estado == Estudiante.Estado.ACTIVO
+    assert est.foto_key == clave
+    assert clave in fake_storage.objetos
+    assert not any(ev["tipo"] == "estudiante.inactivado" for _, ev in eventos_publicados)
+
+
+def test_fallo_rabbitmq_tras_borrar_foto_restaura_objeto_y_revierte_bd(fake_storage, monkeypatch):
+    client = APIClient()
+    _auth(client, sub="10", rol="ADMIN_ESCOLAR", institucion_id=1, step_up=True)
+    est = Estudiante.objects.create(
+        institucion_id=1,
+        cedula="1710034065",
+        nombres="Mateo",
+        apellidos="Ríos",
+        fecha_nacimiento=date(2016, 4, 15),
+        curso_id=1,
+    )
+    clave = client.put(
+        f"/api/v1/estudiantes/{est.pk}/foto-documento/",
+        {"foto": SimpleUploadedFile("doc.png", generar_png_bytes(250, 250), content_type="image/png")},
+        format="multipart",
+    ).json()["foto_key"]
+    blob_original = fake_storage.objetos[clave]
+
+    def _boom(*_args, **_kwargs):
+        raise ConnectionError("RabbitMQ caído")
+
+    monkeypatch.setattr("estudiantes.eventos.publicar", _boom)
+
+    resp_del = client.delete(f"/api/v1/estudiantes/{est.pk}/foto-documento/")
+    assert resp_del.status_code == 503
+    est.refresh_from_db()
+    assert est.foto_key == clave
+    assert fake_storage.objetos.get(clave) == blob_original
+
+    resp_inact = client.patch(f"/api/v1/estudiantes/{est.pk}/", {"estado": "INACTIVO"}, format="json")
+    assert resp_inact.status_code == 503
+    est.refresh_from_db()
+    assert est.estado == Estudiante.Estado.ACTIVO
+    assert est.foto_key == clave
+    assert fake_storage.objetos.get(clave) == blob_original
+
+
+def test_emitir_jwt_step_up_dura_300s_y_normal_900s():
+    import jwt
+
+    token_step_up, _ = emitir_jwt(sub="10", rol="ADMIN_ESCOLAR", institucion_id=1, step_up=True)
+    claims_step_up = jwt.decode(token_step_up, settings.JWT_PUBLIC_KEY, algorithms=["RS256"])
+    assert claims_step_up["exp"] - claims_step_up["iat"] == 300
+
+    token_normal, _ = emitir_jwt(sub="10", rol="ADMIN_ESCOLAR", institucion_id=1, step_up=False)
+    claims_normal = jwt.decode(token_normal, settings.JWT_PUBLIC_KEY, algorithms=["RS256"])
+    assert claims_normal["exp"] - claims_normal["iat"] == 900
