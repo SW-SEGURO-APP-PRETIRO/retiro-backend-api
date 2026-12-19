@@ -1,0 +1,27 @@
+# Overlay opcional de depuración local (NO se carga por defecto).
+# Uso: docker compose -f docker-compose.yml -f docker-compose.local-tools.yml up -d
+networks:
+  local_debug:
+    driver: bridge
+
+services:
+  sqlserver:
+    networks:
+      - backend_internal
+      - local_debug
+    ports:
+      - "127.0.0.1:${DB_HOST_PORT:-1433}:1433"
+
+  rabbitmq:
+    networks:
+      - backend_internal
+      - local_debug
+    ports:
+      - "127.0.0.1:15672:15672"
+
+  minio:
+    networks:
+      - backend_internal
+      - local_debug
+    ports:
+      - "127.0.0.1:9001:9001"

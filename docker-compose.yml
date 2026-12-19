@@ -7,6 +7,10 @@ x-django-healthcheck: &django-healthcheck
 
 x-django-service-base: &django-service-base
   restart: unless-stopped
+  networks:
+    - backend_internal
+  secrets:
+    - jwt_public_key
   depends_on:
     sql-init:
       condition: service_completed_successfully
@@ -18,6 +22,10 @@ x-django-service-base: &django-service-base
 
 x-django-worker-base: &django-worker-base
   restart: unless-stopped
+  networks:
+    - backend_internal
+  secrets:
+    - jwt_public_key
   depends_on:
     sql-init:
       condition: service_completed_successfully
@@ -26,15 +34,32 @@ x-django-worker-base: &django-worker-base
     rabbitmq:
       condition: service_healthy
 
+networks:
+  edge:
+    driver: bridge
+  backend_internal:
+    driver: bridge
+    internal: true
+
+secrets:
+  jwt_public_key:
+    file: ${JWT_PUBLIC_KEY_FILE:?Set JWT_PUBLIC_KEY_FILE in .env}
+  jwt_private_key:
+    file: ${JWT_PRIVATE_KEY_FILE:?Set JWT_PRIVATE_KEY_FILE in .env}
+  hmac_autorizaciones_key:
+    file: ${HMAC_AUTORIZACIONES_KEY_FILE:?Set HMAC_AUTORIZACIONES_KEY_FILE in .env}
+  fernet_key:
+    file: ${FERNET_KEY_FILE:?Set FERNET_KEY_FILE in .env}
+
 services:
   sqlserver:
     image: mcr.microsoft.com/mssql/server:2022-latest
+    networks:
+      - backend_internal
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env}
       MSSQL_PID: Developer
-    ports:
-      - "127.0.0.1:${DB_HOST_PORT:-1433}:1433"
     volumes:
       - sqlserver_data:/var/opt/mssql
     healthcheck:
@@ -47,6 +72,8 @@ services:
 
   sql-init:
     image: mcr.microsoft.com/mssql/server:2022-latest
+    networks:
+      - backend_internal
     entrypoint: ["/bin/sh", "/sql-init/run-init.sh"]
     environment:
       DB_HOST: sqlserver
@@ -70,8 +97,15 @@ services:
 
   redis:
     image: redis:7-alpine
+    networks:
+      - backend_internal
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+    volumes:
+      - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -79,12 +113,13 @@ services:
 
   rabbitmq:
     image: rabbitmq:3-management
+    networks:
+      - backend_internal
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:?Set RABBITMQ_DEFAULT_USER in .env}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:?Set RABBITMQ_DEFAULT_PASS in .env}
-    ports:
-      - "127.0.0.1:5672:5672"
-      - "127.0.0.1:15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
@@ -94,19 +129,21 @@ services:
 
   minio:
     image: minio/minio:latest
+    networks:
+      - backend_internal
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in .env}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
-    ports:
-      - "127.0.0.1:9000:9000"
-      - "127.0.0.1:9001:9001"
     volumes:
       - minio_data:/data
     restart: unless-stopped
 
   gateway:
     image: caddy:2-alpine
+    networks:
+      - edge
+      - backend_internal
     ports:
       - "127.0.0.1:${GATEWAY_HOST_PORT:-8443}:443"
     volumes:
@@ -118,9 +155,13 @@ services:
   # y `daphne -b 0.0.0.0 -p 8000 config.asgi:application` en `ms-notificaciones` y `ms-chat`)
   # y sus workers de RabbitMQ (`<<: *django-worker-base`: `consumir_auditoria`,
   # `consumir_notificaciones`, `consumir_alertas`) una vez que el servicio exista en `main`.
-  # Consulta los patrones y variables DB_*_PASSWORD en `sql-init/README.md`.
+  # Consulta los patrones, variables y montaje de secretos en `sql-init/README.md`.
+  # Para exponer herramientas de depuración solo en loopback local, usa el overlay opcional:
+  # docker compose -f docker-compose.yml -f docker-compose.local-tools.yml up -d
 
 volumes:
   sqlserver_data:
+  redis_data:
+  rabbitmq_data:
   minio_data:
   caddy_data:

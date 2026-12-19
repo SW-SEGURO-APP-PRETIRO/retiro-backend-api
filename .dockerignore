@@ -13,3 +13,7 @@ docker-compose.override.yml
 artifacts
 node_modules
 *.log
+shared/keys
+secrets
+*.pem
+*.key

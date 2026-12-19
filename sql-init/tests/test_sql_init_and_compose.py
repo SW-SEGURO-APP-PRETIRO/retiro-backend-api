@@ -392,3 +392,226 @@ def test_docker_compose_config_valido_con_env_example_y_fail_closed_sin_claves(t
     )
     assert res_missing.returncode != 0
     assert "DB_AUTH_PASSWORD" in res_missing.stderr
+
+
+def _clean_compose_env() -> dict[str, str]:
+    prefixes = ("MSSQL_SA_PASSWORD", "DB_", "REDIS_", "RABBITMQ_", "MINIO_", "JWT_", "HMAC_", "FERNET_")
+    return {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(prefixes)
+    }
+
+
+def test_compose_redes_internas_sin_puertos_redis_auth_y_secretos(tmp_path):
+    clean_env = _clean_compose_env()
+    res = subprocess.run(
+        ["docker", "compose", "--env-file", str(ENV_EXAMPLE_PATH), "config"],
+        cwd=REPO_ROOT,
+        env=clean_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    parsed = yaml.safe_load(res.stdout)
+
+    networks = parsed["networks"]
+    assert networks["backend_internal"]["internal"] is True
+    assert not networks["edge"].get("internal", False)
+
+    services = parsed["services"]
+    for internal_svc in ("sqlserver", "sql-init", "redis", "rabbitmq", "minio"):
+        svc = services[internal_svc]
+        assert set(svc["networks"].keys()) == {"backend_internal"}, (
+            f"{internal_svc} debe pertenecer únicamente a backend_internal"
+        )
+        assert not svc.get("ports"), f"{internal_svc} no debe publicar puertos en docker-compose.yml"
+
+    gateway = services["gateway"]
+    assert set(gateway["networks"].keys()) == {"edge", "backend_internal"}
+    assert len(gateway["ports"]) == 1
+    assert gateway["ports"][0]["host_ip"] == "127.0.0.1"
+
+    redis_svc = services["redis"]
+    redis_cmd = " ".join(redis_svc["command"])
+    assert "--requirepass" in redis_cmd
+    assert "REDIS_PASSWORD" in redis_svc["environment"]
+    redis_hc = " ".join(redis_svc["healthcheck"]["test"])
+    assert "REDISCLI_AUTH=" in redis_hc
+
+    assert "redis_data" in parsed["volumes"]
+    assert "rabbitmq_data" in parsed["volumes"]
+
+    raw_compose = yaml.safe_load(COMPOSE_PATH.read_text(encoding="utf-8"))
+    for secret_name in ("jwt_public_key", "jwt_private_key", "hmac_autorizaciones_key", "fernet_key"):
+        assert secret_name in raw_compose["secrets"], f"Falta secreto top-level {secret_name}"
+    for anchor_name in ("x-django-service-base", "x-django-worker-base"):
+        assert raw_compose[anchor_name]["networks"] == ["backend_internal"]
+        assert raw_compose[anchor_name]["secrets"] == ["jwt_public_key"]
+
+    # Verifica un Compose efímero que herede *django-service-base con secretos adicionales.
+    merged = tmp_path / "docker-compose.merged.yml"
+    compose_lines = COMPOSE_PATH.read_text(encoding="utf-8").splitlines()
+    insert_idx = next(i for i, line in enumerate(compose_lines) if line.startswith("volumes:"))
+    compose_lines[insert_idx:insert_idx] = [
+        "  ejemplo-cuidadores:",
+        "    <<: *django-service-base",
+        "    image: python:3.12-slim",
+        "    secrets:",
+        "      - jwt_public_key",
+        "      - fernet_key",
+        "      - hmac_autorizaciones_key",
+    ]
+    merged.write_text("\n".join(compose_lines) + "\n", encoding="utf-8")
+    res_merged = subprocess.run(
+        [
+            "docker",
+            "compose",
+            "--project-directory",
+            str(REPO_ROOT),
+            "-f",
+            str(merged),
+            "--env-file",
+            str(ENV_EXAMPLE_PATH),
+            "config",
+        ],
+        cwd=REPO_ROOT,
+        env=clean_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_merged.returncode == 0, res_merged.stderr
+    parsed_merged = yaml.safe_load(res_merged.stdout)
+    for secret_name in ("jwt_public_key", "fernet_key", "hmac_autorizaciones_key"):
+        assert secret_name in parsed_merged["secrets"], f"Falta secreto resuelto {secret_name}"
+    svc_ej = parsed_merged["services"]["ejemplo-cuidadores"]
+    assert set(svc_ej["networks"].keys()) == {"backend_internal"}
+    assert [s["source"] for s in svc_ej["secrets"]] == [
+        "jwt_public_key",
+        "fernet_key",
+        "hmac_autorizaciones_key",
+    ]
+
+
+@pytest.mark.parametrize("missing_var", ["REDIS_PASSWORD", "JWT_PUBLIC_KEY_FILE"])
+def test_compose_fail_closed_sin_redis_password_o_llaves(tmp_path, missing_var):
+    clean_env = _clean_compose_env()
+    env_file = tmp_path / f".env.no-{missing_var}"
+    lines = [
+        line
+        for line in ENV_EXAMPLE_PATH.read_text(encoding="utf-8").splitlines()
+        if not line.startswith(f"{missing_var}=")
+    ]
+    env_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    res = subprocess.run(
+        ["docker", "compose", "--env-file", str(env_file), "config"],
+        cwd=REPO_ROOT,
+        env=clean_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode != 0
+    assert missing_var in res.stderr
+
+
+def test_compose_local_tools_overlay_solo_expone_loopback():
+    clean_env = _clean_compose_env()
+    res = subprocess.run(
+        [
+            "docker",
+            "compose",
+            "-f",
+            "docker-compose.yml",
+            "-f",
+            "docker-compose.local-tools.yml",
+            "--env-file",
+            str(ENV_EXAMPLE_PATH),
+            "config",
+        ],
+        cwd=REPO_ROOT,
+        env=clean_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    parsed = yaml.safe_load(res.stdout)
+    for svc_name in ("sqlserver", "rabbitmq", "minio", "gateway"):
+        ports = parsed["services"][svc_name].get("ports", [])
+        assert ports, f"{svc_name} debe exponer puerto en local-tools overlay"
+        for port_cfg in ports:
+            assert port_cfg["host_ip"] == "127.0.0.1", (
+                f"Puerto de {svc_name} debe quedar en loopback 127.0.0.1: {port_cfg!r}"
+            )
+
+
+def test_dockerignore_excluye_llaves_y_secretos():
+    entries = {
+        line.strip()
+        for line in (REPO_ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    }
+    assert {"shared/keys", "secrets", "*.pem", "*.key"}.issubset(entries)
+
+
+def test_generar_secretos_locales_genera_llaves_validas_sin_imprimir_secretos(tmp_path):
+    import jwt
+    from cryptography.fernet import Fernet
+
+    script = REPO_ROOT / "scripts" / "generar_secretos_locales.py"
+    target_dir = tmp_path / "keys"
+
+    res = subprocess.run(
+        [os.sys.executable, str(script), "--dir", str(target_dir)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+
+    private_pem = (target_dir / "jwt_private.pem").read_bytes()
+    public_pem = (target_dir / "jwt_public.pem").read_bytes()
+    fernet_key = (target_dir / "fernet.key").read_bytes().strip()
+    hmac_key = (target_dir / "hmac_autorizaciones.key").read_bytes().strip()
+
+    assert len(hmac_key) >= 32
+    assert b"BEGIN PRIVATE KEY" in private_pem
+    assert b"BEGIN PUBLIC KEY" in public_pem
+
+    # Ningún valor secreto debe aparecer en stdout ni stderr.
+    combined = res.stdout + "\n" + res.stderr
+    assert private_pem.decode("utf-8") not in combined
+    assert fernet_key.decode("utf-8") not in combined
+    assert hmac_key.decode("utf-8") not in combined
+
+    # Par RSA válido para RS256.
+    token = jwt.encode({"sub": "1", "rol": "ADMIN_SISTEMA"}, private_pem, algorithm="RS256")
+    decoded = jwt.decode(token, public_pem, algorithms=["RS256"])
+    assert decoded["sub"] == "1"
+
+    # Llave Fernet válida para cifrar/descifrar.
+    cipher = Fernet(fernet_key)
+    assert cipher.decrypt(cipher.encrypt(b"evidencia")) == b"evidencia"
+
+    # Sin --force no sobrescribe archivos existentes.
+    res_exists = subprocess.run(
+        [os.sys.executable, str(script), "--dir", str(target_dir)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_exists.returncode != 0
+
+
+def test_sql_init_readme_usa_runserver_y_variables_django_obligatorias():
+    readme = README_PATH.read_text(encoding="utf-8")
+    assert "gunicorn" not in readme
+    assert "python manage.py runserver 0.0.0.0:8000" in readme
+    assert "DJANGO_SECRET_KEY" in readme
+    assert "JWT_PUBLIC_KEY_PATH: /run/secrets/jwt_public_key" in readme
+    assert "REDIS_PASSWORD" in readme
+
