@@ -5,10 +5,16 @@ x-django-healthcheck: &django-healthcheck
   retries: 5
   start_period: 20s
 
+x-django-env-base: &django-env-base
+  JWT_PUBLIC_KEY_PATH: /run/secrets/jwt_public_key
+  REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}@redis:6379/0
+  RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:?Set RABBITMQ_DEFAULT_USER in .env}:${RABBITMQ_DEFAULT_PASS:?Set RABBITMQ_DEFAULT_PASS in .env}@rabbitmq:5672/
+
 x-django-service-base: &django-service-base
   restart: unless-stopped
   networks:
     - backend_internal
+  environment: *django-env-base
   secrets:
     - jwt_public_key
   depends_on:
@@ -24,6 +30,7 @@ x-django-worker-base: &django-worker-base
   restart: unless-stopped
   networks:
     - backend_internal
+  environment: *django-env-base
   secrets:
     - jwt_public_key
   depends_on:
@@ -99,7 +106,16 @@ services:
     image: redis:7-alpine
     networks:
       - backend_internal
-    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    command:
+      - sh
+      - -eu
+      - -c
+      - |
+        umask 077
+        conf="$${REDIS_CONF_PATH:-/tmp/redis.conf}"
+        escaped_pass=$$(printf '%s' "$$REDIS_PASSWORD" | sed 's/\\/\\\\/g; s/"/\\"/g')
+        printf 'dir /data\nappendonly yes\nrequirepass "%s"\n' "$$escaped_pass" > "$$conf"
+        exec redis-server "$$conf"
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
     volumes:
@@ -135,9 +151,39 @@ services:
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in .env}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
+      MINIO_REGION_NAME: ${MINIO_REGION:-us-east-1}
     volumes:
       - minio_data:/data
     restart: unless-stopped
+
+  minio-init:
+    image: minio/mc:latest
+    networks:
+      - backend_internal
+    entrypoint:
+      - /bin/sh
+      - -eu
+      - -c
+      - |
+        i=0
+        until mc ready local >/dev/null 2>&1; do
+          i=$$((i + 1))
+          if [ "$$i" -ge 30 ]; then
+            echo "minio-init: MinIO no respondió a tiempo" >&2
+            exit 1
+          fi
+          sleep 2
+        done
+        mc mb --ignore-existing --region "$$MINIO_REGION" "local/$$MINIO_BUCKET_DOCUMENTOS"
+        mc mb --ignore-existing --region "$$MINIO_REGION" "local/$$MINIO_BUCKET_EVIDENCIAS"
+    environment:
+      MC_HOST_local: http://${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in .env}:${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}@minio:9000
+      MINIO_REGION: ${MINIO_REGION:-us-east-1}
+      MINIO_BUCKET_DOCUMENTOS: ${MINIO_BUCKET_DOCUMENTOS:?Set MINIO_BUCKET_DOCUMENTOS in .env}
+      MINIO_BUCKET_EVIDENCIAS: ${MINIO_BUCKET_EVIDENCIAS:?Set MINIO_BUCKET_EVIDENCIAS in .env}
+    depends_on:
+      - minio
+    restart: "no"
 
   gateway:
     image: caddy:2-alpine

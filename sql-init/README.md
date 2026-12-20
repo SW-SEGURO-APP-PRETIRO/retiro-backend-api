@@ -23,8 +23,8 @@ Cada login:
 
 ## Aislamiento de red y montaje de secretos (`BE-5.2`)
 
-- **Redes:** `sqlserver`, `sql-init`, `redis`, `rabbitmq`, `minio` y los microservicios residen únicamente en `backend_internal` (`internal: true`), sin puertos publicados al host. Solo `gateway` pertenece también a `edge` y expone `127.0.0.1:${GATEWAY_HOST_PORT:-8443}:443`.
-- **Herramientas locales opcionales:** si necesitas abrir SSMS/DBeaver o las consolas web de RabbitMQ/MinIO en tu máquina, levanta con el overlay opt-in (vinculado solo a `127.0.0.1`):
+- **Redes:** `sqlserver`, `sql-init`, `redis`, `rabbitmq`, `minio`, `minio-init` y los microservicios residen únicamente en `backend_internal` (`internal: true`), sin puertos publicados al host. Solo `gateway` pertenece también a `edge` y expone `127.0.0.1:${GATEWAY_HOST_PORT:-8443}:443`.
+- **Herramientas locales opcionales:** si necesitas abrir SSMS/DBeaver o las consolas web de RabbitMQ/MinIO en tu máquina, levanta con el overlay opt-in (vinculado solo a `127.0.0.1`; puertos parametrizables mediante `DB_HOST_PORT`, `RABBITMQ_MGMT_HOST_PORT` y `MINIO_CONSOLE_HOST_PORT` en `.env`):
 
   ```bash
   docker compose -f docker-compose.yml -f docker-compose.local-tools.yml up -d
@@ -32,18 +32,18 @@ Cada login:
 
 - **Secretos criptográficos fuera del repo y de las bases:** las llaves se generan en una ruta ignorada por Git y `.dockerignore` (`./shared/keys/` por defecto o un directorio externo fuera del repositorio) y se montan con Docker Compose `secrets:` bajo `/run/secrets/<nombre>`:
 
-  | Secreto Compose | Ruta montada | Servicios autorizados |
-  |---|---|---|
-  | `jwt_public_key` | `/run/secrets/jwt_public_key` | Todos los microservicios y workers (heredado por `*django-service-base` y `*django-worker-base`) |
-  | `jwt_private_key` | `/run/secrets/jwt_private_key` | Solo `ms-auth` |
-  | `fernet_key` | `/run/secrets/fernet_key` | Solo servicios que cifran documentos/evidencias (`ms-estudiantes`, `ms-cuidadores`, `ms-retiros`) |
-  | `hmac_autorizaciones_key` | `/run/secrets/hmac_autorizaciones_key` | Solo `ms-cuidadores` (y verificador acordado si aplica) |
+  | Secreto Compose | Variable de entorno | Ruta montada | Servicios autorizados |
+  |---|---|---|---|
+  | `jwt_public_key` | `JWT_PUBLIC_KEY_PATH` | `/run/secrets/jwt_public_key` | Todos los microservicios y workers (heredado por `*django-service-base`, `*django-worker-base` y `*django-env-base`) |
+  | `jwt_private_key` | `JWT_PRIVATE_KEY_PATH` | `/run/secrets/jwt_private_key` | Solo `ms-auth` |
+  | `fernet_key` | `FERNET_KEY_PATH` | `/run/secrets/fernet_key` | Solo servicios que cifran documentos/evidencias (`ms-estudiantes`, `ms-cuidadores`, `ms-retiros`) |
+  | `hmac_autorizaciones_key` | `HMAC_AUTORIZACIONES_KEY_PATH` | `/run/secrets/hmac_autorizaciones_key` | Solo `ms-cuidadores` (y `ms-retiros` si verifica firmas HMAC) |
 
-  > Importante: en YAML de Docker Compose, redefinir la lista `secrets:` en un servicio que hereda `<<: *django-service-base` **reemplaza** la lista heredada. Por ello, todo servicio que añada `fernet_key`, `hmac_autorizaciones_key` o `jwt_private_key` debe incluir también `jwt_public_key` en su propia lista `secrets:`.
+  > Importante: en YAML de Docker Compose, redefinir la lista `secrets:` o el mapa `environment:` en un servicio que hereda `<<: *django-service-base` **reemplaza** la clave heredada. Por ello, todo servicio que añada `fernet_key`, `hmac_autorizaciones_key` o `jwt_private_key` debe incluir también `jwt_public_key` en su lista `secrets:`, y todo servicio que defina `environment:` debe incluir `<<: *django-env-base` para heredar `JWT_PUBLIC_KEY_PATH`, `REDIS_URL` y `RABBITMQ_URL`.
 
 ## Puesta en marcha de la infraestructura base
 
-1. Copiar `.env.example` a `.env` en la raíz del repositorio y reemplazar todas las contraseñas por valores locales únicos que cumplan la política de complejidad de SQL Server (al menos 8 caracteres combinando mayúsculas, minúsculas, dígitos y símbolos). Evitar `@ : / # ? %` en `REDIS_PASSWORD` y `RABBITMQ_DEFAULT_PASS` para no romper URIs:
+1. Copiar `.env.example` a `.env` en la raíz del repositorio y reemplazar todas las contraseñas por valores locales únicos que cumplan la política de complejidad de SQL Server (al menos 8 caracteres combinando mayúsculas, minúsculas, dígitos y símbolos). Evitar `@ : / # ? %` en `REDIS_PASSWORD`, `RABBITMQ_DEFAULT_PASS` y `MINIO_ROOT_PASSWORD` para no romper URIs:
 
    ```bash
    cp .env.example .env
@@ -57,7 +57,7 @@ Cada login:
 
    Para guardarlas fuera del directorio del repositorio, pasa `--dir /ruta/externa/secretos` y actualiza las variables `*_KEY_FILE` en `.env`.
 
-3. Levantar el stack base (`sqlserver`, `sql-init`, `redis`, `rabbitmq`, `minio`, `gateway`):
+3. Levantar el stack base (`sqlserver`, `sql-init`, `redis`, `rabbitmq`, `minio`, `minio-init`, `gateway`):
 
    ```bash
    docker compose up -d
@@ -71,13 +71,13 @@ Cada login:
 
 ## Patrón para registrar cada microservicio y sus workers en `docker-compose.yml`
 
-Cuando el código del microservicio ya exista en `main`, cada responsable agrega su servicio a `docker-compose.yml` reutilizando los anchors base (`*django-service-base`, `*django-healthcheck` y `*django-worker-base`).
+Cuando el código del microservicio ya exista en `main`, cada responsable agrega su servicio a `docker-compose.yml` reutilizando los anchors base (`*django-service-base`, `*django-env-base`, `*django-healthcheck` y `*django-worker-base`).
 
-> Nota: estos fragmentos son una base común y **no sustituyen** las variables específicas de cada servicio; revisa siempre `services/<servicio>/.env.example` (por ejemplo `MINIO_*`, `FERNET_KEY_PATH`, `HMAC_AUTORIZACIONES_KEY_PATH`, `MS_AUTH_URL` o `INTERNAL_SERVICE_TOKEN`).
+> Nota: estos fragmentos son una base común y **no sustituyen** las variables específicas de cada servicio; revisa siempre `services/<servicio>/.env.example`. `JWT_PUBLIC_KEY_PATH`, `REDIS_URL` y `RABBITMQ_URL` se heredan vía `<<: *django-env-base`; variables adicionales como `FERNET_KEY_PATH` aplican solo a `ms-estudiantes`, `ms-cuidadores` y `ms-retiros`, y `HMAC_AUTORIZACIONES_KEY_PATH` solo a `ms-cuidadores`/`ms-retiros` (junto con `MINIO_*`, `MS_AUTH_URL` o `INTERNAL_SERVICE_TOKEN` cuando corresponda).
 
 ### Servicio HTTP estándar (Django + `/health`)
 
-Usa `python manage.py runserver 0.0.0.0:8000` (comando disponible en las imágenes actuales basadas en `services/_plantilla/Dockerfile`):
+El comando de servidor HTTP y la ejecución de migraciones se definen en el `Dockerfile` o en el issue propio de cada microservicio:
 
 ```yaml
   ms-instituciones:
@@ -85,10 +85,8 @@ Usa `python manage.py runserver 0.0.0.0:8000` (comando disponible en las imágen
     build:
       context: .
       dockerfile: services/ms-instituciones/Dockerfile
-    command: >
-      sh -c "python manage.py migrate --noinput &&
-             python manage.py runserver 0.0.0.0:8000"
     environment:
+      <<: *django-env-base
       SERVICE_NAME: ms-instituciones
       DJANGO_SECRET_KEY: ${MS_INSTITUCIONES_SECRET_KEY:?Set MS_INSTITUCIONES_SECRET_KEY in .env}
       DB_HOST: sqlserver
@@ -96,9 +94,6 @@ Usa `python manage.py runserver 0.0.0.0:8000` (comando disponible en las imágen
       DB_NAME: db_instituciones
       DB_USER: usr_instituciones
       DB_PASSWORD: ${DB_INSTITUCIONES_PASSWORD:?Set DB_INSTITUCIONES_PASSWORD in .env}
-      JWT_PUBLIC_KEY_PATH: /run/secrets/jwt_public_key
-      REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}@redis:6379/0
-      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:?Set RABBITMQ_DEFAULT_USER in .env}:${RABBITMQ_DEFAULT_PASS:?Set RABBITMQ_DEFAULT_PASS in .env}@rabbitmq:5672/
 ```
 
 Si un servicio además necesita `fernet_key` o `hmac_autorizaciones_key`, declara la lista completa incluyendo `jwt_public_key`:
@@ -124,6 +119,7 @@ Si un servicio además necesita `fernet_key` o `hmac_autorizaciones_key`, declar
       sh -c "python manage.py migrate --noinput &&
              daphne -b 0.0.0.0 -p 8000 config.asgi:application"
     environment:
+      <<: *django-env-base
       SERVICE_NAME: ms-notificaciones
       DJANGO_SECRET_KEY: ${MS_NOTIFICACIONES_SECRET_KEY:?Set MS_NOTIFICACIONES_SECRET_KEY in .env}
       DB_HOST: sqlserver
@@ -131,9 +127,6 @@ Si un servicio además necesita `fernet_key` o `hmac_autorizaciones_key`, declar
       DB_NAME: db_notificaciones
       DB_USER: usr_notificaciones
       DB_PASSWORD: ${DB_NOTIFICACIONES_PASSWORD:?Set DB_NOTIFICACIONES_PASSWORD in .env}
-      JWT_PUBLIC_KEY_PATH: /run/secrets/jwt_public_key
-      REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}@redis:6379/0
-      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:?Set RABBITMQ_DEFAULT_USER in .env}:${RABBITMQ_DEFAULT_PASS:?Set RABBITMQ_DEFAULT_PASS in .env}@rabbitmq:5672/
 ```
 
 ### Workers de RabbitMQ (`consumir_auditoria`, `consumir_notificaciones`, `consumir_alertas`)
@@ -148,6 +141,7 @@ Los workers de consola usan `*django-worker-base` (sin healthcheck HTTP) y depen
       dockerfile: services/ms-auditoria/Dockerfile
     command: ["python", "manage.py", "consumir_auditoria"]
     environment:
+      <<: *django-env-base
       SERVICE_NAME: ms-auditoria
       DJANGO_SECRET_KEY: ${MS_AUDITORIA_SECRET_KEY:?Set MS_AUDITORIA_SECRET_KEY in .env}
       DB_HOST: sqlserver
@@ -155,9 +149,6 @@ Los workers de consola usan `*django-worker-base` (sin healthcheck HTTP) y depen
       DB_NAME: db_auditoria
       DB_USER: usr_auditoria
       DB_PASSWORD: ${DB_AUDITORIA_PASSWORD:?Set DB_AUDITORIA_PASSWORD in .env}
-      JWT_PUBLIC_KEY_PATH: /run/secrets/jwt_public_key
-      REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}@redis:6379/0
-      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:?Set RABBITMQ_DEFAULT_USER in .env}:${RABBITMQ_DEFAULT_PASS:?Set RABBITMQ_DEFAULT_PASS in .env}@rabbitmq:5672/
 ```
 
 De igual manera se registran `ms-notificaciones-worker` (`python manage.py consumir_notificaciones`) y `ms-alertas-worker` (`python manage.py consumir_alertas`) sobre `services/ms-notificaciones/Dockerfile` y `db_notificaciones`.
