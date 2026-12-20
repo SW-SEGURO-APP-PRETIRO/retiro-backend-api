@@ -4,7 +4,13 @@ from rest_framework import exceptions, status
 from rest_framework.response import Response
 from rest_framework.views import exception_handler
 
-from cuidadores.autorizaciones import AutorizacionNoEncontrada, ConflictoAutorizacion, FirmaInvalida
+from cuidadores.autorizaciones import (
+    AutorizacionNoEncontrada,
+    ConflictoAutorizacion,
+    CuentaPendiente,
+    FirmaInvalida,
+)
+from cuidadores.puertos import ServicioNoDisponible
 from cuidadores.services import PermisoDenegado
 
 
@@ -15,6 +21,8 @@ def manejar_error(exc, context):
         exc = exceptions.NotFound(str(exc))
     elif isinstance(exc, (ConflictoAutorizacion, FirmaInvalida)):
         return Response({"detalle": str(exc)}, status=status.HTTP_409_CONFLICT)
+    elif isinstance(exc, (ServicioNoDisponible, CuentaPendiente)):
+        return Response({"detalle": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
     elif isinstance(exc, ErrorDeDatos):
         exc = exceptions.ValidationError(exc.message_dict)
 

@@ -1,11 +1,11 @@
 """Ciclo de vida de las autorizaciones, cupo de 5 y rango del temporal (BE-2.5).
 
 Cada cambio de estado toma primero el turno del estudiante (`_tomar_turno`), comprueba la
-firma guardada y vuelve a firmar.
+firma guardada y vuelve a firmar. Lo que puede tardar (la foto, la cuenta del fijo) se hace
+fuera de ese turno.
 """
 import logging
-from collections.abc import Callable
-from contextlib import contextmanager
+import uuid
 from datetime import date
 from typing import Protocol
 
@@ -18,18 +18,24 @@ from cuidadores.firma import firma_valida, firmar
 from cuidadores.models import AutorizacionCuidador, Cuidador
 from cuidadores.services import (
     Almacen,
+    Cuentas,
     PermisoDenegado,
+    activar_fijo,
     asegurar_titular,
     exigir,
     registrar_fijo,
     registrar_temporal,
 )
+from shared import event_bus
+from shared.event_bus import VERSION_EVENTO
 
 logger = logging.getLogger(__name__)
 Estado = AutorizacionCuidador.Estado
 
 CUPO = 5
 MAX_DIAS_TEMPORAL = 7
+# La consume ms-retiros (BE-3.3) para invalidar los pases. Propuesta en #41.
+COLA_REVOCACIONES = "retiros.revocaciones"
 
 
 class AutorizacionNoEncontrada(Exception):
@@ -44,6 +50,10 @@ class FirmaInvalida(Exception):
     """La fila fue modificada fuera del servicio: se deniega la operación."""
 
 
+class CuentaPendiente(Exception):
+    """La autorización quedó aprobada, pero la cuenta del fijo no se pudo crear."""
+
+
 class Vinculos(Protocol):
     """Consulta a `ms-estudiantes` si el padre representa hoy al estudiante.
 
@@ -54,7 +64,7 @@ class Vinculos(Protocol):
 
 
 def vigentes(institucion_id: int, estudiante_id: int) -> QuerySet[AutorizacionCuidador]:
-    """Aprobadas que no han vencido. Un temporal vence al terminar su último día."""
+    """Aprobadas que no han vencido, sin comprobar la firma. Un temporal vence al terminar su último día."""
     return AutorizacionCuidador.objects.filter(
         Q(fecha_fin__isnull=True) | Q(fecha_fin__gte=timezone.localdate()),
         institucion_id=institucion_id,
@@ -72,6 +82,12 @@ def esta_vigente(autorizacion: AutorizacionCuidador) -> bool:
     )
 
 
+def ocupan_cupo(institucion_id: int, estudiante_id: int) -> int:
+    """Delegados vigentes con la firma correcta. Ni el titular ni una fila alterada cuentan."""
+    filas = vigentes(institucion_id, estudiante_id).filter(cuidador__es_titular=False).select_related("cuidador")
+    return sum(1 for fila in filas if firma_valida(fila))
+
+
 def visibles(actor) -> QuerySet[AutorizacionCuidador]:
     """Las que el actor puede consultar. Leer no exige `step_up`."""
     consulta = AutorizacionCuidador.objects.filter(institucion_id=actor.institucion_id).select_related("cuidador")
@@ -85,7 +101,7 @@ def visibles(actor) -> QuerySet[AutorizacionCuidador]:
             return consulta.filter(
                 cuidador__perfil_id=_perfil(actor),
                 cuidador__es_titular=False,
-                estado__in=[Estado.APROBADA, Estado.REVOCADA],
+                estado__in=[Estado.APROBADA, Estado.REVOCADO],
             )
     raise PermisoDenegado("Su rol no permite consultar autorizaciones.")
 
@@ -100,11 +116,17 @@ def obtener(actor, autorizacion_id: int) -> AutorizacionCuidador:
 def solicitar_fijo(
     actor, *, estudiante_id: int, vinculos: Vinculos, almacen: Almacen, **datos
 ) -> AutorizacionCuidador:
-    """El padre pide autorizar a un fijo. Queda pendiente y no ocupa cupo."""
+    """El padre pide autorizar a un fijo. Queda pendiente y no ocupa cupo.
+
+    El fijo se registra antes de tomar el turno, con su foto. Si después falla la solicitud, el
+    registro queda y se reutiliza al reintentar.
+    """
     _exigir_representante(actor, estudiante_id, vinculos)
-    with _fotos_reversibles(almacen) as reversible, transaction.atomic():
+    cuidador = registrar_fijo(actor, almacen=almacen, **datos)
+    with transaction.atomic():
         _tomar_turno(actor.institucion_id, estudiante_id)
-        cuidador = registrar_fijo(actor, almacen=reversible, **datos)
+        # Se vuelve a leer bloqueado: si mientras tanto recibió su cuenta, se firma con ese perfil.
+        cuidador = Cuidador.objects.select_for_update().get(pk=cuidador.pk)
         if cuidador.autorizaciones.filter(
             estudiante_id=estudiante_id, estado__in=[Estado.PENDIENTE, Estado.APROBADA]
         ).exists():
@@ -122,21 +144,30 @@ def crear_temporal(
     almacen: Almacen,
     **datos,
 ) -> AutorizacionCuidador:
-    """El padre autoriza a un temporal. Nace aprobada, sin intervención del colegio."""
+    """El padre autoriza a un temporal. Nace aprobada, sin intervención del colegio.
+
+    El temporal se registra, con su foto, antes de tomar el turno. Si después no hay cupo o
+    falla el alta, se borran la fila y la foto.
+    """
     _exigir_representante(actor, estudiante_id, vinculos)
     _validar_rango(fecha_inicio, fecha_fin)
-    with _fotos_reversibles(almacen) as reversible, transaction.atomic():
-        _tomar_turno(actor.institucion_id, estudiante_id)
-        _exigir_cupo(actor.institucion_id, estudiante_id)
-        cuidador = registrar_temporal(actor, almacen=reversible, **datos)
-        return _crear(
-            cuidador,
-            estudiante_id,
-            _perfil(actor),
-            Estado.APROBADA,
-            fecha_inicio=fecha_inicio,
-            fecha_fin=fecha_fin,
-        )
+    _exigir_cupo(actor.institucion_id, estudiante_id)
+    cuidador = registrar_temporal(actor, almacen=almacen, **datos)
+    try:
+        with transaction.atomic():
+            _tomar_turno(actor.institucion_id, estudiante_id)
+            _exigir_cupo(actor.institucion_id, estudiante_id)
+            return _crear(
+                cuidador,
+                estudiante_id,
+                _perfil(actor),
+                Estado.APROBADA,
+                fecha_inicio=fecha_inicio,
+                fecha_fin=fecha_fin,
+            )
+    except Exception:
+        _descartar(cuidador, almacen)
+        raise
 
 
 @transaction.atomic
@@ -145,7 +176,7 @@ def autorizar_titular(
 ) -> AutorizacionCuidador:
     """Autoriza al propio padre cuando el colegio lo vincula. No ocupa cupo.
 
-    Se puede repetir sin duplicar. Los datos vienen de otros servicios, nunca de una petición.
+    Se puede repetir sin duplicar. Los datos vienen de otros servicios, nunca de un padre.
     """
     _tomar_turno(institucion_id, estudiante_id)
     titular = asegurar_titular(
@@ -155,24 +186,33 @@ def autorizar_titular(
     return existente or _crear(titular, estudiante_id, perfil_id, Estado.APROBADA)
 
 
-@transaction.atomic
-def aprobar(actor, autorizacion_id: int, *, crear_cuenta: Callable[[Cuidador], int]) -> AutorizacionCuidador:
+def aprobar(actor, autorizacion_id: int, *, cuentas: Cuentas) -> AutorizacionCuidador:
     """El colegio aprueba a un fijo.
 
-    `crear_cuenta` crea su cuenta y su perfil, envía la clave temporal y devuelve el
-    `perfil_id`. Solo se llama si el fijo aún no tiene perfil. Si falla, no se aprueba nada.
+    Primero aprueba bajo el turno del estudiante, lo que reserva el cupo. Después, ya sin el
+    turno, crea la cuenta del fijo si aún no la tiene. Si la cuenta falla, la autorización
+    sigue aprobada y repetir la aprobación vuelve a intentar solo la cuenta.
     """
     exigir(actor, "ADMIN_ESCOLAR")
-    autorizacion = _tomar(actor, autorizacion_id)
-    _exigir_pendiente(autorizacion)
-    _exigir_cupo(actor.institucion_id, autorizacion.estudiante_id)
-    cuidador = autorizacion.cuidador
-    if cuidador.perfil_id is None:
-        cuidador.perfil_id = int(crear_cuenta(cuidador))
-        cuidador.save(update_fields=["perfil_id"])
-    autorizacion.acceso_emitido_por_id = actor.id
-    autorizacion.acceso_emitido_en = timezone.now()
-    return _cambiar_estado(autorizacion, Estado.APROBADA)
+    with transaction.atomic():
+        autorizacion = _tomar(actor, autorizacion_id)
+        cuidador = autorizacion.cuidador
+        if not (autorizacion.estado == Estado.APROBADA and _sin_cuenta(cuidador)):
+            _exigir_pendiente(autorizacion)
+            _exigir_cupo(actor.institucion_id, autorizacion.estudiante_id)
+            autorizacion.acceso_emitido_por_id = actor.id
+            autorizacion.acceso_emitido_en = timezone.now()
+            _cambiar_estado(autorizacion, Estado.APROBADA)
+    if _sin_cuenta(cuidador):
+        try:
+            activar_fijo(cuidador.pk, cuentas=cuentas)
+        except Exception as exc:
+            logger.exception("No se creó la cuenta del cuidador %s", cuidador.pk)
+            raise CuentaPendiente(
+                "La autorización quedó aprobada, pero no se pudo crear la cuenta del cuidador. "
+                "Repita la aprobación para reintentarlo."
+            ) from exc
+    return AutorizacionCuidador.objects.select_related("cuidador").get(pk=autorizacion.pk)
 
 
 @transaction.atomic
@@ -187,12 +227,15 @@ def rechazar(actor, autorizacion_id: int, *, motivo: str = "") -> AutorizacionCu
     autorizacion.rechazada_por_id = actor.id
     autorizacion.rechazada_en = timezone.now()
     autorizacion.motivo_rechazo = motivo
-    return _cambiar_estado(autorizacion, Estado.RECHAZADA)
+    return _cambiar_estado(autorizacion, Estado.RECHAZADO)
 
 
 @transaction.atomic
 def revocar(actor, autorizacion_id: int, *, vinculos: Vinculos) -> AutorizacionCuidador:
-    """El padre o el colegio cancelan una autorización vigente. Libera el cupo."""
+    """El padre o el colegio cancelan una autorización vigente. Libera el cupo.
+
+    Al confirmarse, publica `autorizacion.revocada` para que ms-retiros invalide los pases.
+    """
     exigir(actor, "PADRE", "ADMIN_ESCOLAR")
     autorizacion = _tomar(actor, autorizacion_id)
     # Quien la solicitó puede revocarla aunque `ms-estudiantes` no responda.
@@ -208,16 +251,23 @@ def revocar(actor, autorizacion_id: int, *, vinculos: Vinculos) -> AutorizacionC
         raise AutorizacionNoEncontrada("La autorización no existe.")
     if autorizacion.cuidador.es_titular:
         raise ConflictoAutorizacion("El pase del padre se retira al revocar su vínculo con el estudiante.")
-    if not vigentes(autorizacion.institucion_id, autorizacion.estudiante_id).filter(pk=autorizacion.pk).exists():
+    if not esta_vigente(autorizacion):
         raise ConflictoAutorizacion("Solo se puede revocar una autorización vigente.")
     autorizacion.revocada_por_id = actor.id
     autorizacion.revocada_en = timezone.now()
-    return _cambiar_estado(autorizacion, Estado.REVOCADA)
+    _cambiar_estado(autorizacion, Estado.REVOCADO)
+    evento = _evento_revocada(autorizacion, actor)
+    transaction.on_commit(lambda: _publicar(evento))
+    return autorizacion
 
 
 def _perfil(actor) -> int:
     # En el JWT es texto y en la base es un entero: la firma y las comparaciones usan el entero.
     return int(actor.perfil_id)
+
+
+def _sin_cuenta(cuidador: Cuidador) -> bool:
+    return cuidador.tipo == Cuidador.Tipo.FIJO and not cuidador.es_titular and cuidador.perfil_id is None
 
 
 def _exigir_representante(actor, estudiante_id: int, vinculos: Vinculos) -> None:
@@ -241,7 +291,7 @@ def _exigir_pendiente(autorizacion: AutorizacionCuidador) -> None:
 
 
 def _exigir_cupo(institucion_id: int, estudiante_id: int) -> None:
-    if vigentes(institucion_id, estudiante_id).filter(cuidador__es_titular=False).count() >= CUPO:
+    if ocupan_cupo(institucion_id, estudiante_id) >= CUPO:
         raise ConflictoAutorizacion(f"El estudiante ya tiene {CUPO} autorizaciones vigentes.")
 
 
@@ -302,26 +352,39 @@ def _cambiar_estado(autorizacion: AutorizacionCuidador, estado: str) -> Autoriza
     return autorizacion
 
 
-@contextmanager
-def _fotos_reversibles(almacen: Almacen):
-    """Borra las fotos guardadas en el bloque si la transacción no se confirma."""
-    nuevas = []
-
-    class Registro:
-        def guardar(self, key: str, data: bytes) -> None:
-            almacen.guardar(key, data)
-            nuevas.append(key)
-
-        def eliminar(self, key: str) -> None:
-            almacen.eliminar(key)
-            nuevas.remove(key)
-
+def _descartar(cuidador: Cuidador, almacen: Almacen) -> None:
+    """Borra un temporal recién registrado, y su foto, cuando su autorización no llega a crearse."""
     try:
-        yield Registro()
+        Cuidador.objects.filter(pk=cuidador.pk).delete()
+        almacen.eliminar(cuidador.foto_documento_key)
     except Exception:
-        for key in nuevas:
-            try:
-                almacen.eliminar(key)
-            except Exception:
-                logger.exception("Quedó una foto sin registro: %s", key)
-        raise
+        logger.exception("Quedó un temporal sin autorización: %s", cuidador.pk)
+
+
+def _evento_revocada(autorizacion: AutorizacionCuidador, actor) -> dict:
+    # Sin nombres ni cédula: solo identificadores.
+    return {
+        "version": VERSION_EVENTO,
+        "event_id": str(uuid.uuid4()),
+        "tipo": "autorizacion.revocada",
+        "ocurrido_en": autorizacion.revocada_en.isoformat(),
+        "institucion_id": autorizacion.institucion_id,
+        "actor_id": int(actor.id),
+        "autorizacion_id": autorizacion.pk,
+        "estudiante_id": autorizacion.estudiante_id,
+        "cuidador_id": autorizacion.cuidador_id,
+        "perfil_id": autorizacion.cuidador.perfil_id,
+        "revocada_en": autorizacion.revocada_en.isoformat(),
+    }
+
+
+def _publicar(evento: dict) -> None:
+    """Corre después del commit: la revocación ya quedó guardada y no se deshace."""
+    try:
+        event_bus.publicar(COLA_REVOCACIONES, evento)
+    except Exception:
+        logger.exception(
+            "No se publicó autorizacion.revocada (autorizacion_id=%s, event_id=%s)",
+            evento["autorizacion_id"],
+            evento["event_id"],
+        )

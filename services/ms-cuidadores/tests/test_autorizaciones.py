@@ -2,11 +2,12 @@ from datetime import datetime, timedelta, timezone as tz
 
 import pytest
 from django.core.exceptions import ValidationError
+from django.db import connection
 from django.utils import timezone
 
 from cuidadores import autorizaciones as a
 from cuidadores.firma import firma_valida
-from cuidadores.models import AutorizacionCuidador, Cuidador
+from cuidadores.models import AutorizacionCuidador, CorreoPendiente, Cuidador
 from cuidadores.services import PermisoDenegado, ReautenticacionRequerida
 from tests.conftest import OTRO_PLANTEL, PLANTEL, actor, cedula, subida
 
@@ -33,6 +34,24 @@ class VinculosCaido:
 VINCULOS = Vinculos(10)
 
 
+class Cuentas:
+    """Doble del puerto `Cuentas`. Anota cuántas transacciones había abiertas en cada llamada."""
+
+    def __init__(self, perfil_id=77, falla=False):
+        self.perfil_id, self.falla, self.llamadas = perfil_id, falla, []
+
+    def crear_cuenta_fijo(self, **datos):
+        self.llamadas.append((datos, len(connection.atomic_blocks)))
+        if self.falla:
+            raise ConnectionError
+        return self.perfil_id
+
+
+class SinCuenta:
+    def crear_cuenta_fijo(self, **datos):
+        pytest.fail("no debe crear la cuenta")
+
+
 def hoy(dias=0):
     return timezone.localdate() + timedelta(days=dias)
 
@@ -42,7 +61,7 @@ def solicitar(almacen):
     def _solicitar(numero=1, quien=PADRE, vinculos=VINCULOS):
         return a.solicitar_fijo(
             quien, estudiante_id=ESTUDIANTE, cedula=cedula(numero), nombres="Rosa", apellidos="Mena",
-            foto=subida(), almacen=almacen, vinculos=vinculos,
+            correo=f"rosa{numero}@example.com", foto=subida(), almacen=almacen, vinculos=vinculos,
         )
 
     return _solicitar
@@ -60,7 +79,7 @@ def temporal(almacen):
 
 
 def aprobar(autorizacion, perfil_id=77):
-    return a.aprobar(ADMIN, autorizacion.pk, crear_cuenta=lambda cuidador: perfil_id)
+    return a.aprobar(ADMIN, autorizacion.pk, cuentas=Cuentas(perfil_id))
 
 
 def titular(estudiante_id=ESTUDIANTE):
@@ -103,7 +122,7 @@ def test_solo_el_padre_solicita_y_crea(rol, solicitar, temporal):
 def test_solo_el_colegio_aprueba_y_rechaza(rol, solicitar):
     pk = solicitar().pk
     with pytest.raises(PermisoDenegado):
-        a.aprobar(actor(rol=rol), pk, crear_cuenta=lambda c: 1)
+        a.aprobar(actor(rol=rol), pk, cuentas=SinCuenta())
     with pytest.raises(PermisoDenegado):
         a.rechazar(actor(rol=rol), pk)
 
@@ -120,7 +139,7 @@ def test_todo_exige_step_up(solicitar, temporal):
     for operacion in (
         lambda: solicitar(3, quien=padre),
         lambda: temporal(3, quien=padre),
-        lambda: a.aprobar(admin, pendiente.pk, crear_cuenta=lambda c: 1),
+        lambda: a.aprobar(admin, pendiente.pk, cuentas=SinCuenta()),
         lambda: a.rechazar(admin, pendiente.pk),
         lambda: a.revocar(padre, vigente.pk, vinculos=VINCULOS),
         lambda: a.revocar(admin, vigente.pk, vinculos=VINCULOS),
@@ -196,7 +215,7 @@ def test_aprobar_respeta_el_cupo(solicitar, temporal):
     for numero in range(10, 15):
         temporal(numero)
     with pytest.raises(a.ConflictoAutorizacion):
-        a.aprobar(ADMIN, pendiente.pk, crear_cuenta=lambda c: pytest.fail("no debe crear la cuenta"))
+        a.aprobar(ADMIN, pendiente.pk, cuentas=SinCuenta())
     assert guardada(pendiente).estado == "PENDIENTE"
 
 
@@ -222,9 +241,12 @@ def test_vencer_libera_el_cupo_al_dia_siguiente(temporal, monkeypatch):
 
 def test_aprobar_crea_la_cuenta_una_sola_vez(solicitar, almacen):
     primera = solicitar()
-    fila = guardada(aprobar(primera))
+    cuentas = Cuentas()
+    fila = guardada(a.aprobar(ADMIN, primera.pk, cuentas=cuentas))
     assert (fila.estado, fila.cuidador.perfil_id, fila.acceso_emitido_por_id) == ("APROBADA", 77, 10)
     assert fila.acceso_emitido_en
+    assert [datos["correo"] for datos, _ in cuentas.llamadas] == ["rosa1@example.com"]
+    assert not CorreoPendiente.objects.exists()
 
     class Todos:
         def es_representante(self, **datos):
@@ -232,21 +254,43 @@ def test_aprobar_crea_la_cuenta_una_sola_vez(solicitar, almacen):
 
     otra = a.solicitar_fijo(
         PADRE, estudiante_id=6, cedula=cedula(1), nombres="Rosa", apellidos="Mena",
-        foto=subida(), almacen=almacen, vinculos=Todos(),
+        correo="otro@example.com", foto=subida(), almacen=almacen, vinculos=Todos(),
     )
-    a.aprobar(ADMIN, otra.pk, crear_cuenta=lambda c: pytest.fail("ya tiene cuenta"))
+    a.aprobar(ADMIN, otra.pk, cuentas=SinCuenta())
+    assert not CorreoPendiente.objects.exists()
 
 
-def test_si_falla_la_cuenta_no_se_aprueba(solicitar):
+def test_si_falla_la_cuenta_queda_aprobada_y_se_reintenta(solicitar):
     pendiente = solicitar()
-
-    def fallar(cuidador):
-        raise ConnectionError
-
-    with pytest.raises(ConnectionError):
-        a.aprobar(ADMIN, pendiente.pk, crear_cuenta=fallar)
+    with pytest.raises(a.CuentaPendiente):
+        a.aprobar(ADMIN, pendiente.pk, cuentas=Cuentas(falla=True))
     fila = guardada(pendiente)
-    assert (fila.estado, fila.cuidador.perfil_id) == ("PENDIENTE", None)
+    assert (fila.estado, fila.cuidador.perfil_id) == ("APROBADA", None)
+    assert CorreoPendiente.objects.filter(cuidador=fila.cuidador).exists()
+    # Repetir la aprobación solo reintenta la cuenta.
+    fila = guardada(aprobar(pendiente))
+    assert (fila.estado, fila.cuidador.perfil_id) == ("APROBADA", 77)
+    with pytest.raises(a.ConflictoAutorizacion):
+        aprobar(pendiente)
+
+
+def test_la_cuenta_se_crea_fuera_de_la_transaccion(solicitar):
+    pendiente = solicitar()
+    cuentas = Cuentas()
+    abiertas = len(connection.atomic_blocks)
+    a.aprobar(ADMIN, pendiente.pk, cuentas=cuentas)
+    # Ni el turno del estudiante ni la fila quedan bloqueados mientras se crea la cuenta.
+    assert [abiertas_entonces for _, abiertas_entonces in cuentas.llamadas] == [abiertas]
+
+
+def test_la_foto_se_guarda_antes_de_tomar_el_turno(solicitar, temporal, almacen, monkeypatch):
+    orden = []
+    guardar, tomar = almacen.guardar, a._tomar_turno
+    monkeypatch.setattr(almacen, "guardar", lambda *args: (orden.append("foto"), guardar(*args)))
+    monkeypatch.setattr(a, "_tomar_turno", lambda *args: (orden.append("turno"), tomar(*args)))
+    solicitar()
+    temporal(2)
+    assert orden == ["foto", "turno", "foto", "turno"]
 
 
 def test_rechazar_guarda_el_motivo(solicitar):
@@ -255,7 +299,7 @@ def test_rechazar_guarda_el_motivo(solicitar):
         a.rechazar(ADMIN, pendiente.pk, motivo="x" * 256)
     a.rechazar(ADMIN, pendiente.pk, motivo=" Documento ilegible ")
     fila = guardada(pendiente)
-    assert (fila.estado, fila.motivo_rechazo, fila.rechazada_por_id) == ("RECHAZADA", "Documento ilegible", 10)
+    assert (fila.estado, fila.motivo_rechazo, fila.rechazada_por_id) == ("RECHAZADO", "Documento ilegible", 10)
 
 
 def test_una_solicitud_resuelta_no_se_vuelve_a_resolver(solicitar):
@@ -272,7 +316,7 @@ def test_revocan_el_padre_y_el_colegio(quien, solicitar, temporal):
     for fila in (aprobar(solicitar(1)), temporal(2)):
         a.revocar(quien, fila.pk, vinculos=VinculosCaido())
         fila = guardada(fila)
-        assert (fila.estado, fila.revocada_por_id) == ("REVOCADA", 10)
+        assert (fila.estado, fila.revocada_por_id) == ("REVOCADO", 10)
         assert fila.revocada_en
 
 
@@ -282,7 +326,7 @@ def test_revoca_otro_representante_pero_no_un_padre_ajeno(temporal):
     otro.perfil_id = "11"
     with pytest.raises(a.AutorizacionNoEncontrada):
         a.revocar(otro, pk, vinculos=VINCULOS)
-    assert a.revocar(otro, pk, vinculos=Vinculos(10, 11)).estado == "REVOCADA"
+    assert a.revocar(otro, pk, vinculos=Vinculos(10, 11)).estado == "REVOCADO"
 
 
 def test_solo_se_revoca_lo_vigente(solicitar, temporal, monkeypatch):
@@ -298,7 +342,7 @@ def test_solo_se_revoca_lo_vigente(solicitar, temporal, monkeypatch):
 def test_otro_plantel_no_ve_la_autorizacion(solicitar, temporal):
     ajeno = actor(rol="ADMIN_ESCOLAR", institucion_id=OTRO_PLANTEL)
     with pytest.raises(a.AutorizacionNoEncontrada):
-        a.aprobar(ajeno, solicitar(1).pk, crear_cuenta=lambda c: 1)
+        a.aprobar(ajeno, solicitar(1).pk, cuentas=SinCuenta())
     with pytest.raises(a.AutorizacionNoEncontrada):
         a.revocar(ajeno, temporal(2).pk, vinculos=VINCULOS)
 
@@ -361,3 +405,112 @@ def test_si_falla_el_alta_se_borra_la_foto(temporal, almacen, monkeypatch):
     with pytest.raises(RuntimeError):
         temporal()
     assert not almacen.objetos and not Cuidador.objects.exists()
+
+
+def test_cambiar_el_perfil_de_un_fijo_pendiente_invalida_la_firma(solicitar):
+    pendiente = solicitar()
+    Cuidador.objects.filter(pk=pendiente.cuidador_id).update(perfil_id=99)
+    with pytest.raises(a.FirmaInvalida):
+        a.aprobar(ADMIN, pendiente.pk, cuentas=SinCuenta())
+    fila = AutorizacionCuidador.objects.get(pk=pendiente.pk)
+    assert fila.estado == "PENDIENTE"
+
+
+def test_al_crear_la_cuenta_se_vuelven_a_firmar_sus_demas_autorizaciones(solicitar, almacen):
+    primera = solicitar()
+    segunda = a.solicitar_fijo(
+        PADRE, estudiante_id=6, cedula=cedula(1), nombres="Rosa", apellidos="Mena",
+        correo="rosa1@example.com", foto=subida(), almacen=almacen, vinculos=Vinculos6(),
+    )
+    aprobar(primera)
+    assert guardada(segunda).cuidador.perfil_id == 77
+    assert guardada(a.aprobar(ADMIN, segunda.pk, cuentas=SinCuenta())).estado == "APROBADA"
+
+
+def test_una_fila_alterada_no_se_vuelve_a_firmar(solicitar, almacen):
+    primera = solicitar()
+    alterada = a.solicitar_fijo(
+        PADRE, estudiante_id=6, cedula=cedula(1), nombres="Rosa", apellidos="Mena",
+        correo="rosa1@example.com", foto=subida(), almacen=almacen, vinculos=Vinculos6(),
+    )
+    AutorizacionCuidador.objects.filter(pk=alterada.pk).update(estudiante_id=7)
+    aprobar(primera)
+    with pytest.raises(a.FirmaInvalida):
+        a.aprobar(ADMIN, alterada.pk, cuentas=SinCuenta())
+
+
+class Vinculos6:
+    def es_representante(self, **datos):
+        return datos["estudiante_id"] == 6
+
+
+@pytest.mark.parametrize("cambio", [{"firma_hmac": ""}, {"solicitada_por_perfil_id": 99}, {"fecha_fin": "2030-01-01"}])
+def test_una_aprobada_con_firma_rota_no_ocupa_cupo(cambio, temporal):
+    filas = [temporal(numero) for numero in range(5)]
+    alterada = AutorizacionCuidador.objects.filter(pk=filas[0].pk)
+    alterada.update(**cambio)
+    assert a.ocupan_cupo(PLANTEL, ESTUDIANTE) == 4
+    assert not a.esta_vigente(AutorizacionCuidador.objects.select_related("cuidador").get(pk=filas[0].pk))
+    temporal(9)
+    with pytest.raises(a.ConflictoAutorizacion):
+        temporal(10)
+
+
+# --- Evento autorizacion.revocada ---
+
+
+@pytest.fixture
+def publicados(monkeypatch):
+    eventos = []
+    monkeypatch.setattr(a.event_bus, "publicar", lambda cola, evento: eventos.append((cola, evento)))
+    return eventos
+
+
+def test_revocar_publica_el_evento_una_vez_al_confirmar(temporal, publicados, django_capture_on_commit_callbacks):
+    fila = temporal()
+    with django_capture_on_commit_callbacks(execute=True) as pendientes:
+        a.revocar(PADRE, fila.pk, vinculos=VINCULOS)
+        assert publicados == []  # todavía no se confirma
+    assert len(pendientes) == 1
+    fila = guardada(fila)
+    assert publicados == [
+        (
+            "retiros.revocaciones",
+            {
+                "version": "1.0",
+                "event_id": publicados[0][1]["event_id"],
+                "tipo": "autorizacion.revocada",
+                "ocurrido_en": fila.revocada_en.isoformat(),
+                "institucion_id": PLANTEL,
+                "actor_id": 10,
+                "autorizacion_id": fila.pk,
+                "estudiante_id": ESTUDIANTE,
+                "cuidador_id": fila.cuidador_id,
+                "perfil_id": None,
+                "revocada_en": fila.revocada_en.isoformat(),
+            },
+        )
+    ]
+    assert "cedula" not in str(publicados) and "Rosa" not in str(publicados)
+
+
+def test_si_la_revocacion_falla_no_se_publica(solicitar, publicados, django_capture_on_commit_callbacks):
+    pendiente = solicitar()
+    with django_capture_on_commit_callbacks(execute=True):
+        with pytest.raises(a.ConflictoAutorizacion):
+            a.revocar(ADMIN, pendiente.pk, vinculos=VINCULOS)
+        with pytest.raises(a.ConflictoAutorizacion):
+            a.revocar(ADMIN, titular().pk, vinculos=VINCULOS)
+    assert publicados == []
+
+
+def test_si_rabbitmq_falla_la_revocacion_se_mantiene(temporal, monkeypatch, caplog, django_capture_on_commit_callbacks):
+    def caido(cola, evento):
+        raise ConnectionError
+
+    monkeypatch.setattr(a.event_bus, "publicar", caido)
+    fila = temporal()
+    with django_capture_on_commit_callbacks(execute=True):
+        a.revocar(PADRE, fila.pk, vinculos=VINCULOS)
+    assert guardada(fila).estado == "REVOCADO"
+    assert "No se publicó autorizacion.revocada" in caplog.text

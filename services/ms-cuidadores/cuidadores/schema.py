@@ -13,3 +13,16 @@ class BearerJWTAuthenticationScheme(OpenApiAuthenticationExtension):
             "bearerFormat": "JWT",
             "description": "Access RS256 emitido por ms-auth (ver contracts/jwt.md).",
         }
+
+
+class TokenServicioInternoScheme(OpenApiAuthenticationExtension):
+    target_class = "cuidadores.authentication.TokenServicioInterno"
+    name = "TokenServicioInterno"
+
+    def get_security_definition(self, auto_schema):
+        return {
+            "type": "apiKey",
+            "in": "header",
+            "name": "X-Internal-Service-Token",
+            "description": "Token compartido entre servicios (`INTERNAL_SERVICE_TOKEN`). Nunca lo envía una app.",
+        }

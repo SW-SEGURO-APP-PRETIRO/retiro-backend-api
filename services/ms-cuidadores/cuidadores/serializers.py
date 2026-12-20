@@ -19,6 +19,34 @@ class FiltrosSerializer(serializers.Serializer):
     estudiante_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1, required=False)
 
 
+class _DatosCuidadorSerializer(serializers.Serializer):
+    estudiante_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1)
+    cedula = serializers.CharField(max_length=10)
+    nombres = serializers.CharField(max_length=100)
+    apellidos = serializers.CharField(max_length=100)
+    foto_documento = serializers.FileField(help_text="Foto del documento: solo PNG, hasta 5 MB.")
+
+
+class SolicitudFijoSerializer(_DatosCuidadorSerializer):
+    correo = serializers.EmailField(
+        max_length=254, help_text="Se guarda cifrado hasta crear la cuenta del fijo, que recibe ahí su clave."
+    )
+
+
+class TemporalSerializer(_DatosCuidadorSerializer):
+    fecha_inicio = serializers.DateField()
+    fecha_fin = serializers.DateField(help_text="De 1 a 7 días, contando el primero.")
+
+
+class TitularSerializer(serializers.Serializer):
+    institucion_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1)
+    estudiante_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1)
+    perfil_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1)
+    cedula = serializers.CharField(max_length=10)
+    nombres = serializers.CharField(max_length=100)
+    apellidos = serializers.CharField(max_length=100)
+
+
 class RechazoSerializer(serializers.Serializer):
     motivo_rechazo = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
 

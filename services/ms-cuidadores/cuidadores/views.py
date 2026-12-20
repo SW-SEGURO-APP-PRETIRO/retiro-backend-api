@@ -3,11 +3,15 @@ from django.db import connection
 from drf_spectacular.utils import OpenApiResponse, OpenApiTypes, extend_schema
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.generics import GenericAPIView
+from rest_framework import status
 from rest_framework.pagination import PageNumberPagination
+from rest_framework.parsers import MultiPartParser
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from cuidadores import autorizaciones
+from cuidadores import autorizaciones, puertos
+from cuidadores.authentication import TokenServicioInterno
 from cuidadores.models import AutorizacionCuidador
 from cuidadores.serializers import (
     AutorizacionDetalleSerializer,
@@ -16,6 +20,9 @@ from cuidadores.serializers import (
     FiltrosSerializer,
     HealthSerializer,
     RechazoSerializer,
+    SolicitudFijoSerializer,
+    TemporalSerializer,
+    TitularSerializer,
 )
 
 NO_AUTENTICADO = OpenApiResponse(DetalleErrorSerializer, "Falta el access, no es válido o fue revocado.")
@@ -23,13 +30,12 @@ SIN_PERMISO = OpenApiResponse(DetalleErrorSerializer, "El rol no consulta autori
 SIN_STEP_UP = OpenApiResponse(DetalleErrorSerializer, "El rol no permite la operación, o falta `step_up: true`.")
 NO_ENCONTRADA = OpenApiResponse(DetalleErrorSerializer, "No existe entre las autorizaciones visibles para la cuenta.")
 DATOS_INVALIDOS = OpenApiResponse(OpenApiTypes.OBJECT, "Errores por campo: `{\"campo\": [\"mensaje\"]}`.")
-
-
-class SinVinculos:
-    """Ocupa el lugar de la consulta a `ms-estudiantes`, todavía sin conectar: nunca concede acceso."""
-
-    def es_representante(self, **datos) -> bool:
-        return False
+PADRE_SIN_PERMISO = OpenApiResponse(
+    DetalleErrorSerializer, "No es `PADRE`, falta `step_up: true`, o el estudiante no está vinculado a su cuenta."
+)
+NO_DISPONIBLE = OpenApiResponse(
+    DetalleErrorSerializer, "ms-estudiantes o el almacén de fotos no responden. No se concede nada."
+)
 
 
 @extend_schema(tags=["Infraestructura"], responses={200: HealthSerializer})
@@ -77,6 +83,77 @@ class AutorizacionListView(GenericAPIView):
         return self.get_paginated_response(AutorizacionSerializer(self.paginate_queryset(consulta), many=True).data)
 
 
+class SolicitudFijoView(APIView):
+    parser_classes = [MultiPartParser]
+
+    @extend_schema(
+        operation_id="solicitar_fijo",
+        tags=["Autorizaciones"],
+        summary="Solicitar la autorización de un cuidador fijo",
+        description=(
+            "Solo `PADRE`, con `step_up: true`, representante vigente del estudiante según ms-estudiantes. "
+            "Queda `PENDIENTE` y no ocupa cupo. Si otro padre ya registró a esa persona, se reutiliza sin "
+            "cambiar sus datos, su foto ni su correo."
+        ),
+        request={"multipart/form-data": SolicitudFijoSerializer},
+        responses={
+            201: AutorizacionDetalleSerializer,
+            400: DATOS_INVALIDOS,
+            401: NO_AUTENTICADO,
+            403: PADRE_SIN_PERMISO,
+            409: OpenApiResponse(DetalleErrorSerializer, "Ya tiene una solicitud o autorización para el estudiante."),
+            503: NO_DISPONIBLE,
+        },
+    )
+    def post(self, request):
+        datos = SolicitudFijoSerializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        datos = dict(datos.validated_data)
+        autorizacion = autorizaciones.solicitar_fijo(
+            request.user,
+            foto=datos.pop("foto_documento"),
+            vinculos=puertos.vinculos(request.auth),
+            almacen=puertos.almacen(),
+            **datos,
+        )
+        return _responder(autorizacion, status.HTTP_201_CREATED)
+
+
+class TemporalView(APIView):
+    parser_classes = [MultiPartParser]
+
+    @extend_schema(
+        operation_id="crear_temporal",
+        tags=["Autorizaciones"],
+        summary="Autorizar a un cuidador temporal",
+        description=(
+            "Solo `PADRE`, con `step_up: true`, representante vigente del estudiante según ms-estudiantes. "
+            "Nace `APROBADA`, con un rango de 1 a 7 días, y ocupa cupo."
+        ),
+        request={"multipart/form-data": TemporalSerializer},
+        responses={
+            201: AutorizacionDetalleSerializer,
+            400: DATOS_INVALIDOS,
+            401: NO_AUTENTICADO,
+            403: PADRE_SIN_PERMISO,
+            409: OpenApiResponse(DetalleErrorSerializer, "El estudiante ya tiene 5 autorizaciones vigentes."),
+            503: NO_DISPONIBLE,
+        },
+    )
+    def post(self, request):
+        datos = TemporalSerializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        datos = dict(datos.validated_data)
+        autorizacion = autorizaciones.crear_temporal(
+            request.user,
+            foto=datos.pop("foto_documento"),
+            vinculos=puertos.vinculos(request.auth),
+            almacen=puertos.almacen(),
+            **datos,
+        )
+        return _responder(autorizacion, status.HTTP_201_CREATED)
+
+
 class AutorizacionDetailView(APIView):
     @extend_schema(
         operation_id="ver_autorizacion",
@@ -91,6 +168,32 @@ class AutorizacionDetailView(APIView):
     )
     def get(self, request, pk: int):
         return _responder(autorizaciones.obtener(request.user, pk))
+
+
+class AutorizacionAprobarView(APIView):
+    @extend_schema(
+        operation_id="aprobar_autorizacion",
+        tags=["Autorizaciones"],
+        summary="Aprobar la solicitud de un cuidador fijo",
+        description=(
+            "Solo `ADMIN_ESCOLAR`, con `step_up: true`. Ocupa cupo. Si el fijo aún no tiene cuenta, se crea "
+            "después de aprobar y recibe su clave temporal por correo. Si la cuenta falla, la autorización "
+            "queda aprobada y repetir esta llamada reintenta solo la cuenta."
+        ),
+        request=None,
+        responses={
+            200: AutorizacionDetalleSerializer,
+            401: NO_AUTENTICADO,
+            403: SIN_STEP_UP,
+            404: NO_ENCONTRADA,
+            409: OpenApiResponse(
+                DetalleErrorSerializer, "Ya fue resuelta, el estudiante no tiene cupo, o su firma no es válida."
+            ),
+            503: OpenApiResponse(DetalleErrorSerializer, "Quedó aprobada, pero no se pudo crear la cuenta del fijo."),
+        },
+    )
+    def post(self, request, pk: int):
+        return _responder(autorizaciones.aprobar(request.user, pk, cuentas=puertos.cuentas()))
 
 
 class AutorizacionRechazarView(APIView):
@@ -123,8 +226,9 @@ class AutorizacionRevocarView(APIView):
         tags=["Autorizaciones"],
         summary="Revocar una autorización vigente",
         description=(
-            "`ADMIN_ESCOLAR`, o el `PADRE` que la solicitó, con `step_up: true`. Libera el cupo. Todavía no "
-            "publica `autorizacion.revocada`, ni permite que revoque otro representante del estudiante."
+            "`ADMIN_ESCOLAR`, el `PADRE` que la solicitó u otro representante vigente del estudiante, con "
+            "`step_up: true`. Libera el cupo. Al confirmarse publica `autorizacion.revocada` en la cola "
+            "`retiros.revocaciones`."
         ),
         request=None,
         responses={
@@ -135,11 +239,39 @@ class AutorizacionRevocarView(APIView):
             409: OpenApiResponse(
                 DetalleErrorSerializer, "No está vigente, es el pase del propio padre, o su firma no es válida."
             ),
+            503: OpenApiResponse(
+                DetalleErrorSerializer, "ms-estudiantes no responde y no hay otra forma de comprobar."
+            ),
         },
     )
     def post(self, request, pk: int):
-        return _responder(autorizaciones.revocar(request.user, pk, vinculos=SinVinculos()))
+        return _responder(autorizaciones.revocar(request.user, pk, vinculos=puertos.vinculos(request.auth)))
 
 
-def _responder(autorizacion: AutorizacionCuidador) -> Response:
-    return Response(AutorizacionDetalleSerializer(autorizacion).data)
+class TitularInternoView(APIView):
+    authentication_classes = [TokenServicioInterno]
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        operation_id="autorizar_titular",
+        tags=["Internos"],
+        summary="Crear el pase del propio padre al quedar vigente su vínculo",
+        description=(
+            "Solo para ms-estudiantes, con `X-Internal-Service-Token`. Crea el cuidador `es_titular` y su "
+            "autorización aprobada, fuera del cupo y sin otra cuenta. Repetir la llamada devuelve el mismo pase."
+        ),
+        request=TitularSerializer,
+        responses={
+            200: AutorizacionDetalleSerializer,
+            400: DATOS_INVALIDOS,
+            401: OpenApiResponse(DetalleErrorSerializer, "Falta el token de servicio o no es válido."),
+        },
+    )
+    def post(self, request):
+        datos = TitularSerializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        return _responder(autorizaciones.autorizar_titular(**datos.validated_data))
+
+
+def _responder(autorizacion: AutorizacionCuidador, codigo: int = status.HTTP_200_OK) -> Response:
+    return Response(AutorizacionDetalleSerializer(autorizacion).data, status=codigo)

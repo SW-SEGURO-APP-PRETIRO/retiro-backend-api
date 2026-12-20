@@ -13,9 +13,8 @@ from cuidadores.models import AutorizacionCuidador
 
 def firmar(autorizacion: AutorizacionCuidador) -> str:
     cuidador = autorizacion.cuidador
-    aprobada = autorizacion.estado == AutorizacionCuidador.Estado.APROBADA
     datos = {
-        "version": 1,
+        "version": 2,
         "autorizacion_id": autorizacion.pk,
         "institucion_id": autorizacion.institucion_id,
         "estudiante_id": autorizacion.estudiante_id,
@@ -27,9 +26,9 @@ def firmar(autorizacion: AutorizacionCuidador) -> str:
         "cuidador_tipo": cuidador.tipo,
         "cuidador_es_titular": cuidador.es_titular,
         "cuidador_cedula": cuidador.cedula,
-        # El fijo recibe su perfil al aprobarse la primera de sus autorizaciones. Solo se firma
-        # en las aprobadas, para no invalidar las demás cuando eso ocurre.
-        "cuidador_perfil_id": cuidador.perfil_id if aprobada else None,
+        # Se firma en todos los estados. Cuando el fijo recibe su perfil, `activar_fijo` vuelve
+        # a firmar sus autorizaciones en la misma transacción.
+        "cuidador_perfil_id": cuidador.perfil_id,
     }
     mensaje = json.dumps(datos, sort_keys=True, separators=(",", ":")).encode()
     return hmac.new(settings.HMAC_AUTORIZACIONES_KEY, mensaje, hashlib.sha256).hexdigest()

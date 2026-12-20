@@ -38,6 +38,8 @@ with tempfile.TemporaryDirectory() as _carpeta:
         HMAC_AUTORIZACIONES_KEY_PATH=str(_hmac),
         REDIS_URL="redis://127.0.0.1:6399/0",
         RABBITMQ_URL="amqp://127.0.0.1:5699/",
+        MS_ESTUDIANTES_URL="",
+        INTERNAL_SERVICE_TOKEN="token-interno-solo-para-pruebas-0123456789",
     )
     from config.settings import *  # noqa: F403,E402
 
