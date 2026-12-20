@@ -34,7 +34,7 @@ def filtrar_estudiantes(queryset: QuerySet[Estudiante], params) -> QuerySet[Estu
     if estado in (Estudiante.Estado.ACTIVO, Estudiante.Estado.INACTIVO):
         queryset = queryset.filter(estado=estado)
     curso_id = params.get("curso_id")
-    if curso_id is not None and str(curso_id).isdigit():
+    if curso_id is not None and str(curso_id).isascii() and str(curso_id).isdigit():
         queryset = queryset.filter(curso_id=int(curso_id))
     return queryset
 
