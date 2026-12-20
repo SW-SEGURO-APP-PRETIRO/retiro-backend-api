@@ -13,6 +13,7 @@ La arquitectura, los requisitos funcionales y de seguridad, y el modelo objetivo
 - [Requisitos del sistema](docs/system-requirements.md)
 - [Modelo de datos objetivo](docs/database-model.md)
 - [Contrato JWT](contracts/jwt.md)
+- [OpenAPI de `/api/v1/auth/*`](contracts/auth.openapi.json)
 - [Plantilla Django para nuevos servicios](services/_plantilla/README.md)
 
 ## Estado de implementación
@@ -44,7 +45,7 @@ Antes de programar, leer la asignación del issue y consultar:
 1. [Arquitectura de microservicios](docs/microservices-architecture.md): distribución de servicios y responsables (sección 6), integración GitHub y fases (sección 7).
 2. [Requisitos del sistema](docs/system-requirements.md): reglas funcionales y controles de seguridad.
 3. [Modelo de datos objetivo](docs/database-model.md): tablas propiedad de cada dominio.
-4. [Contrato JWT](contracts/jwt.md), README del servicio y issue asignado.
+4. [Contrato JWT](contracts/jwt.md), [OpenAPI de auth](contracts/auth.openapi.json), README del servicio y issue asignado.
 
 Los planes de API/WebSocket no reemplazan el OpenAPI publicado por cada servicio. No implementar ni consumir endpoints que no tengan contrato y responsable acordados.
 
@@ -69,7 +70,7 @@ No ejecutar `docker compose up <servicio>` hasta que el servicio esté registrad
 - `ms-auth` es el emisor JWT RS256; los otros servicios validan usando clave pública. Coordinar cualquier cambio a claims, expiración o autenticación con todos los consumidores y clientes.
 - Publicar OpenAPI de rutas reales con permisos, payloads, errores y paginación. Web y móvil no deben inventar contratos.
 - Para eventos RabbitMQ, acordar versión, productor, consumidores, identificador idempotente, payload, reintentos y comportamiento ante fallos. El helper compartido no es por sí mismo una especificación de eventos ni garantiza entrega transaccional.
-- Resolver la transición del monolito (sesiones Django) a microservicios (JWT) antes de conectar clientes a autenticación. El WSS autentica el JWT en el primer mensaje JSON, sin token en la URL, y cierra con `4001` si no valida en 5 segundos (`contracts/jwt.md`). El código que hoy acepte el token por query string no es el contrato de los clientes nuevos.
+- Resolver la transición del monolito (sesiones Django) a microservicios (JWT) antes de conectar clientes a autenticación. El WSS autentica el JWT en el primer mensaje JSON, sin token en la URL, y cierra con `4001` si no valida en 5 segundos (`contracts/jwt.md`). Si la URL trae `token`, ese valor no se usa y el socket cierra con `4001`.
 - La integración no está completa hasta que el flujo real pase por el Gateway y las pruebas de contrato/integración cubran productores, consumidores y cliente afectado.
 
 ### Ramas e issues backend
