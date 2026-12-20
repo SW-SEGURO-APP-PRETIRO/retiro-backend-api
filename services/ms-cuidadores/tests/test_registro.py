@@ -2,7 +2,7 @@ import pytest
 from cryptography.fernet import Fernet
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError
+from django.db import DatabaseError, IntegrityError
 
 from cuidadores import services
 from cuidadores.models import CorreoPendiente, Cuidador
@@ -294,3 +294,37 @@ def test_titular_no_oculta_otro_error_de_la_base(monkeypatch):
     monkeypatch.setattr(Cuidador, "save", falla)
     with pytest.raises(IntegrityError):
         asegurar_titular(**TITULAR)
+
+
+class BloqueoMutuo(DatabaseError):
+    def __str__(self):
+        return "('40001', 'Transaction was deadlocked ... (1205)')"
+
+
+def test_activar_reintenta_un_bloqueo_mutuo(monkeypatch, datos):
+    guardar, llamadas = services._guardar_cuenta, []
+
+    def falla_una_vez(*args):
+        llamadas.append(1)
+        if len(llamadas) == 1:
+            raise BloqueoMutuo
+        return guardar(*args)
+
+    monkeypatch.setattr(services, "_guardar_cuenta", falla_una_vez)
+    monkeypatch.setattr(services.time, "sleep", lambda segundos: None)
+    cuidador = fijo(actor(), **datos)
+    assert activar_fijo(cuidador.pk, cuentas=CuentasFalsas()).perfil_id == 77
+    assert len(llamadas) == 2
+
+
+def test_activar_no_reintenta_otros_errores(monkeypatch, datos):
+    llamadas = []
+
+    def falla(*args):
+        llamadas.append(1)
+        raise DatabaseError("otro error")
+
+    monkeypatch.setattr(services, "_guardar_cuenta", falla)
+    with pytest.raises(DatabaseError):
+        activar_fijo(fijo(actor(), **datos).pk, cuentas=CuentasFalsas())
+    assert len(llamadas) == 1

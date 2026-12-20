@@ -1,0 +1,853 @@
+openapi: 3.0.3
+info:
+  title: Retiro Escolar Seguro · ms-cuidadores
+  version: 0.1.0
+  description: Cuidadores fijos y temporales, autorizaciones y personas bloqueadas.
+paths:
+  /api/v1/cuidadores/autorizaciones/:
+    get:
+      operationId: listar_autorizaciones
+      description: '`ADMIN_ESCOLAR` ve las de su plantel. `PADRE` ve las que solicitó
+        y su propio pase. `CUIDADOR_FIJO` ve las suyas aprobadas o revocadas.'
+      summary: Listar autorizaciones, de la más reciente a la más antigua
+      parameters:
+      - in: query
+        name: estado
+        schema:
+          enum:
+          - PENDIENTE
+          - APROBADA
+          - RECHAZADO
+          - REVOCADO
+          - COMPLETADA
+          type: string
+          minLength: 1
+        description: |-
+          * `PENDIENTE` - Pendiente
+          * `APROBADA` - Aprobada
+          * `RECHAZADO` - Rechazado
+          * `REVOCADO` - Revocado
+          * `COMPLETADA` - Completada
+      - in: query
+        name: estudiante_id
+        schema:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
+        schema:
+          type: integer
+      - in: query
+        name: tipo
+        schema:
+          enum:
+          - FIJO
+          - TEMPORAL
+          type: string
+          minLength: 1
+        description: |-
+          * `FIJO` - Fijo
+          * `TEMPORAL` - Temporal
+      tags:
+      - Autorizaciones
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedAutorizacionList'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El rol no consulta autorizaciones.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: La página pedida no existe.
+  /api/v1/cuidadores/autorizaciones/{id}/:
+    get:
+      operationId: ver_autorizacion
+      summary: Ver una autorización, con la cédula del cuidador
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Autorizaciones
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutorizacionDetalle'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El rol no consulta autorizaciones.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No existe entre las autorizaciones visibles para la cuenta.
+  /api/v1/cuidadores/autorizaciones/{id}/aprobar/:
+    post:
+      operationId: aprobar_autorizacion
+      description: 'Solo `ADMIN_ESCOLAR`, con `step_up: true`. Ocupa cupo. Si el fijo
+        aún no tiene cuenta, se crea después de aprobar y recibe su clave temporal
+        por correo. Si la cuenta falla, la autorización queda aprobada y repetir esta
+        llamada reintenta solo la cuenta.'
+      summary: Aprobar la solicitud de un cuidador fijo
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Autorizaciones
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutorizacionDetalle'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: 'El rol no permite la operación, o falta `step_up: true`.'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No existe entre las autorizaciones visibles para la cuenta.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Ya fue resuelta, el estudiante no tiene cupo, o su firma no
+            es válida.
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Quedó aprobada, pero no se pudo crear la cuenta del fijo.
+  /api/v1/cuidadores/autorizaciones/{id}/rechazar/:
+    post:
+      operationId: rechazar_autorizacion
+      description: 'Solo `ADMIN_ESCOLAR`, con `step_up: true`.'
+      summary: Rechazar la solicitud de un cuidador fijo
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Autorizaciones
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Rechazo'
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutorizacionDetalle'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: 'El rol no permite la operación, o falta `step_up: true`.'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No existe entre las autorizaciones visibles para la cuenta.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: La solicitud ya fue resuelta, o su firma no es válida.
+  /api/v1/cuidadores/autorizaciones/{id}/revocar/:
+    post:
+      operationId: revocar_autorizacion
+      description: '`ADMIN_ESCOLAR`, el `PADRE` que la solicitó u otro representante
+        vigente del estudiante, con `step_up: true`. Libera el cupo. Al confirmarse
+        publica `autorizacion.revocada` en la cola `retiros.revocaciones`.'
+      summary: Revocar una autorización vigente
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Autorizaciones
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutorizacionDetalle'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: 'El rol no permite la operación, o falta `step_up: true`.'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No existe entre las autorizaciones visibles para la cuenta.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No está vigente, es el pase del propio padre, o su firma no
+            es válida.
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ms-estudiantes no responde y no hay otra forma de comprobar.
+  /api/v1/cuidadores/autorizaciones/fijos/:
+    post:
+      operationId: solicitar_fijo
+      description: 'Solo `PADRE`, con `step_up: true`, representante vigente del estudiante
+        según ms-estudiantes. Queda `PENDIENTE` y no ocupa cupo. Si otro padre ya
+        registró a esa persona, se reutiliza sin cambiar sus datos, su foto ni su
+        correo.'
+      summary: Solicitar la autorización de un cuidador fijo
+      tags:
+      - Autorizaciones
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SolicitudFijo'
+        required: true
+      security:
+      - BearerJWT: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutorizacionDetalle'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: 'No es `PADRE`, falta `step_up: true`, o el estudiante no está
+            vinculado a su cuenta.'
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Ya tiene una solicitud o autorización para el estudiante.
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ms-estudiantes o el almacén de fotos no responden. No se concede
+            nada.
+  /api/v1/cuidadores/autorizaciones/temporales/:
+    post:
+      operationId: crear_temporal
+      description: 'Solo `PADRE`, con `step_up: true`, representante vigente del estudiante
+        según ms-estudiantes. Nace `APROBADA`, con un rango de 1 a 7 días, y ocupa
+        cupo.'
+      summary: Autorizar a un cuidador temporal
+      tags:
+      - Autorizaciones
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Temporal'
+        required: true
+      security:
+      - BearerJWT: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutorizacionDetalle'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: 'No es `PADRE`, falta `step_up: true`, o el estudiante no está
+            vinculado a su cuenta.'
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El estudiante ya tiene 5 autorizaciones vigentes.
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ms-estudiantes o el almacén de fotos no responden. No se concede
+            nada.
+  /api/v1/cuidadores/internos/titulares/:
+    post:
+      operationId: autorizar_titular
+      description: Solo para ms-estudiantes, con `X-Internal-Service-Token`. Crea
+        el cuidador `es_titular` y su autorización aprobada, fuera del cupo y sin
+        otra cuenta. Repetir la llamada devuelve el mismo pase.
+      summary: Crear el pase del propio padre al quedar vigente su vínculo
+      tags:
+      - Internos
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Titular'
+        required: true
+      security:
+      - TokenServicioInterno: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutorizacionDetalle'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el token de servicio o no es válido.
+  /health:
+    get:
+      operationId: health_retrieve
+      tags:
+      - Infraestructura
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+          description: ''
+components:
+  schemas:
+    Autorizacion:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        estudiante_id:
+          type: integer
+          readOnly: true
+        cuidador:
+          allOf:
+          - $ref: '#/components/schemas/Cuidador'
+          readOnly: true
+        estado:
+          allOf:
+          - $ref: '#/components/schemas/EstadoEnum'
+          readOnly: true
+          default: PENDIENTE
+        vigente:
+          type: boolean
+          readOnly: true
+          description: Aprobada, sin vencer y con la firma correcta. Un temporal vencido
+            sigue en APROBADA.
+        fecha_inicio:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        fecha_fin:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        solicitada_por_perfil_id:
+          type: integer
+          readOnly: true
+        solicitada_en:
+          type: string
+          format: date-time
+          readOnly: true
+        acceso_emitido_en:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        rechazada_en:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        motivo_rechazo:
+          type: string
+          readOnly: true
+        revocada_en:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+      required:
+      - acceso_emitido_en
+      - cuidador
+      - estado
+      - estudiante_id
+      - fecha_fin
+      - fecha_inicio
+      - id
+      - motivo_rechazo
+      - rechazada_en
+      - revocada_en
+      - solicitada_en
+      - solicitada_por_perfil_id
+      - vigente
+    AutorizacionDetalle:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        estudiante_id:
+          type: integer
+          readOnly: true
+        cuidador:
+          allOf:
+          - $ref: '#/components/schemas/CuidadorDetalle'
+          readOnly: true
+        estado:
+          allOf:
+          - $ref: '#/components/schemas/EstadoEnum'
+          readOnly: true
+          default: PENDIENTE
+        vigente:
+          type: boolean
+          readOnly: true
+          description: Aprobada, sin vencer y con la firma correcta. Un temporal vencido
+            sigue en APROBADA.
+        fecha_inicio:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        fecha_fin:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        solicitada_por_perfil_id:
+          type: integer
+          readOnly: true
+        solicitada_en:
+          type: string
+          format: date-time
+          readOnly: true
+        acceso_emitido_en:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        rechazada_en:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        motivo_rechazo:
+          type: string
+          readOnly: true
+        revocada_en:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+      required:
+      - acceso_emitido_en
+      - cuidador
+      - estado
+      - estudiante_id
+      - fecha_fin
+      - fecha_inicio
+      - id
+      - motivo_rechazo
+      - rechazada_en
+      - revocada_en
+      - solicitada_en
+      - solicitada_por_perfil_id
+      - vigente
+    Cuidador:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        tipo:
+          allOf:
+          - $ref: '#/components/schemas/TipoEnum'
+          readOnly: true
+        es_titular:
+          type: boolean
+          readOnly: true
+        nombres:
+          type: string
+          readOnly: true
+        apellidos:
+          type: string
+          readOnly: true
+      required:
+      - apellidos
+      - es_titular
+      - id
+      - nombres
+      - tipo
+    CuidadorDetalle:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        tipo:
+          allOf:
+          - $ref: '#/components/schemas/TipoEnum'
+          readOnly: true
+        es_titular:
+          type: boolean
+          readOnly: true
+        nombres:
+          type: string
+          readOnly: true
+        apellidos:
+          type: string
+          readOnly: true
+        cedula:
+          type: string
+          readOnly: true
+      required:
+      - apellidos
+      - cedula
+      - es_titular
+      - id
+      - nombres
+      - tipo
+    DetalleError:
+      type: object
+      properties:
+        detalle:
+          type: string
+      required:
+      - detalle
+    EstadoEnum:
+      enum:
+      - PENDIENTE
+      - APROBADA
+      - RECHAZADO
+      - REVOCADO
+      - COMPLETADA
+      type: string
+      description: |-
+        * `PENDIENTE` - Pendiente
+        * `APROBADA` - Aprobada
+        * `RECHAZADO` - Rechazado
+        * `REVOCADO` - Revocado
+        * `COMPLETADA` - Completada
+    Health:
+      type: object
+      properties:
+        estado:
+          type: string
+        servicio:
+          type: string
+      required:
+      - estado
+      - servicio
+    PaginatedAutorizacionList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Autorizacion'
+    Rechazo:
+      type: object
+      properties:
+        motivo_rechazo:
+          type: string
+          default: ''
+          maxLength: 255
+    SolicitudFijo:
+      type: object
+      properties:
+        estudiante_id:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        cedula:
+          type: string
+          maxLength: 10
+        nombres:
+          type: string
+          maxLength: 100
+        apellidos:
+          type: string
+          maxLength: 100
+        foto_documento:
+          type: string
+          format: uri
+          description: 'Foto del documento: solo PNG, hasta 5 MB.'
+        correo:
+          type: string
+          format: email
+          description: Se guarda cifrado hasta crear la cuenta del fijo, que recibe
+            ahí su clave.
+          maxLength: 254
+      required:
+      - apellidos
+      - cedula
+      - correo
+      - estudiante_id
+      - foto_documento
+      - nombres
+    Temporal:
+      type: object
+      properties:
+        estudiante_id:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        cedula:
+          type: string
+          maxLength: 10
+        nombres:
+          type: string
+          maxLength: 100
+        apellidos:
+          type: string
+          maxLength: 100
+        foto_documento:
+          type: string
+          format: uri
+          description: 'Foto del documento: solo PNG, hasta 5 MB.'
+        fecha_inicio:
+          type: string
+          format: date
+        fecha_fin:
+          type: string
+          format: date
+          description: De 1 a 7 días, contando el primero.
+      required:
+      - apellidos
+      - cedula
+      - estudiante_id
+      - fecha_fin
+      - fecha_inicio
+      - foto_documento
+      - nombres
+    TipoEnum:
+      enum:
+      - FIJO
+      - TEMPORAL
+      type: string
+      description: |-
+        * `FIJO` - Fijo
+        * `TEMPORAL` - Temporal
+    Titular:
+      type: object
+      properties:
+        institucion_id:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        estudiante_id:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        perfil_id:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        cedula:
+          type: string
+          maxLength: 10
+        nombres:
+          type: string
+          maxLength: 100
+        apellidos:
+          type: string
+          maxLength: 100
+      required:
+      - apellidos
+      - cedula
+      - estudiante_id
+      - institucion_id
+      - nombres
+      - perfil_id
+  securitySchemes:
+    BearerJWT:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access RS256 emitido por ms-auth (ver contracts/jwt.md).
+    TokenServicioInterno:
+      type: apiKey
+      in: header
+      name: X-Internal-Service-Token
+      description: Token compartido entre servicios (`INTERNAL_SERVICE_TOKEN`). Nunca
+        lo envía una app.

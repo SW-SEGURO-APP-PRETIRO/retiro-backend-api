@@ -1,9 +1,10 @@
 """Registro de cuidadores fijos y temporales (BE-2.4).
 
 El plantel sale de `actor.institucion_id`, que viene del JWT. La autorización para retirar a
-un estudiante, con su cupo, estados y firma, corresponde a BE-2.5.
+un estudiante, con su cupo, estados y firma, está en `autorizaciones.py`.
 """
 import logging
+import time
 import uuid
 from contextlib import contextmanager
 from typing import Protocol
@@ -12,16 +13,18 @@ from cryptography.fernet import Fernet
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import EmailValidator
-from django.db import IntegrityError, transaction
+from django.db import Error as ErrorDeBase
+from django.db import IntegrityError, connection, transaction
 
+from cuidadores.firma import firma_valida, firmar
 from cuidadores.fotos import cifrar_png
-from cuidadores.models import CorreoPendiente, Cuidador
+from cuidadores.models import AutorizacionCuidador, CorreoPendiente, Cuidador
 
 logger = logging.getLogger(__name__)
 
 
 class PermisoDenegado(Exception):
-    """El actor no puede registrar cuidadores."""
+    """El actor no puede realizar la operación."""
 
 
 class ReautenticacionRequerida(PermisoDenegado):
@@ -97,7 +100,8 @@ def activar_fijo(cuidador_id: int, *, cuentas: Cuentas) -> Cuidador:
     """Crea la cuenta del fijo al aprobarlo y guarda su `perfil_id`. Si ya la tiene, no hace nada.
 
     Se llama fuera de toda transacción que bloquee filas: la llamada a otros servicios puede
-    tardar. Si falla, el correo pendiente se conserva y se puede reintentar.
+    tardar. Si falla, el correo pendiente se conserva y se puede reintentar. La firma de las
+    autorizaciones incluye el perfil: al guardarlo se vuelven a firmar, salvo las alteradas.
     """
     cuidador = Cuidador.objects.get(pk=cuidador_id)
     if cuidador.tipo != Cuidador.Tipo.FIJO or cuidador.es_titular:
@@ -116,16 +120,65 @@ def activar_fijo(cuidador_id: int, *, cuentas: Cuentas) -> Cuidador:
             correo=_fernet().decrypt(pendiente.correo_cifrado.encode()).decode(),
         )
     )
-    with transaction.atomic():
-        cuidador = Cuidador.objects.select_for_update().get(pk=cuidador_id)
-        if cuidador.perfil_id is None:
-            cuidador.perfil_id = perfil_id
-            cuidador.save(update_fields=["perfil_id"])
-        elif cuidador.perfil_id != perfil_id:
-            # Dos aprobaciones a la vez recibieron perfiles distintos: `Cuentas` no fue idempotente.
-            raise CuentaNoCreada("La cuenta del cuidador fijo no coincide con la ya registrada.")
-        CorreoPendiente.objects.filter(cuidador=cuidador).delete()
-    return cuidador
+    return _reintentar(lambda: _guardar_cuenta(cuidador_id, perfil_id))
+
+
+def _guardar_cuenta(cuidador_id: int, perfil_id: int) -> Cuidador:
+    try:
+        with transaction.atomic():
+            _ceder_en_bloqueos(True)
+            cuidador = Cuidador.objects.select_for_update().get(pk=cuidador_id)
+            if cuidador.perfil_id is None:
+                _guardar_perfil(cuidador, perfil_id)
+            elif cuidador.perfil_id != perfil_id:
+                # Dos aprobaciones a la vez recibieron perfiles distintos: `Cuentas` no fue idempotente.
+                raise CuentaNoCreada("La cuenta del cuidador fijo no coincide con la ya registrada.")
+            CorreoPendiente.objects.filter(cuidador=cuidador).delete()
+        return cuidador
+    finally:
+        _ceder_en_bloqueos(False)
+
+
+def _ceder_en_bloqueos(ceder: bool) -> None:
+    """Si SQL Server detecta un bloqueo mutuo, que pierda esta transacción y no la de un usuario.
+
+    Volver a firmar recorre autorizaciones de varios estudiantes sin tomar su turno.
+    """
+    if connection.vendor == "microsoft":
+        with connection.cursor() as cursor:
+            cursor.execute(f"SET DEADLOCK_PRIORITY {'LOW' if ceder else 'NORMAL'}")
+
+
+def _reintentar(funcion, intentos: int = 5):
+    """Repite una transacción que SQL Server eligió como víctima de un bloqueo mutuo."""
+    for intento in range(1, intentos + 1):
+        try:
+            return funcion()
+        except ErrorDeBase as exc:
+            if intento == intentos or not _es_bloqueo_mutuo(exc):
+                raise
+            logger.warning("Bloqueo mutuo al guardar la cuenta del fijo; intento %s", intento)
+            time.sleep(0.05 * intento)
+
+
+def _es_bloqueo_mutuo(exc: Exception) -> bool:
+    # SQLSTATE 40001 / error 1205 de SQL Server.
+    return "40001" in str(exc) or "(1205)" in str(exc)
+
+
+def _guardar_perfil(cuidador: Cuidador, perfil_id: int) -> None:
+    filas = list(AutorizacionCuidador.objects.select_for_update().filter(cuidador=cuidador))
+    for fila in filas:
+        fila.cuidador = cuidador
+    # Se comprueban antes del cambio: una fila alterada no se vuelve a firmar y sigue inválida.
+    validas = [fila for fila in filas if firma_valida(fila)]
+    cuidador.perfil_id = perfil_id
+    cuidador.save(update_fields=["perfil_id"])
+    for fila in validas:
+        fila.firma_hmac = firmar(fila)
+        fila.save(update_fields=["firma_hmac"])
+    if len(validas) < len(filas):
+        logger.error("Autorizaciones con firma inválida del cuidador %s: no se vuelven a firmar", cuidador.pk)
 
 
 def asegurar_titular(*, institucion_id: int, perfil_id: int, cedula: str, nombres: str, apellidos: str) -> Cuidador:
@@ -164,11 +217,16 @@ def _titular_existente(institucion_id: int, perfil_id: int) -> Cuidador | None:
     return Cuidador.objects.filter(institucion_id=institucion_id, perfil_id=perfil_id, es_titular=True).first()
 
 
-def _preparar(actor, tipo: str, cedula: str, nombres: str, apellidos: str) -> Cuidador:
-    if actor.rol != "PADRE" or not actor.institucion_id:
-        raise PermisoDenegado("Solo un padre registra cuidadores.")
+def exigir(actor, *roles: str) -> None:
+    """Exige uno de los roles, un plantel en el token y `step_up`."""
+    if actor.rol not in roles or not actor.institucion_id:
+        raise PermisoDenegado("Su rol no permite esta operación.")
     if actor.step_up is not True:
         raise ReautenticacionRequerida("La operación exige reautenticación.")
+
+
+def _preparar(actor, tipo: str, cedula: str, nombres: str, apellidos: str) -> Cuidador:
+    exigir(actor, "PADRE")
     cuidador = Cuidador(
         institucion_id=actor.institucion_id,
         tipo=tipo,
