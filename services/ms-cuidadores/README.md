@@ -130,6 +130,10 @@ pip install -r requirements.txt
 pytest
 ```
 
+`tests/test_criterios_be27.py` recorre por HTTP los criterios de BE-2.7 (#30): cupo de 5, bloqueo,
+revocación por estudiante, fotos cifradas y su borrado, 403 de `ADMIN_SISTEMA` y que el body no
+cambie el plantel, el rol ni el usuario. También falla si el contrato publicado no está al día.
+
 Para regenerar el contrato después de cambiar un endpoint:
 
 ```bash
