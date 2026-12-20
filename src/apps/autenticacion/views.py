@@ -109,17 +109,8 @@ class SolicitarRecuperacionView(APIView):
     def post(self, request):
         serializer = SolicitudRecuperacionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        solicitar_recuperacion(serializer.validated_data["correo"])
-        datos = {}
-        return Response(
-            {
-                "datos": datos,
-                "mensaje": (
-                    "Si el correo existe, recibirás un enlace para restablecerla. "
-                    "Revisa también la carpeta de correo no deseado."
-                ),
-            }
-        )
+        mensaje = solicitar_recuperacion(serializer.validated_data["correo"])
+        return Response({"datos": {}, "mensaje": mensaje})
 
 
 class ConfirmarRecuperacionView(APIView):

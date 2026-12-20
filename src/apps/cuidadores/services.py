@@ -9,7 +9,7 @@ Convenciones de errores (las vistas los traducen a HTTP):
 import logging
 
 from django.core.exceptions import ValidationError
-from django.core.mail import send_mail
+from shared.correo import cuerpo_clave_temporal, enviar_django
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
@@ -301,21 +301,11 @@ def _mensaje(exc):
 
 
 def _enviar_credenciales(cuidador, contrasena):
-    cuerpo = (
-        f"Hola {cuidador.nombres},\n\n"
-        "Se aprobó su acceso como cuidador fijo en Retiro Escolar Seguro.\n\n"
-        f"Usuario: {cuidador.correo}\n"
-        f"Contraseña temporal: {contrasena}\n\n"
-        "La contraseña temporal vence en 48 horas y deberá cambiarla en su primer ingreso.\n"
-        "Si no esperaba este mensaje, ignórelo y avise a la institución.\n"
-    )
     try:
-        send_mail(
-            subject="Acceso a Retiro Escolar Seguro",
-            message=cuerpo,
-            from_email=None,  # usa DEFAULT_FROM_EMAIL
-            recipient_list=[cuidador.correo],
-            fail_silently=False,
+        enviar_django(
+            cuidador.correo,
+            "Clave temporal - Retiro Escolar Seguro",
+            cuerpo_clave_temporal(contrasena, 48),
         )
     except Exception as exc:  # noqa: BLE001 - cualquier fallo de transporte debe revertir la aprobación
         logger.error("No se pudo enviar el correo de credenciales (cuidador %s): %s", cuidador.pk, type(exc).__name__)

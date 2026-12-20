@@ -9,13 +9,14 @@ import pyotp
 from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
-from django.core.mail import send_mail
 from django.db import transaction
 from django.utils import timezone
 
 from apps.auditoria.models import EventoAuditoria
 from apps.cuentas.models import Rol, Usuario
 from apps.instituciones.models import Institucion
+
+from shared.correo import cuerpo_recuperacion, enviar_django, resultado_recuperacion
 
 from .models import TokenRecuperacion
 
@@ -208,40 +209,32 @@ def cambiar_contrasena(user, contrasena_actual, nueva_contrasena):
 
 
 def solicitar_recuperacion(correo):
+    """La frase de retorno es la misma exista o no la cuenta."""
     user = Usuario._base_manager.filter(correo__iexact=correo).first()
-    if not user:
-        return None
-    token = secrets.token_urlsafe(32)
-    registro = TokenRecuperacion.objects.create(
-        usuario_id=user.pk,
-        hash_token=hashlib.sha256(token.encode("utf-8")).hexdigest(),
-        expira_en=timezone.now() + timedelta(minutes=30),
-    )
-    _registrar_auditoria(user, "SOLICITUD_RECUPERACION", "EXITO", {})
-    enlace = (
-        f"{settings.PASSWORD_RESET_URL}?{urlencode({'token': token})}"
-    )
-    try:
-        send_mail(
-            subject="Recuperación de contraseña - Retiro Seguro",
-            message=(
-                f"Hola {user.nombres},\n\n"
-                "Solicitaste recuperar tu contraseña.\n"
-                f"Usa este enlace antes de 30 minutos:\n{enlace}\n\n"
-                "Si no solicitaste este cambio, ignora este correo."
-            ),
-            from_email=None,
-            recipient_list=[user.correo],
-            fail_silently=False,
+
+    def _enviar():
+        token = secrets.token_urlsafe(32)
+        registro = TokenRecuperacion.objects.create(
+            usuario_id=user.pk,
+            hash_token=hashlib.sha256(token.encode("utf-8")).hexdigest(),
+            expira_en=timezone.now() + timedelta(minutes=30),
         )
-    except Exception:  # noqa: BLE001
-        registro.delete()
-        logging.getLogger(__name__).exception(
-            "No se pudo enviar el correo de recuperación para el usuario %s.",
-            user.pk,
-        )
-        return None
-    return None
+        _registrar_auditoria(user, "SOLICITUD_RECUPERACION", "EXITO", {})
+        enlace = f"{settings.PASSWORD_RESET_URL}?{urlencode({'token': token})}"
+        try:
+            enviar_django(
+                user.correo,
+                "Recuperación de contraseña - Retiro Seguro",
+                cuerpo_recuperacion(enlace, 30),
+            )
+        except Exception:  # noqa: BLE001
+            registro.delete()
+            logging.getLogger(__name__).exception(
+                "No se pudo enviar el correo de recuperación para el usuario %s.",
+                user.pk,
+            )
+
+    return resultado_recuperacion(user is not None, _enviar)
 
 
 def obtener_hash_token_recuperacion(token):

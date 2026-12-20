@@ -7,6 +7,7 @@ from rest_framework.views import APIView
 
 from apps.instituciones.models import Institucion
 from shared.api import PaginacionEnvuelta
+from shared.correo import MENSAJE_ADMIN_CLAVE, CorreoInseguro
 from shared.permissions import EsAdminEscolar, EsAdminSistema, EsAdminSistemaOEscolar, EsMiembroInstitucion, EsPadreOAdminEscolar
 
 from .models import Estudiante, RelacionPadreEstudiante, Rol, Usuario
@@ -69,17 +70,12 @@ class UsuarioListCreateView(APIView):
         serializer = CrearUsuarioSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
-            usuario, contrasena = crear_usuario_institucional(request.user, serializer.validated_data)
+            usuario = crear_usuario_institucional(request.user, serializer.validated_data)
+        except CorreoInseguro as exc:
+            return error("CORREO_NO_ENVIADO", str(exc), http_status=status.HTTP_503_SERVICE_UNAVAILABLE)
         except (IntegrityError, ValueError) as exc:
             return error("CONFLICTO", str(exc), http_status=status.HTTP_409_CONFLICT)
-        return ok(
-            {
-                "usuario": UsuarioSerializer(usuario).data,
-                "contrasena_temporal": contrasena,
-            },
-            "Cuenta creada con contraseña temporal.",
-            status.HTTP_201_CREATED,
-        )
+        return ok(UsuarioSerializer(usuario).data, MENSAJE_ADMIN_CLAVE, status.HTTP_201_CREATED)
 
 
 class UsuarioDetailView(APIView):
