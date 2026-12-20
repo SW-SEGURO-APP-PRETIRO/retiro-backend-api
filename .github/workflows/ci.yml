@@ -1,0 +1,75 @@
+# CI chico del contrato. No cierra BE-5.4: no corre bandit, Docker, Prometheus ni Grafana.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  contrato:
+    name: contrato
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: pytest del contrato
+        run: |
+          python -m pip install --disable-pip-version-check pytest
+          python -m pytest contracts/tests -q
+
+      - name: oasdiff sobre contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          ver=1.46.0
+          suma=f426537c8798109d096d2b72e63b02bfcc1de03f3b732c215032b872f76b39c9
+          archivo="oasdiff_${ver}_linux_amd64.tar.gz"
+          curl -fsSL -o "/tmp/${archivo}" \
+            "https://github.com/oasdiff/oasdiff/releases/download/v${ver}/${archivo}"
+          echo "${suma}  /tmp/${archivo}" | sha256sum -c -
+          tar -C /usr/local/bin -xzf "/tmp/${archivo}" oasdiff
+
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags origin "${{ github.base_ref }}"
+            base="origin/${{ github.base_ref }}"
+          else
+            base="HEAD^"
+          fi
+
+          archivos=$(
+            {
+              git ls-tree -r --name-only "$base" -- contracts
+              git ls-tree -r --name-only HEAD -- contracts
+            } | grep -E '^contracts/[^/]+\.(json|ya?ml)$' | sort -u || true
+          )
+          if [ -z "$archivos" ]; then
+            echo "no hay OpenAPI en contracts/"
+            exit 1
+          fi
+
+          while IFS= read -r spec; do
+            [ -n "$spec" ] || continue
+            en_base=0
+            en_head=0
+            git cat-file -e "$base:$spec" 2>/dev/null && en_base=1 || true
+            git cat-file -e "HEAD:$spec" 2>/dev/null && en_head=1 || true
+            if [ "$en_base" -eq 1 ] && [ "$en_head" -eq 1 ]; then
+              git show "$base:$spec" > /tmp/oas-base
+              oasdiff breaking /tmp/oas-base "$spec" --fail-on ERR
+            elif [ "$en_head" -eq 1 ]; then
+              echo "contrato nuevo, sin base para comparar: $spec"
+            else
+              echo "se eliminó un OpenAPI: $spec"
+              exit 1
+            fi
+          done <<< "$archivos"
