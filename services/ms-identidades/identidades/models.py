@@ -5,10 +5,18 @@ hay claves foráneas entre bases de datos.
 """
 from django.core.exceptions import ValidationError
 from django.db import models
+from itertools import combinations
+
 from django.db.models import F, Q
 from django.utils import timezone
 
-from identidades.validadores import validar_cedula_ec
+from shared.validadores import validar_cedula_ec
+
+# Toda combinación válida de días: sin repetir, en orden y entre 1 y 7. La restricción de la
+# base la usa para rechazar valores como "0,8" o "2,1" que no pasaron por clean().
+DIAS_VALIDOS = [
+    ",".join(str(dia) for dia in dias) for cantidad in range(1, 8) for dias in combinations(range(1, 8), cantidad)
+]
 
 
 class PerfilPersona(models.Model):
@@ -81,7 +89,7 @@ class MembresiaInstitucion(models.Model):
                         hora_fin__isnull=False,
                         hora_fin__gt=F("hora_inicio"),
                     )
-                    & ~Q(dias_semana="")
+                    & Q(dias_semana__in=DIAS_VALIDOS)
                 )
                 | (
                     Q(

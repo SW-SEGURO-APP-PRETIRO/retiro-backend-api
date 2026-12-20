@@ -165,7 +165,8 @@ paths:
   /api/v1/identidades/membresias/{id}/desactivar/:
     post:
       operationId: desactivar_membresia
-      description: 'Exige `step_up: true`. Todavía no publica `membresia.desactivada`.'
+      description: 'Exige `step_up: true`. Al confirmar la baja publica `membresia.desactivada`
+        en `audit.events`, con la membresía, la cuenta y el rol.'
       summary: Desactivar una membresía
       parameters:
       - in: path

@@ -22,19 +22,29 @@ Contrato: [`contracts/openapi-ms-identidades.yaml`](../../contracts/openapi-ms-i
 
 | Método y ruta | Quién | Para qué |
 |---|---|---|
-| `GET /api/v1/identidades/membresias/` | `ADMIN_ESCOLAR` | Listar su plantel. Filtros `rol` y `estado`; 20 por página, máximo 100. |
+| `GET /api/v1/identidades/membresias/` | `ADMIN_ESCOLAR` | Listar su plantel. Filtros `rol` y `estado`; 20 por página y máximo 100 (`PAGINACION_TAMANO`, `PAGINACION_MAXIMO`). |
 | `POST /api/v1/identidades/membresias/` | `ADMIN_ESCOLAR` + `step_up` | Alta |
 | `GET /api/v1/identidades/membresias/<id>/` | `ADMIN_ESCOLAR` | Ver una |
-| `POST /api/v1/identidades/membresias/<id>/desactivar/` | `ADMIN_ESCOLAR` + `step_up` | Baja |
+| `POST /api/v1/identidades/membresias/<id>/desactivar/` | `ADMIN_ESCOLAR` + `step_up` | Baja. Publica `membresia.desactivada` |
 | `POST /api/v1/identidades/membresias/<id>/reactivar/` | `ADMIN_ESCOLAR` + `step_up` | Reactivación |
 | `GET /api/v1/identidades/mi-perfil/` | Cualquier rol | Datos propios y, para el guardia, puerta y jornada |
 
 Errores: `{"detalle": "..."}`, salvo los de datos, que van por campo: `{"rol": ["..."]}`.
 
+## Eventos
+
+Al confirmar una baja, publica en `audit.events` (con `shared.event_bus.publicar_evento_auditoria`):
+
+```json
+{"tipo": "membresia.desactivada", "categoria": "OPERATIVA", "institucion_id": 1, "actor_id": 10,
+ "resultado": "EXITO", "detalle": {"membresia_id": 7, "usuario_id": 20, "rol": "GUARDIA"}}
+```
+
+Si RabbitMQ no responde, la baja se mantiene y el fallo queda en el log.
+
 ## Pendiente
 
 - Comprobar que la puerta pertenece al plantel (necesita `ms-instituciones`).
-- Publicar `membresia.desactivada` (contrato de eventos, #41).
 - Registrar el servicio en `docker-compose.yml` y en el gateway.
 
 ## Pruebas

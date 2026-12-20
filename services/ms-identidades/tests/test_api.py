@@ -7,6 +7,7 @@ import pytest
 from django.conf import settings
 from rest_framework.test import APIClient
 
+from identidades import services
 from identidades.models import MembresiaInstitucion
 from shared import jwt_auth
 from tests.conftest import OTRO_PLANTEL, PLANTEL, crear_membresia, crear_perfil
@@ -29,8 +30,9 @@ class RedisFalso:
     def __init__(self):
         self.revocados = set()
 
-    def sismember(self, clave, valor):
-        return clave == "jti_revocados" and valor in self.revocados
+    def exists(self, clave):
+        # shared.jwt_auth guarda una clave por token revocado: jti_revocado:<jti>.
+        return int(clave.startswith("jti_revocado:") and clave.removeprefix("jti_revocado:") in self.revocados)
 
 
 @pytest.fixture(autouse=True)
@@ -260,3 +262,26 @@ def test_mi_perfil_de_admin_sistema_no_tiene_membresia():
 
 def test_mi_perfil_sin_registro_responde_404():
     assert cliente(usuario_id=77, rol="PADRE").get(MI_PERFIL).status_code == 404
+
+
+def test_desactivar_por_http_publica_con_actor_e_ip(admin, monkeypatch, django_capture_on_commit_callbacks):
+    crear_perfil(20)
+    membresia = crear_membresia(20, "CUIDADOR_FIJO")
+    eventos = []
+    monkeypatch.setattr(services, "publicar_evento_auditoria", lambda **evento: eventos.append(evento))
+    with django_capture_on_commit_callbacks(execute=True):
+        respuesta = cliente().post(f"{URL}{membresia.pk}/desactivar/", REMOTE_ADDR="190.12.3.4")
+    assert respuesta.status_code == 200
+    [evento] = eventos
+    assert (evento["tipo"], evento["actor_id"], evento["ip_origen"]) == ("membresia.desactivada", 10, "190.12.3.4")
+
+
+def test_tamano_de_pagina_configurable(admin, settings):
+    for usuario_id in (20, 21, 22):
+        crear_perfil(usuario_id)
+        crear_membresia(usuario_id, "CUIDADOR_FIJO")
+    settings.PAGINACION_TAMANO = 2
+    settings.PAGINACION_MAXIMO = 3
+    api = cliente()
+    assert len(api.get(URL).json()["results"]) == 2
+    assert len(api.get(URL, {"page_size": 50}).json()["results"]) == 3

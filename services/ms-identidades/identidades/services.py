@@ -10,9 +10,12 @@ from django.db import IntegrityError, transaction
 from django.db.models import QuerySet
 
 from identidades.models import MembresiaInstitucion, PerfilPersona
+from shared.event_bus import publicar_evento_auditoria
 
 Rol = MembresiaInstitucion.Rol
 Estado = MembresiaInstitucion.Estado
+
+EVENTO_DESACTIVADA = "membresia.desactivada"
 
 
 class PermisoDenegado(Exception):
@@ -84,9 +87,7 @@ def alta_membresia(
     membresia.full_clean(validate_unique=False, validate_constraints=False)
     _exigir_perfil(membresia)
 
-    existente = MembresiaInstitucion.objects.filter(
-        usuario_id=usuario_id, institucion_id=actor.institucion_id, rol=rol
-    ).first()
+    existente = _membresia_existente(usuario_id, actor.institucion_id, rol)
     if existente is not None:
         if existente.estado == Estado.INACTIVA:
             raise ConflictoMembresia("La membresía ya existe y está inactiva: hay que reactivarla.")
@@ -95,13 +96,19 @@ def alta_membresia(
         with transaction.atomic():
             membresia.save()
     except IntegrityError as exc:
-        # Otra petición creó la misma membresía después de la consulta anterior.
-        raise ConflictoMembresia("La cuenta ya tiene ese rol en el plantel.") from exc
+        # Solo es conflicto si otra petición creó la misma membresía después de la consulta
+        # anterior. Cualquier otra violación de la base no se disfraza de 409.
+        if MembresiaInstitucion.objects.filter(
+            usuario_id=usuario_id, institucion_id=actor.institucion_id, rol=rol
+        ).exists():
+            raise ConflictoMembresia("La cuenta ya tiene ese rol en el plantel.") from exc
+        raise
     return membresia
 
 
 @transaction.atomic
-def desactivar_membresia(actor, membresia_id: int) -> MembresiaInstitucion:
+def desactivar_membresia(actor, membresia_id: int, *, ip_origen: str | None = None) -> MembresiaInstitucion:
+    """Al confirmar la transacción publica `membresia.desactivada` en `audit.events`."""
     administradores = _autorizar(actor)
     membresia = _del_plantel(actor, membresia_id, MembresiaInstitucion.objects.select_for_update())
     if membresia.estado == Estado.INACTIVA:
@@ -110,6 +117,17 @@ def desactivar_membresia(actor, membresia_id: int) -> MembresiaInstitucion:
         raise ConflictoMembresia("El plantel no puede quedarse sin un administrador escolar activo.")
     membresia.estado = Estado.INACTIVA
     membresia.save(update_fields=["estado"])
+    evento = {
+        "institucion_id": membresia.institucion_id,
+        "actor_id": int(actor.id),
+        "ip_origen": ip_origen,
+        "detalle": {"membresia_id": membresia.pk, "usuario_id": membresia.usuario_id, "rol": membresia.rol},
+    }
+    # Solo si la baja queda guardada. Si RabbitMQ falla, la baja se mantiene y el error
+    # queda en el log: la membresía ya no autoriza nada en este servicio.
+    transaction.on_commit(
+        lambda: publicar_evento_auditoria(categoria="OPERATIVA", tipo=EVENTO_DESACTIVADA, **evento)
+    )
     return membresia
 
 
@@ -123,6 +141,10 @@ def reactivar_membresia(actor, membresia_id: int) -> MembresiaInstitucion:
     membresia.estado = Estado.ACTIVA
     membresia.save(update_fields=["estado"])
     return membresia
+
+
+def _membresia_existente(usuario_id: int, institucion_id: int, rol: str) -> MembresiaInstitucion | None:
+    return MembresiaInstitucion.objects.filter(usuario_id=usuario_id, institucion_id=institucion_id, rol=rol).first()
 
 
 def _autorizar(actor) -> list[MembresiaInstitucion]:

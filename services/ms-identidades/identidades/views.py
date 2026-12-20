@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from identidades import services
+from shared.event_bus import ip_cliente
 from identidades.models import MembresiaInstitucion
 from identidades.serializers import (
     AltaMembresiaSerializer,
@@ -39,9 +40,11 @@ def health(request):
 
 
 class PaginacionMembresias(PageNumberPagination):
-    page_size = 20
     page_size_query_param = "page_size"
-    max_page_size = 100
+
+    def __init__(self):
+        self.page_size = settings.PAGINACION_TAMANO
+        self.max_page_size = settings.PAGINACION_MAXIMO
 
 
 class MembresiaListCreateView(GenericAPIView):
@@ -121,7 +124,10 @@ class MembresiaDesactivarView(APIView):
         operation_id="desactivar_membresia",
         tags=["Membresías"],
         summary="Desactivar una membresía",
-        description="Exige `step_up: true`. Todavía no publica `membresia.desactivada`.",
+        description=(
+            "Exige `step_up: true`. Al confirmar la baja publica `membresia.desactivada` en `audit.events`, "
+            "con la membresía, la cuenta y el rol."
+        ),
         request=None,
         responses={
             200: MembresiaSerializer,
@@ -134,7 +140,7 @@ class MembresiaDesactivarView(APIView):
         },
     )
     def post(self, request, pk: int):
-        return _responder(services.desactivar_membresia(request.user, pk))
+        return _responder(services.desactivar_membresia(request.user, pk, ip_origen=ip_cliente(request)))
 
 
 class MembresiaReactivarView(APIView):

@@ -4,7 +4,7 @@ import pytest
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError
 
-from identidades.models import MembresiaInstitucion, PerfilPersona
+from identidades.models import DIAS_VALIDOS, MembresiaInstitucion, PerfilPersona
 from tests.conftest import cedula, crear_membresia, crear_perfil
 
 pytestmark = pytest.mark.django_db
@@ -72,3 +72,18 @@ def test_la_base_acepta_guardia_completo():
 def test_textos_sin_datos_personales():
     assert str(crear_perfil(1)).startswith("Perfil ")
     assert "Ana" not in str(PerfilPersona.objects.get())
+
+
+def test_dias_validos():
+    assert len(DIAS_VALIDOS) == 127
+    assert {"1", "7", "1,2,3,4,5", "1,2,3,4,5,6,7"} <= set(DIAS_VALIDOS)
+
+
+@pytest.mark.parametrize("dias", ["0", "8", "1,8", "2,1", "1,1", "1,2,", " 1", "a", "1;2"])
+def test_la_base_rechaza_dias_fuera_de_rango_o_desordenados(dias):
+    with pytest.raises(IntegrityError):
+        crear_membresia(20, "GUARDIA", puerta_id=3, hora_inicio=time(7), hora_fin=time(14), dias_semana=dias)
+
+
+def test_la_base_acepta_dias_validos():
+    crear_membresia(20, "GUARDIA", puerta_id=3, hora_inicio=time(7), hora_fin=time(14), dias_semana="1,3,5")

@@ -65,6 +65,9 @@ with open(env("JWT_PUBLIC_KEY_PATH")) as _f:
 REDIS_URL = env("REDIS_URL")
 RABBITMQ_URL = env("RABBITMQ_URL")
 
+PAGINACION_TAMANO = env.int("PAGINACION_TAMANO", default=20)
+PAGINACION_MAXIMO = env.int("PAGINACION_MAXIMO", default=100)
+
 LANGUAGE_CODE = "es"
 TIME_ZONE = "America/Guayaquil"
 USE_TZ = True

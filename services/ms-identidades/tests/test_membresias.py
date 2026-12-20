@@ -1,8 +1,12 @@
 from datetime import time
 
+import logging
+
 import pytest
 from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 
+from identidades import services
 from identidades.models import MembresiaInstitucion
 from identidades.services import (
     ConflictoMembresia,
@@ -13,6 +17,7 @@ from identidades.services import (
     desactivar_membresia,
     reactivar_membresia,
 )
+from shared import event_bus
 from tests.conftest import OTRO_PLANTEL, PLANTEL, actor, crear_membresia, crear_perfil
 
 pytestmark = pytest.mark.django_db
@@ -190,3 +195,113 @@ def test_con_varios_admins_activos_se_puede_desactivar_uno(admin):
     crear_perfil(11)
     segundo = alta_membresia(admin, usuario_id=11, rol="ADMIN_ESCOLAR")
     assert desactivar_membresia(admin, segundo.pk).estado == "INACTIVA"
+
+
+# --- Carreras en el alta ---
+
+
+def test_alta_simultanea_de_la_misma_membresia_es_conflicto(admin, monkeypatch):
+    crear_perfil(20)
+    crear_membresia(20, "CUIDADOR_FIJO")
+    # Otra petición la creó entre la consulta previa y el INSERT.
+    monkeypatch.setattr(services, "_membresia_existente", lambda *datos: None)
+    with pytest.raises(ConflictoMembresia):
+        alta_membresia(admin, usuario_id=20, rol="CUIDADOR_FIJO")
+
+
+def test_otro_error_de_la_base_no_se_responde_como_conflicto(admin, monkeypatch):
+    crear_perfil(20)
+
+    def falla(self, *args, **kwargs):
+        raise IntegrityError("ck_membresia_jornada_guardia")
+
+    monkeypatch.setattr(MembresiaInstitucion, "save", falla)
+    with pytest.raises(IntegrityError):
+        alta_membresia(admin, usuario_id=20, rol="CUIDADOR_FIJO")
+
+
+# --- Evento membresia.desactivada ---
+
+
+@pytest.fixture
+def eventos(monkeypatch):
+    publicados = []
+    monkeypatch.setattr(services, "publicar_evento_auditoria", lambda **evento: publicados.append(evento))
+    return publicados
+
+
+def test_desactivar_publica_el_evento_solo_al_confirmar(admin, eventos, django_capture_on_commit_callbacks):
+    crear_perfil(20)
+    membresia = alta_membresia(admin, usuario_id=20, rol="GUARDIA", **JORNADA)
+    with django_capture_on_commit_callbacks() as pendientes:
+        desactivar_membresia(admin, membresia.pk, ip_origen="190.12.3.4")
+    assert eventos == []
+    for publicar in pendientes:
+        publicar()
+    assert eventos == [
+        {
+            "categoria": "OPERATIVA",
+            "tipo": "membresia.desactivada",
+            "institucion_id": PLANTEL,
+            "actor_id": 10,
+            "ip_origen": "190.12.3.4",
+            "detalle": {"membresia_id": membresia.pk, "usuario_id": 20, "rol": "GUARDIA"},
+        }
+    ]
+
+
+def test_ninguna_otra_operacion_publica_el_evento(admin, eventos, django_capture_on_commit_callbacks):
+    crear_perfil(20)
+    crear_perfil(21)
+    propia = MembresiaInstitucion.objects.get(usuario_id=10)
+    inactiva = crear_membresia(21, "CUIDADOR_FIJO", estado="INACTIVA")
+    with django_capture_on_commit_callbacks(execute=True):
+        membresia = alta_membresia(admin, usuario_id=20, rol="CUIDADOR_FIJO")
+        with pytest.raises(ConflictoMembresia):
+            desactivar_membresia(admin, propia.pk)
+        with pytest.raises(ReautenticacionRequerida):
+            desactivar_membresia(actor(step_up=False), membresia.pk)
+        with pytest.raises(ConflictoMembresia):
+            desactivar_membresia(admin, inactiva.pk)
+        reactivar_membresia(admin, inactiva.pk)
+    assert eventos == []
+
+
+def test_si_la_transaccion_se_revierte_no_publica(admin, eventos, django_capture_on_commit_callbacks):
+    crear_perfil(20)
+    membresia = alta_membresia(admin, usuario_id=20, rol="CUIDADOR_FIJO")
+    with django_capture_on_commit_callbacks(execute=True):
+        with pytest.raises(RuntimeError), transaction.atomic():
+            desactivar_membresia(admin, membresia.pk)
+            raise RuntimeError
+    membresia.refresh_from_db()
+    assert (membresia.estado, eventos) == ("ACTIVA", [])
+
+
+def test_el_evento_llega_a_audit_events(admin, monkeypatch, django_capture_on_commit_callbacks):
+    crear_perfil(20)
+    membresia = alta_membresia(admin, usuario_id=20, rol="CUIDADOR_FIJO")
+    enviados = []
+    monkeypatch.setattr(event_bus, "publicar", lambda cola, evento: enviados.append((cola, evento)))
+    with django_capture_on_commit_callbacks(execute=True):
+        desactivar_membresia(admin, membresia.pk)
+    [(cola, evento)] = enviados
+    assert cola == "audit.events"
+    assert (evento["tipo"], evento["resultado"]) == ("membresia.desactivada", "EXITO")
+    assert evento["institucion_id"] == PLANTEL
+    assert evento["detalle"]["membresia_id"] == membresia.pk
+
+
+def test_si_rabbitmq_falla_la_baja_se_mantiene(admin, monkeypatch, caplog, django_capture_on_commit_callbacks):
+    crear_perfil(20)
+    membresia = alta_membresia(admin, usuario_id=20, rol="CUIDADOR_FIJO")
+
+    def sin_rabbitmq(cola, evento):
+        raise ConnectionError("sin conexión")
+
+    monkeypatch.setattr(event_bus, "publicar", sin_rabbitmq)
+    with caplog.at_level(logging.WARNING), django_capture_on_commit_callbacks(execute=True):
+        desactivar_membresia(admin, membresia.pk)
+    membresia.refresh_from_db()
+    assert membresia.estado == "INACTIVA"
+    assert "membresia.desactivada" in caplog.text
