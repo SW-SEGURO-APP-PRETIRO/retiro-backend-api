@@ -6,4 +6,4 @@ class InstitucionesConfig(AppConfig):
     name = "instituciones"
 
     def ready(self) -> None:
-        import instituciones.schema  # noqa: F401
+        import shared.drf_jwt  # noqa: F401

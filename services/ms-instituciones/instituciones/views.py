@@ -9,7 +9,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from instituciones.eventos import ErrorPublicacionEvento, ip_cliente
+from shared.event_bus import ErrorPublicacionEvento, ip_cliente
 from instituciones.models import Curso, Institucion, Puerta
 from instituciones.permissions import (
     EsAdminEscolar,
@@ -219,7 +219,7 @@ class RechazarInstitucionView(APIView):
             )
         except EstadoInstitucionInvalidoError as exc:
             return Response({"detalle": str(exc)}, status=status.HTTP_409_CONFLICT)
-        except ErrorPublicacionEvento as exc:
+        except (ProvisionadorCuentaError, ErrorPublicacionEvento) as exc:
             return Response({"detalle": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(InstitucionSerializer(institucion).data)
 
@@ -465,6 +465,7 @@ class CursoDetailView(APIView):
 
     @extend_schema(
         tags=["Cursos"],
+        description="Desactiva lógicamente el curso (activo=false) para preservar integridad referencial con ms-estudiantes.",
         responses={204: None, 403: DetalleErrorSerializer, 404: DetalleErrorSerializer},
     )
     def delete(self, request, pk: int):
@@ -581,6 +582,7 @@ class PuertaDetailView(APIView):
 
     @extend_schema(
         tags=["Puertas"],
+        description="Desactiva lógicamente la puerta (activa=false) para preservar integridad referencial con otros servicios.",
         responses={204: None, 403: DetalleErrorSerializer, 404: DetalleErrorSerializer},
     )
     def delete(self, request, pk: int):

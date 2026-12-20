@@ -19,16 +19,18 @@ paths:
         schema:
           type: string
         description: ACTIVO o INACTIVO.
-      - in: query
-        name: page
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
         schema:
           type: integer
-        description: Activa paginación (20 por página).
-      - in: query
-        name: page_size
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
         schema:
           type: integer
-        description: Tamaño de página (máx. 100).
       - in: query
         name: q
         schema:
@@ -43,9 +45,7 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Estudiante'
+                $ref: '#/components/schemas/PaginatedEstudianteList'
           description: ''
         '400':
           content:
@@ -574,6 +574,19 @@ paths:
   /api/v1/estudiantes/sin-representante/:
     get:
       operationId: api_v1_estudiantes_sin_representante_list
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
+        schema:
+          type: integer
       tags:
       - Estudiantes
       security:
@@ -583,9 +596,7 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Estudiante'
+                $ref: '#/components/schemas/PaginatedEstudianteList'
           description: ''
         '403':
           content:
@@ -688,7 +699,7 @@ components:
       properties:
         foto:
           type: string
-          format: uri
+          format: binary
       required:
       - foto
     Health:
@@ -701,6 +712,29 @@ components:
       required:
       - estado
       - servicio
+    PaginatedEstudianteList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Estudiante'
     PatchedEstudiante:
       type: object
       properties:

@@ -1,40 +1,25 @@
-"""Permisos RBAC y extracción segura de claims JWT para ms-instituciones."""
+"""Permisos RBAC para ms-instituciones (helpers de claims importados de shared.drf_jwt)."""
 from rest_framework.permissions import BasePermission
 
 from instituciones.models import Institucion
-
-ROLES_VALIDOS = frozenset(
-    {
-        "ADMIN_SISTEMA",
-        "ADMIN_ESCOLAR",
-        "PADRE",
-        "GUARDIA",
-        "CUIDADOR_FIJO",
-    }
+from shared.drf_jwt import (
+    ROLES_INSTITUCIONALES,
+    ROLES_VALIDOS,
+    obtener_institucion_id_usuario,
+    obtener_usuario_id,
 )
-ROLES_INSTITUCIONALES = frozenset({"ADMIN_ESCOLAR", "PADRE", "GUARDIA", "CUIDADOR_FIJO"})
 
-
-def obtener_usuario_id(user) -> int | None:
-    raw = getattr(user, "id", None)
-    if raw is None or isinstance(raw, bool):
-        return None
-    try:
-        valor = int(raw)
-    except (TypeError, ValueError):
-        return None
-    return valor if valor > 0 else None
-
-
-def obtener_institucion_id_usuario(user) -> int | None:
-    raw = getattr(user, "institucion_id", None)
-    if raw is None or isinstance(raw, bool):
-        return None
-    try:
-        valor = int(raw)
-    except (TypeError, ValueError):
-        return None
-    return valor if valor > 0 else None
+__all__ = [
+    "ROLES_INSTITUCIONALES",
+    "ROLES_VALIDOS",
+    "obtener_institucion_id_usuario",
+    "obtener_usuario_id",
+    "RolValidoPermission",
+    "EsAdminSistema",
+    "EsAdminEscolar",
+    "EsMiembroInstitucion",
+    "EsInstitucionActiva",
+]
 
 
 class RolValidoPermission(BasePermission):

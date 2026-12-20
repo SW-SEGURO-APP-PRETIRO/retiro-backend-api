@@ -1,94 +1,32 @@
-"""Publicación de eventos versionados hacia RabbitMQ y sincronización de estado en Redis."""
+"""Señales de revocación y sincronización en Redis propias de ms-instituciones."""
 import logging
 import uuid
 
-from shared import jwt_auth
-from shared.event_bus import publicar
+from shared import event_bus, jwt_auth
+from shared.event_bus import (
+    COLA_AUDITORIA,
+    VERSION_EVENTO,
+    ErrorPublicacionEvento,
+    ip_cliente,
+    publicar_evento_auditoria,
+)
 
 logger = logging.getLogger(__name__)
 
-COLA_AUDITORIA = "audit.events"
 COLA_REVOCACION_AUTH = "auth.revocaciones"
 REDIS_SET_INSTITUCIONES_SUSPENDIDAS = "instituciones_suspendidas"
-VERSION_EVENTO = "1.0"
-_CLAVES_SENSIBLES = frozenset({"contrasena", "password", "token", "secret", "totp_secret"})
 
-
-class ErrorPublicacionEvento(RuntimeError):
-    """Error al publicar un evento obligatorio en el bus o sincronizar estado en Redis."""
-
-
-def ip_cliente(request) -> str | None:
-    if request is None:
-        return None
-    forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
-    if forwarded:
-        return forwarded.split(",")[0].strip()[:45]
-    remote = request.META.get("REMOTE_ADDR")
-    return str(remote).strip()[:45] if remote else None
-
-
-def _sanitizar_detalle(detalle: dict | None) -> dict:
-    if not detalle:
-        return {}
-    return {
-        clave: valor
-        for clave, valor in detalle.items()
-        if str(clave).lower() not in _CLAVES_SENSIBLES
-    }
-
-
-def publicar_evento_auditoria(
-    *,
-    institucion_id: int,
-    categoria: str,
-    tipo: str,
-    actor_id: int | None,
-    ip_origen: str | None = None,
-    resultado: str = "EXITO",
-    detalle: dict | None = None,
-    obligatorio: bool = False,
-) -> str:
-    """Publica un evento versionado e idempotente en `audit.events`."""
-    event_id = str(uuid.uuid4())
-    detalle_limpio = _sanitizar_detalle(detalle)
-    evento = {
-        "version": VERSION_EVENTO,
-        "event_id": event_id,
-        "institucion_id": institucion_id,
-        "categoria": categoria,
-        "tipo": tipo,
-        "actor_id": actor_id,
-        "ip_origen": ip_origen,
-        "resultado": resultado,
-        "detalle": {
-            "version": VERSION_EVENTO,
-            "event_id": event_id,
-            **detalle_limpio,
-        },
-    }
-    try:
-        publicar(COLA_AUDITORIA, evento)
-    except Exception as exc:  # noqa: BLE001
-        if obligatorio:
-            logger.error(
-                "No se pudo publicar evento obligatorio %s (event_id=%s) en %s.",
-                tipo,
-                event_id,
-                COLA_AUDITORIA,
-                exc_info=True,
-            )
-            raise ErrorPublicacionEvento(
-                "No se pudo publicar el evento obligatorio de auditoría."
-            ) from exc
-        logger.warning(
-            "No se pudo publicar evento %s (event_id=%s) en %s; la operación local continuó.",
-            tipo,
-            event_id,
-            COLA_AUDITORIA,
-            exc_info=True,
-        )
-    return event_id
+__all__ = [
+    "COLA_AUDITORIA",
+    "COLA_REVOCACION_AUTH",
+    "REDIS_SET_INSTITUCIONES_SUSPENDIDAS",
+    "VERSION_EVENTO",
+    "ErrorPublicacionEvento",
+    "ip_cliente",
+    "publicar_evento_auditoria",
+    "publicar_senal_revocacion_institucion",
+    "sincronizar_estado_institucion_redis",
+]
 
 
 def publicar_senal_revocacion_institucion(
@@ -115,7 +53,7 @@ def publicar_senal_revocacion_institucion(
         "ip_origen": ip_origen,
     }
     try:
-        publicar(COLA_REVOCACION_AUTH, evento)
+        event_bus.publicar(COLA_REVOCACION_AUTH, evento)
     except Exception as exc:  # noqa: BLE001
         logger.error(
             "No se pudo publicar señal obligatoria en %s (institucion_id=%s, accion=%s, event_id=%s).",

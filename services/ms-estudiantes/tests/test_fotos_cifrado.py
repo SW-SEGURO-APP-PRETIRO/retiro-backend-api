@@ -366,7 +366,7 @@ def test_fallo_rabbitmq_tras_borrar_foto_restaura_objeto_y_revierte_bd(fake_stor
     def _boom(*_args, **_kwargs):
         raise ConnectionError("RabbitMQ caído")
 
-    monkeypatch.setattr("estudiantes.eventos.publicar", _boom)
+    monkeypatch.setattr("shared.event_bus.publicar", _boom)
 
     resp_del = client.delete(f"/api/v1/estudiantes/{est.pk}/foto-documento/")
     assert resp_del.status_code == 503

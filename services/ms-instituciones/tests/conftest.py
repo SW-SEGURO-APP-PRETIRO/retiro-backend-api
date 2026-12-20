@@ -47,6 +47,7 @@ class InMemoryProvisionadorCuenta:
     def __init__(self) -> None:
         self.registros: dict[int, dict] = {}
         self.llamadas_activar: list[int] = []
+        self.desactivaciones: list[dict] = []
         self.compensaciones: list[dict] = []
         self._seq = 100
 
@@ -73,6 +74,22 @@ class InMemoryProvisionadorCuenta:
         assert registro["usuario_id"] == institucion.creada_por_id
         registro["estado"] = "ACTIVA"
 
+    def desactivar_postulante(
+        self,
+        *,
+        institucion_id: int,
+        usuario_id: int | None = None,
+    ) -> None:
+        self.desactivaciones.append(
+            {
+                "institucion_id": institucion_id,
+                "usuario_id": usuario_id,
+            }
+        )
+        registro = self.registros.get(institucion_id)
+        if registro is not None:
+            registro["estado"] = "PENDIENTE"
+
     def compensar_postulante(
         self,
         *,
@@ -87,9 +104,7 @@ class InMemoryProvisionadorCuenta:
                 "correo": correo,
             }
         )
-        registro = self.registros.get(institucion_id)
-        if registro is not None and registro.get("estado") == "PENDIENTE":
-            self.registros.pop(institucion_id, None)
+        self.registros.pop(institucion_id, None)
 
 
 @pytest.fixture(autouse=True)
@@ -106,7 +121,7 @@ def eventos_publicados(monkeypatch):
     def _fake_publicar(cola: str, evento: dict) -> None:
         capturados.append((cola, evento))
 
-    monkeypatch.setattr("instituciones.eventos.publicar", _fake_publicar)
+    monkeypatch.setattr("shared.event_bus.publicar", _fake_publicar)
     return capturados
 
 

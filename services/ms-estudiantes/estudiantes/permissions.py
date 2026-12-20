@@ -1,7 +1,8 @@
-"""Permisos RBAC, bloqueo estricto a ADMIN_SISTEMA, verificación de institución activa y lectura segura de perfil_id."""
+"""Permisos RBAC, bloqueo estricto a ADMIN_SISTEMA y validación cacheada de institución activa."""
 import logging
+import threading
+import time
 
-import jwt
 from django.conf import settings
 from rest_framework import status
 from rest_framework.exceptions import APIException
@@ -9,18 +10,59 @@ from rest_framework.permissions import BasePermission
 
 from estudiantes.instituciones_client import InstitucionesServicioError, get_instituciones_client
 from shared import jwt_auth
+from shared.drf_jwt import (
+    ROLES_VALIDOS,
+    obtener_institucion_id_usuario,
+    obtener_perfil_id,
+    obtener_usuario_id,
+)
 
 logger = logging.getLogger(__name__)
 
-ROLES_VALIDOS = frozenset(
-    {
-        "ADMIN_SISTEMA",
-        "ADMIN_ESCOLAR",
-        "PADRE",
-        "GUARDIA",
-        "CUIDADOR_FIJO",
-    }
-)
+_cache_lock = threading.Lock()
+_institucion_activa_cache: dict[int, float] = {}
+
+__all__ = [
+    "ROLES_VALIDOS",
+    "obtener_usuario_id",
+    "obtener_institucion_id_usuario",
+    "obtener_perfil_id",
+    "ServicioInstitucionesNoDisponible",
+    "limpiar_cache_institucion_activa",
+    "invalidar_cache_institucion",
+    "EsAdminEscolar",
+    "EsAdminEscolarOPadre",
+    "InstitucionActivaPermission",
+]
+
+
+def limpiar_cache_institucion_activa() -> None:
+    with _cache_lock:
+        _institucion_activa_cache.clear()
+
+
+def invalidar_cache_institucion(institucion_id: int) -> None:
+    with _cache_lock:
+        _institucion_activa_cache.pop(institucion_id, None)
+
+
+def _esta_en_cache_activa(institucion_id: int) -> bool:
+    ahora = time.monotonic()
+    with _cache_lock:
+        expira_en = _institucion_activa_cache.get(institucion_id)
+        if expira_en is None:
+            return False
+        if ahora < expira_en:
+            return True
+        _institucion_activa_cache.pop(institucion_id, None)
+        return False
+
+
+def _guardar_en_cache_activa(institucion_id: int, ttl_segundos: float) -> None:
+    if ttl_segundos <= 0:
+        return
+    with _cache_lock:
+        _institucion_activa_cache[institucion_id] = time.monotonic() + ttl_segundos
 
 
 class ServicioInstitucionesNoDisponible(APIException):
@@ -31,40 +73,6 @@ class ServicioInstitucionesNoDisponible(APIException):
 
     def __init__(self, detail: str = "No se pudo verificar el estado de la institución.") -> None:
         super().__init__(detail={"detalle": detail})
-
-
-def _entero_positivo(valor) -> int | None:
-    if valor is None or isinstance(valor, bool):
-        return None
-    try:
-        numero = int(valor)
-    except (TypeError, ValueError):
-        return None
-    return numero if numero > 0 else None
-
-
-def obtener_usuario_id(user) -> int | None:
-    return _entero_positivo(getattr(user, "id", None))
-
-
-def obtener_institucion_id_usuario(user) -> int | None:
-    return _entero_positivo(getattr(user, "institucion_id", None))
-
-
-def obtener_perfil_id(request) -> int | None:
-    """Obtiene perfil_id desde request.user o desde el JWT verificado en request.auth."""
-    directo = _entero_positivo(getattr(request.user, "perfil_id", None))
-    if directo is not None:
-        return directo
-
-    token = getattr(request, "auth", None)
-    if not isinstance(token, str) or not token.strip():
-        return None
-    try:
-        claims = jwt.decode(token, settings.JWT_PUBLIC_KEY, algorithms=["RS256"])
-    except jwt.InvalidTokenError:
-        return None
-    return _entero_positivo(claims.get("perfil_id"))
 
 
 class EsAdminEscolar(BasePermission):
@@ -94,7 +102,7 @@ class EsAdminEscolarOPadre(BasePermission):
 
 
 class InstitucionActivaPermission(BasePermission):
-    """Rechaza llamadas si la institución está suspendida o inactiva (Redis + ms-instituciones)."""
+    """Rechaza llamadas si la institución está suspendida o inactiva (Redis + caché TTL corto + ms-instituciones)."""
 
     message = "La institución no se encuentra activa."
 
@@ -102,19 +110,34 @@ class InstitucionActivaPermission(BasePermission):
         institucion_id = obtener_institucion_id_usuario(request.user)
         if institucion_id is None:
             return False
+
+        redis_disponible = True
         try:
             if jwt_auth._redis.sismember("instituciones_suspendidas", str(institucion_id)):
+                invalidar_cache_institucion(institucion_id)
                 return False
         except Exception:  # noqa: BLE001
+            redis_disponible = False
             logger.warning(
-                "No se pudo consultar instituciones_suspendidas en Redis; validando contra ms-instituciones.",
+                "No se pudo consultar instituciones_suspendidas en Redis; validando contra ms-instituciones sin caché.",
                 exc_info=True,
             )
 
+        ttl = float(getattr(settings, "INSTITUCION_ACTIVA_CACHE_TTL_SECONDS", 30))
+        if redis_disponible and ttl > 0 and _esta_en_cache_activa(institucion_id):
+            return True
+
         try:
-            return get_instituciones_client().institucion_esta_activa(
+            activa = get_instituciones_client().institucion_esta_activa(
                 institucion_id,
                 auth_token=getattr(request, "auth", None),
             )
         except InstitucionesServicioError as exc:
             raise ServicioInstitucionesNoDisponible(str(exc)) from exc
+
+        if activa:
+            if redis_disponible and ttl > 0:
+                _guardar_en_cache_activa(institucion_id, ttl)
+        else:
+            invalidar_cache_institucion(institucion_id)
+        return activa

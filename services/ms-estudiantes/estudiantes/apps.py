@@ -6,4 +6,4 @@ class EstudiantesConfig(AppConfig):
     name = "estudiantes"
 
     def ready(self) -> None:
-        import estudiantes.schema  # noqa: F401
+        import shared.drf_jwt  # noqa: F401

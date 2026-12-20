@@ -8,7 +8,9 @@ import pytest
 from django.conf import settings
 from PIL import Image
 
+from estudiantes.identidades_client import set_identidades_client
 from estudiantes.instituciones_client import set_instituciones_client
+from estudiantes.permissions import limpiar_cache_institucion_activa
 from estudiantes.storage import InMemoryObjectStorage, set_object_storage
 from shared import jwt_auth
 
@@ -53,14 +55,40 @@ class InMemoryInstitucionesClient:
             1: {1, 2, 3, 4, 5},
             2: {3, 201, 202},
         }
+        self.cursos_inactivos: set[tuple[int, int]] = set()
+        self.llamadas_estado: int = 0
 
     def institucion_esta_activa(self, institucion_id: int, *, auth_token: str | None = None) -> bool:
+        self.llamadas_estado += 1
         return self.estados.get(institucion_id) == "ACTIVA"
 
     def curso_pertenece_a_institucion(
         self, institucion_id: int, curso_id: int, *, auth_token: str | None = None
     ) -> bool:
+        if (institucion_id, curso_id) in self.cursos_inactivos:
+            return False
         return curso_id in self.cursos_por_institucion.get(institucion_id, set())
+
+
+class InMemoryIdentidadesClient:
+    """Cliente en memoria de ms-identidades para pruebas aisladas."""
+
+    def __init__(self) -> None:
+        self.padres_por_institucion: dict[int, set[int]] = {
+            1: {100, 501, 502, 999},
+            2: {200, 701},
+        }
+        self.llamadas: list[tuple[int, int]] = []
+
+    def padre_pertenece_a_institucion(
+        self,
+        institucion_id: int,
+        padre_perfil_id: int,
+        *,
+        auth_token: str | None = None,
+    ) -> bool:
+        self.llamadas.append((institucion_id, padre_perfil_id))
+        return padre_perfil_id in self.padres_por_institucion.get(institucion_id, set())
 
 
 @pytest.fixture(autouse=True)
@@ -68,6 +96,13 @@ def fake_redis(monkeypatch):
     instancia = FakeRedis()
     monkeypatch.setattr(jwt_auth, "_redis", instancia)
     return instancia
+
+
+@pytest.fixture(autouse=True)
+def limpiar_cache_institucion():
+    limpiar_cache_institucion_activa()
+    yield
+    limpiar_cache_institucion_activa()
 
 
 @pytest.fixture(autouse=True)
@@ -87,13 +122,21 @@ def fake_instituciones_client():
 
 
 @pytest.fixture(autouse=True)
+def fake_identidades_client():
+    cliente = InMemoryIdentidadesClient()
+    set_identidades_client(cliente)
+    yield cliente
+    set_identidades_client(None)
+
+
+@pytest.fixture(autouse=True)
 def eventos_publicados(monkeypatch):
     capturados: list[tuple[str, dict]] = []
 
     def _fake_publicar(cola: str, evento: dict) -> None:
         capturados.append((cola, evento))
 
-    monkeypatch.setattr("estudiantes.eventos.publicar", _fake_publicar)
+    monkeypatch.setattr("shared.event_bus.publicar", _fake_publicar)
     return capturados
 
 

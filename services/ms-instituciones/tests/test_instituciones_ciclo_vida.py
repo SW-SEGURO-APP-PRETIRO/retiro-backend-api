@@ -78,13 +78,39 @@ def test_debug_desactivado_por_defecto(settings):
         }
     )
     res = subprocess.run(
-        [sys.executable, "-c", "from config import settings as s; assert s.DEBUG is False"],
+        [
+            sys.executable,
+            "-c",
+            (
+                "from config import settings as s; "
+                "assert s.DEBUG is False; "
+                "assert s.DATABASES['default']['OPTIONS']['extra_params'] == 'Encrypt=yes;TrustServerCertificate=no'"
+            ),
+        ],
         env=env,
         capture_output=True,
         text=True,
         check=False,
     )
     assert res.returncode == 0, res.stderr
+
+    env_ca = dict(env, DB_SERVER_CERTIFICATE="/etc/ssl/certs/sqlserver-ca.pem")
+    res_ca = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "from config import settings as s; "
+                "assert s.DATABASES['default']['OPTIONS']['extra_params'] == "
+                "'Encrypt=yes;TrustServerCertificate=no;ServerCertificate=/etc/ssl/certs/sqlserver-ca.pem'"
+            ),
+        ],
+        env=env_ca,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_ca.returncode == 0, res_ca.stderr
 
 
 def test_health_y_schema_openapi():
@@ -412,7 +438,7 @@ def test_acciones_step_up_revierten_si_falla_publicacion_en_rabbitmq(monkeypatch
         "estado": "PENDIENTE",
     }
 
-    monkeypatch.setattr("instituciones.eventos.publicar", _boom)
+    monkeypatch.setattr("shared.event_bus.publicar", _boom)
     _auth(client, sub="1", rol="ADMIN_SISTEMA", step_up=True)
 
     assert client.post(f"/api/v1/instituciones/{inst.pk}/aprobar/", {}, format="json").status_code == 503
@@ -647,12 +673,12 @@ def test_crud_cursos_y_puertas_con_aislamiento_multitenant():
     assert client.get(f"/api/v1/instituciones/puertas/{puerta_id}/").status_code == 404
     assert client.post("/api/v1/instituciones/cursos/", {"nombre": "Inicial 1", "hora_salida": "12:30:00"}, format="json").status_code == 201
 
-    # ADMIN_ESCOLAR inst1 elimina su curso y su puerta
+    # ADMIN_ESCOLAR inst1 desactiva lógicamente su curso y su puerta (sin borrado físico)
     _auth(client, sub="10", rol="ADMIN_ESCOLAR", institucion_id=inst1.pk)
     assert client.delete(f"/api/v1/instituciones/cursos/{curso_id}/").status_code == 204
     assert client.delete(f"/api/v1/instituciones/puertas/{puerta_id}/").status_code == 204
-    assert Curso.objects.filter(pk=curso_id).count() == 0
-    assert Puerta.objects.filter(pk=puerta_id).count() == 0
+    assert Curso.objects.get(pk=curso_id).activo is False
+    assert Puerta.objects.get(pk=puerta_id).activa is False
 
 
 def test_rechaza_jti_revocado_refresh_token_y_rol_fuera_de_lista(fake_redis):
@@ -676,7 +702,7 @@ def test_degradacion_segura_si_rabbitmq_falla_en_postulacion(monkeypatch):
     def _boom(*args, **kwargs):
         raise ConnectionError("RabbitMQ no disponible")
 
-    monkeypatch.setattr("instituciones.eventos.publicar", _boom)
+    monkeypatch.setattr("shared.event_bus.publicar", _boom)
     client = APIClient()
     resp = client.post("/api/v1/instituciones/", _payload_postulacion(), format="json")
     assert resp.status_code == 201
@@ -811,7 +837,7 @@ def test_suspender_y_reactivar_orden_redis_y_compensacion_auth_revocaciones(
             raise ConnectionError("Cola auth.revocaciones caída")
         eventos_publicados.append((cola, evento))
 
-    monkeypatch.setattr("instituciones.eventos.publicar", _solo_falla_revocacion)
+    monkeypatch.setattr("shared.event_bus.publicar", _solo_falla_revocacion)
     assert client.post(f"/api/v1/instituciones/{inst.pk}/suspender/", {"motivo": "Mora"}, format="json").status_code == 503
     inst.refresh_from_db()
     assert inst.estado == Institucion.Estado.ACTIVA
@@ -866,3 +892,228 @@ def test_emitir_jwt_step_up_dura_300s_y_normal_900s():
     token_normal, _ = emitir_jwt(rol="ADMIN_SISTEMA", step_up=False)
     claims_normal = jwt.decode(token_normal, settings.JWT_PUBLIC_KEY, algorithms=["RS256"])
     assert claims_normal["exp"] - claims_normal["iat"] == 900
+
+
+def test_aprobar_institucion_desactiva_postulante_si_falla_tras_activar_en_ms_auth(
+    fake_redis,
+    provisionador_en_memoria,
+    eventos_publicados,
+):
+    client = APIClient()
+    inst = Institucion.objects.create(
+        nombre="Colegio Timeout Activar",
+        ruc="1790012345009",
+        direccion="Dir 9",
+        telefono="022999999",
+        correo="timeout9@colegio.ec",
+        responsable="Resp 9",
+        estado=Institucion.Estado.PENDIENTE,
+        creada_por_id=91,
+    )
+    provisionador_en_memoria.registros[inst.pk] = {
+        "usuario_id": 91,
+        "correo": "admin@timeout9.ec",
+        "password_hash": "argon2$argon2id$v=19$m=102400,t=2,p=8$dummy",
+        "contrasena_temporal": False,
+        "estado": "PENDIENTE",
+    }
+    fake_redis.set(f"institucion:estado:{inst.pk}", "PENDIENTE")
+    fake_redis.sadd("instituciones_suspendidas", str(inst.pk))
+
+    def _activa_y_luego_falla(*, institucion):
+        # Simula que ms-auth sí alcanzó a activar antes de que ocurra el timeout.
+        provisionador_en_memoria.registros[institucion.pk]["estado"] = "ACTIVA"
+        raise TimeoutError("Timeout esperando respuesta de ms-auth")
+
+    provisionador_en_memoria.activar_postulante = _activa_y_luego_falla
+
+    _auth(client, sub="1", rol="ADMIN_SISTEMA", step_up=True)
+    resp = client.post(f"/api/v1/instituciones/{inst.pk}/aprobar/", {}, format="json")
+    assert resp.status_code == 503
+
+    inst.refresh_from_db()
+    assert inst.estado == Institucion.Estado.PENDIENTE
+    assert fake_redis.get(f"institucion:estado:{inst.pk}") == "PENDIENTE"
+    assert fake_redis.sismember("instituciones_suspendidas", str(inst.pk))
+    assert provisionador_en_memoria.desactivaciones == [
+        {"institucion_id": inst.pk, "usuario_id": 91}
+    ]
+    assert provisionador_en_memoria.registros[inst.pk]["estado"] == "PENDIENTE"
+    assert any(
+        ev["tipo"] == "institucion.estado"
+        and ev["resultado"] == "FALLO"
+        and ev["detalle"].get("accion") == "APROBACION_REVERTIDA"
+        and ev["detalle"].get("credencial_revertida") is True
+        for cola, ev in eventos_publicados
+        if cola == "audit.events"
+    )
+
+
+def test_aprobar_institucion_estado_desconocido_si_falla_activar_y_desactivar(
+    fake_redis,
+    provisionador_en_memoria,
+    eventos_publicados,
+    caplog,
+):
+    from instituciones.services import MOTIVO_RECONCILIACION_ACTIVACION
+
+    client = APIClient()
+    inst = Institucion.objects.create(
+        nombre="Colegio Estado Desconocido",
+        ruc="1790012345010",
+        direccion="Dir 10",
+        telefono="022101010",
+        correo="desconocido10@colegio.ec",
+        responsable="Resp 10",
+        estado=Institucion.Estado.PENDIENTE,
+        creada_por_id=101,
+    )
+    provisionador_en_memoria.registros[inst.pk] = {
+        "usuario_id": 101,
+        "correo": "admin@desconocido10.ec",
+        "password_hash": "argon2$argon2id$v=19$m=102400,t=2,p=8$dummy",
+        "contrasena_temporal": False,
+        "estado": "PENDIENTE",
+    }
+
+    def _activa_y_falla(*, institucion):
+        provisionador_en_memoria.registros[institucion.pk]["estado"] = "ACTIVA"
+        raise ProvisionadorCuentaError("ms-auth cortó conexión tras activar")
+
+    def _falla_desactivar(*, institucion_id, usuario_id=None):
+        raise ProvisionadorCuentaError("ms-auth no responde al desactivar")
+
+    provisionador_en_memoria.activar_postulante = _activa_y_falla
+    provisionador_en_memoria.desactivar_postulante = _falla_desactivar
+
+    _auth(client, sub="1", rol="ADMIN_SISTEMA", step_up=True)
+    with caplog.at_level("CRITICAL"):
+        resp = client.post(f"/api/v1/instituciones/{inst.pk}/aprobar/", {}, format="json")
+
+    assert resp.status_code == 503
+    assert "reconciliación" in resp.json()["detalle"].lower()
+
+    inst.refresh_from_db()
+    assert inst.estado == Institucion.Estado.PENDIENTE
+    assert inst.motivo_estado == MOTIVO_RECONCILIACION_ACTIVACION
+    assert fake_redis.sismember("instituciones_suspendidas", str(inst.pk))
+    # No se da por revertida la credencial remota.
+    assert provisionador_en_memoria.registros[inst.pk]["estado"] == "ACTIVA"
+    assert any(
+        cola == "auth.revocaciones"
+        and ev["accion"] == "COMPENSACION_PENDIENTE"
+        and ev["revocar_tokens"] is True
+        and ev["institucion_id"] == inst.pk
+        for cola, ev in eventos_publicados
+    )
+    assert any(
+        cola == "audit.events"
+        and ev["resultado"] == "FALLO"
+        and ev["detalle"].get("accion") == "APROBACION_ESTADO_DESCONOCIDO"
+        and ev["detalle"].get("credencial_revertida") is False
+        and ev["detalle"].get("requiere_reconciliacion") is True
+        for cola, ev in eventos_publicados
+    )
+    assert any("reconciliación" in rec.message.lower() for rec in caplog.records)
+
+
+def test_rechazar_institucion_compensa_postulante_y_revierte_si_falla(
+    fake_redis,
+    provisionador_en_memoria,
+    eventos_publicados,
+    monkeypatch,
+):
+    client = APIClient()
+    inst = Institucion.objects.create(
+        nombre="Colegio Rechazo Compensa",
+        ruc="1790012345011",
+        direccion="Dir 11",
+        telefono="022111222",
+        correo="rechazo11@colegio.ec",
+        responsable="Resp 11",
+        estado=Institucion.Estado.PENDIENTE,
+        creada_por_id=111,
+    )
+    provisionador_en_memoria.registros[inst.pk] = {
+        "usuario_id": 111,
+        "correo": "admin@rechazo11.ec",
+        "password_hash": "argon2$argon2id$v=19$m=102400,t=2,p=8$dummy",
+        "contrasena_temporal": False,
+        "estado": "PENDIENTE",
+    }
+
+    _auth(client, sub="1", rol="ADMIN_SISTEMA", step_up=True)
+
+    # Caso 1: si provisionador no está disponible y hay creada_por_id -> 503 fail-closed sin tocar BD.
+    set_provisionador_cuenta(None)
+    monkeypatch.setattr(settings, "MS_AUTH_URL", "")
+    assert client.post(
+        f"/api/v1/instituciones/{inst.pk}/rechazar/",
+        {"motivo": "Sin respaldo"},
+        format="json",
+    ).status_code == 503
+    inst.refresh_from_db()
+    assert inst.estado == Institucion.Estado.PENDIENTE
+
+    # Caso 2: si falla compensar_postulante -> revierte BD y Redis a PENDIENTE y responde 503.
+    set_provisionador_cuenta(provisionador_en_memoria)
+    compensar_original = provisionador_en_memoria.compensar_postulante
+
+    def _falla_compensar(**_kwargs):
+        raise ProvisionadorCuentaError("ms-auth cayó al compensar")
+
+    provisionador_en_memoria.compensar_postulante = _falla_compensar
+    assert client.post(
+        f"/api/v1/instituciones/{inst.pk}/rechazar/",
+        {"motivo": "Fallo remoto"},
+        format="json",
+    ).status_code == 503
+    inst.refresh_from_db()
+    assert inst.estado == Institucion.Estado.PENDIENTE
+    assert fake_redis.get(f"institucion:estado:{inst.pk}") == "PENDIENTE"
+    assert inst.pk in provisionador_en_memoria.registros
+    assert any(
+        cola == "audit.events"
+        and ev["resultado"] == "FALLO"
+        and ev["detalle"].get("accion") == "RECHAZO_REVERTIDO"
+        for cola, ev in eventos_publicados
+    )
+
+    # Caso 3: compensación exitosa libera la cuenta postulante.
+    provisionador_en_memoria.compensar_postulante = compensar_original
+    resp_ok = client.post(
+        f"/api/v1/instituciones/{inst.pk}/rechazar/",
+        {"motivo": "Documentación incompleta"},
+        format="json",
+    )
+    assert resp_ok.status_code == 200
+    assert resp_ok.json()["estado"] == "RECHAZADA"
+    assert inst.pk not in provisionador_en_memoria.registros
+    assert provisionador_en_memoria.compensaciones == [
+        {"institucion_id": inst.pk, "usuario_id": 111, "correo": None}
+    ]
+
+
+def test_http_provisionador_reutiliza_instancia_y_env_example_alineado(monkeypatch):
+    from instituciones.services import (
+        HttpProvisionadorCuenta,
+        get_provisionador_cuenta,
+        set_provisionador_cuenta,
+    )
+
+    set_provisionador_cuenta(None)
+    monkeypatch.setattr(settings, "MS_AUTH_URL", "http://ms-auth:8000")
+    monkeypatch.setattr(settings, "INTERNAL_SERVICE_TOKEN", "token-reutilizado")
+    c1 = get_provisionador_cuenta()
+    c2 = get_provisionador_cuenta()
+    assert isinstance(c1, HttpProvisionadorCuenta)
+    assert c1 is c2
+
+    env_path = Path(__file__).resolve().parents[1] / ".env.example"
+    content = env_path.read_text(encoding="utf-8")
+    assert "JWT_PUBLIC_KEY_PATH=/run/secrets/jwt_public_key" in content
+    assert "/app/shared/keys/" not in content
+    assert "guest:guest" not in content
+    assert "redis://redis:" not in content
+    assert "DB_TRUST_SERVER_CERTIFICATE=false" in content
+

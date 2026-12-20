@@ -475,6 +475,8 @@ paths:
           description: ''
     delete:
       operationId: api_v1_instituciones_cursos_destroy
+      description: Desactiva lógicamente el curso (activo=false) para preservar integridad
+        referencial con ms-estudiantes.
       parameters:
       - in: path
         name: id
@@ -754,6 +756,8 @@ paths:
           description: ''
     delete:
       operationId: api_v1_instituciones_puertas_destroy
+      description: Desactiva lógicamente la puerta (activa=false) para preservar integridad
+        referencial con otros servicios.
       parameters:
       - in: path
         name: id

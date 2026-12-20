@@ -5,14 +5,15 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import status
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
+from rest_framework.generics import GenericAPIView
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import FormParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from estudiantes.eventos import ErrorPublicacionEvento, ip_cliente
 from estudiantes.fotos import MAX_FOTO_BYTES, FotoDocumentoInvalidaError
+from estudiantes.identidades_client import IdentidadesServicioError, PadrePerfilInvalidoError
 from estudiantes.instituciones_client import CursoInvalidoError, InstitucionesServicioError
 from estudiantes.models import Estudiante, RelacionPadreEstudiante
 from estudiantes.permissions import (
@@ -46,6 +47,7 @@ from estudiantes.services import (
 )
 from estudiantes.storage import ObjectStorageError
 from estudiantes.uploads import LimitedMultiPartParser
+from shared.event_bus import ErrorPublicacionEvento, ip_cliente
 from shared.jwt_auth import RequiereReautenticacion
 
 
@@ -60,12 +62,18 @@ def health(request):
 
 
 class PaginacionEstudiantes(PageNumberPagination):
-    page_size = 20
     page_size_query_param = "page_size"
-    max_page_size = 100
+
+    def __init__(self) -> None:
+        self.page_size = int(getattr(settings, "ESTUDIANTES_PAGE_SIZE", 20))
+        self.max_page_size = int(getattr(settings, "ESTUDIANTES_MAX_PAGE_SIZE", 100))
 
 
-class EstudianteListCreateView(APIView):
+class EstudianteListCreateView(GenericAPIView):
+    serializer_class = EstudianteSerializer
+    pagination_class = PaginacionEstudiantes
+    queryset = Estudiante.objects.none()
+
     def get_permissions(self):
         if self.request.method == "POST":
             return [IsAuthenticated(), EsAdminEscolar(), InstitucionActivaPermission()]
@@ -77,8 +85,6 @@ class EstudianteListCreateView(APIView):
             OpenApiParameter(name="q", type=str, required=False, description="Búsqueda en nombres, apellidos o cédula."),
             OpenApiParameter(name="estado", type=str, required=False, description="ACTIVO o INACTIVO."),
             OpenApiParameter(name="curso_id", type=int, required=False, description="Filtra por ID de curso."),
-            OpenApiParameter(name="page", type=int, required=False, description="Activa paginación (20 por página)."),
-            OpenApiParameter(name="page_size", type=int, required=False, description="Tamaño de página (máx. 100)."),
         ],
         responses={
             200: EstudianteSerializer(many=True),
@@ -104,12 +110,8 @@ class EstudianteListCreateView(APIView):
             return Response({"detalle": "curso_id debe ser un entero positivo."}, status=status.HTTP_400_BAD_REQUEST)
 
         queryset = filtrar_estudiantes(queryset, request.query_params).order_by("apellidos", "nombres", "id")
-
-        if "page" in request.query_params:
-            paginador = PaginacionEstudiantes()
-            pagina = paginador.paginate_queryset(queryset, request, view=self)
-            return paginador.get_paginated_response(EstudianteSerializer(pagina, many=True).data)
-        return Response(EstudianteSerializer(queryset, many=True).data)
+        pagina = self.paginate_queryset(queryset)
+        return self.get_paginated_response(EstudianteSerializer(pagina, many=True).data)
 
     @extend_schema(
         tags=["Estudiantes"],
@@ -148,7 +150,10 @@ class EstudianteListCreateView(APIView):
         return Response(EstudianteSerializer(estudiante).data, status=status.HTTP_201_CREATED)
 
 
-class EstudiantesSinRepresentanteView(APIView):
+class EstudiantesSinRepresentanteView(GenericAPIView):
+    serializer_class = EstudianteSerializer
+    pagination_class = PaginacionEstudiantes
+    queryset = Estudiante.objects.none()
     permission_classes = [IsAuthenticated, EsAdminEscolar, InstitucionActivaPermission]
 
     @extend_schema(
@@ -162,7 +167,8 @@ class EstudiantesSinRepresentanteView(APIView):
     def get(self, request):
         institucion_id = obtener_institucion_id_usuario(request.user)
         queryset = estudiantes_sin_representante(institucion_id)
-        return Response(EstudianteSerializer(queryset, many=True).data)
+        pagina = self.paginate_queryset(queryset)
+        return self.get_paginated_response(EstudianteSerializer(pagina, many=True).data)
 
 
 class EstudianteDetailView(APIView):
@@ -466,11 +472,16 @@ class RelacionListCreateView(APIView):
                 estudiante_id=serializer.validated_data["estudiante_id"],
                 actor_id=obtener_usuario_id(request.user),
                 ip_origen=ip_cliente(request),
+                auth_token=getattr(request, "auth", None),
             )
+        except PadrePerfilInvalidoError as exc:
+            return Response({"detalle": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except NoEncontradoError as exc:
             return Response({"detalle": str(exc)}, status=status.HTTP_404_NOT_FOUND)
         except ConflictoEstudianteError as exc:
             return Response({"detalle": str(exc)}, status=status.HTTP_409_CONFLICT)
+        except IdentidadesServicioError as exc:
+            return Response({"detalle": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(RelacionPadreEstudianteSerializer(relacion).data, status=status.HTTP_201_CREATED)
 
 

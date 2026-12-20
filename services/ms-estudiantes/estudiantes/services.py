@@ -5,11 +5,12 @@ import uuid
 from django.db import IntegrityError, transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
 
-from estudiantes.eventos import publicar_evento_auditoria
 from estudiantes.fotos import cifrar_foto_documento, descifrar_foto_documento
+from estudiantes.identidades_client import PadrePerfilInvalidoError, get_identidades_client
 from estudiantes.instituciones_client import CursoInvalidoError, get_instituciones_client
 from estudiantes.models import Estudiante, RelacionPadreEstudiante
 from estudiantes.storage import ObjectStorageError, get_object_storage
+from shared.event_bus import publicar_evento_auditoria
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +64,23 @@ def _validar_curso_institucion(
         curso_id,
         auth_token=auth_token,
     ):
-        raise CursoInvalidoError("El curso indicado no pertenece a la institución.")
+        raise CursoInvalidoError("El curso indicado no existe, está inactivo o no pertenece a la institución.")
+
+
+def _validar_padre_institucion(
+    institucion_id: int,
+    padre_perfil_id: int,
+    *,
+    auth_token: str | None = None,
+) -> None:
+    if not get_identidades_client().padre_pertenece_a_institucion(
+        institucion_id,
+        padre_perfil_id,
+        auth_token=auth_token,
+    ):
+        raise PadrePerfilInvalidoError(
+            "El perfil del representante no existe o no pertenece como PADRE activo a la institución."
+        )
 
 
 def _eliminar_con_reintento(
@@ -385,6 +402,7 @@ def crear_relacion_padre_estudiante(
     estudiante_id: int,
     actor_id: int | None,
     ip_origen: str | None = None,
+    auth_token: str | None = None,
 ) -> RelacionPadreEstudiante:
     try:
         estudiante = Estudiante.objects.get(pk=estudiante_id, institucion_id=institucion_id)
@@ -394,25 +412,31 @@ def crear_relacion_padre_estudiante(
     if estudiante.estado != Estudiante.Estado.ACTIVO:
         raise ConflictoEstudianteError("No se puede vincular un estudiante inactivo.")
 
-    with transaction.atomic():
-        existente = RelacionPadreEstudiante.objects.filter(
-            padre_perfil_id=padre_perfil_id,
-            estudiante=estudiante,
-        ).first()
-        if existente is not None:
-            if existente.vigente:
-                raise ConflictoEstudianteError("El vínculo padre-estudiante ya está vigente.")
-            existente.institucion_id = institucion_id
-            existente.vigente = True
-            existente.save(update_fields=["institucion_id", "vigente"])
-            relacion = existente
-        else:
-            relacion = RelacionPadreEstudiante.objects.create(
-                institucion_id=institucion_id,
-                padre_perfil_id=padre_perfil_id,
-                estudiante=estudiante,
-                vigente=True,
+    _validar_padre_institucion(institucion_id, padre_perfil_id, auth_token=auth_token)
+
+    try:
+        with transaction.atomic():
+            existente = (
+                RelacionPadreEstudiante.objects.select_for_update()
+                .filter(padre_perfil_id=padre_perfil_id, estudiante=estudiante)
+                .first()
             )
+            if existente is not None:
+                if existente.vigente:
+                    raise ConflictoEstudianteError("El vínculo padre-estudiante ya está vigente.")
+                existente.institucion_id = institucion_id
+                existente.vigente = True
+                existente.save(update_fields=["institucion_id", "vigente"])
+                relacion = existente
+            else:
+                relacion = RelacionPadreEstudiante.objects.create(
+                    institucion_id=institucion_id,
+                    padre_perfil_id=padre_perfil_id,
+                    estudiante=estudiante,
+                    vigente=True,
+                )
+    except IntegrityError as exc:
+        raise ConflictoEstudianteError("El vínculo padre-estudiante ya está vigente.") from exc
 
     publicar_evento_auditoria(
         institucion_id=institucion_id,

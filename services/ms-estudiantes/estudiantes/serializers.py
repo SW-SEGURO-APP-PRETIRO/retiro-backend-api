@@ -1,3 +1,5 @@
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from estudiantes.models import Estudiante, RelacionPadreEstudiante
@@ -44,8 +46,13 @@ class EstudianteSerializer(serializers.ModelSerializer):
         return limpio
 
 
+@extend_schema_field(OpenApiTypes.BINARY)
+class BinaryFileField(serializers.FileField):
+    """Campo de archivo binario para que OpenAPI emita type: string, format: binary."""
+
+
 class FotoDocumentoUploadSerializer(serializers.Serializer):
-    foto = serializers.FileField()
+    foto = BinaryFileField()
 
 
 class RelacionPadreEstudianteSerializer(serializers.ModelSerializer):
