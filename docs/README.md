@@ -19,3 +19,6 @@ La [arquitectura](microservices-architecture.md), los [requisitos del sistema](s
 - [Plantilla de microservicio](../services/_plantilla/README.md)
 - [ms-auditoria](../services/ms-auditoria/README.md)
 - [ms-notificaciones](../services/ms-notificaciones/README.md)
+- [ms-instituciones](../services/ms-instituciones/README.md)
+- [ms-estudiantes](../services/ms-estudiantes/README.md)
+- [ms-cuidadores](../services/ms-cuidadores/README.md)
