@@ -6,9 +6,13 @@ from cuidadores.views import (
     AutorizacionListView,
     AutorizacionRechazarView,
     AutorizacionRevocarView,
+    BloqueoDetailView,
+    BloqueoLevantarView,
+    BloqueoListView,
     SolicitudFijoView,
     TemporalView,
     TitularInternoView,
+    VerificacionInternaView,
 )
 
 RUTA = "api/v1/cuidadores/autorizaciones/"
@@ -22,4 +26,12 @@ urlpatterns = [
     path(f"{RUTA}<int:pk>/rechazar/", AutorizacionRechazarView.as_view(), name="autorizacion-rechazar"),
     path(f"{RUTA}<int:pk>/revocar/", AutorizacionRevocarView.as_view(), name="autorizacion-revocar"),
     path("api/v1/cuidadores/internos/titulares/", TitularInternoView.as_view(), name="titular-interno"),
+    path(
+        "api/v1/cuidadores/internos/autorizaciones/<int:pk>/verificacion/",
+        VerificacionInternaView.as_view(),
+        name="verificacion-interna",
+    ),
+    path("api/v1/cuidadores/bloqueos/", BloqueoListView.as_view(), name="bloqueo-list"),
+    path("api/v1/cuidadores/bloqueos/<int:pk>/", BloqueoDetailView.as_view(), name="bloqueo-detail"),
+    path("api/v1/cuidadores/bloqueos/<int:pk>/levantar/", BloqueoLevantarView.as_view(), name="bloqueo-levantar"),
 ]
