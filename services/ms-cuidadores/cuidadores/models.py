@@ -67,8 +67,11 @@ class AutorizacionCuidador(models.Model):
     class Estado(models.TextChoices):
         PENDIENTE = "PENDIENTE", "Pendiente"
         APROBADA = "APROBADA", "Aprobada"
-        RECHAZADA = "RECHAZADA", "Rechazada"
-        REVOCADA = "REVOCADA", "Revocada"
+        # Nombres de docs/system-requirements.md: RECHAZADO es una solicitud de fijo no
+        # aprobada y REVOCADO, un permiso cancelado. COMPLETADA la usa la retención de fotos
+        # (docs/database-model.md): un temporal cuyo rango terminó.
+        RECHAZADO = "RECHAZADO", "Rechazado"
+        REVOCADO = "REVOCADO", "Revocado"
         COMPLETADA = "COMPLETADA", "Completada"
 
     institucion_id = models.PositiveBigIntegerField()
@@ -93,7 +96,7 @@ class AutorizacionCuidador(models.Model):
     class Meta:
         constraints = [
             models.CheckConstraint(
-                condition=Q(estado__in=["PENDIENTE", "APROBADA", "RECHAZADA", "REVOCADA", "COMPLETADA"]),
+                condition=Q(estado__in=["PENDIENTE", "APROBADA", "RECHAZADO", "REVOCADO", "COMPLETADA"]),
                 name="ck_autorizacion_estado",
             ),
             models.CheckConstraint(
@@ -113,6 +116,21 @@ class AutorizacionCuidador(models.Model):
 
     def __str__(self):
         return f"Autorización {self.pk} ({self.estado})"
+
+
+class CorreoPendiente(models.Model):
+    """Correo que el padre dio para el fijo, cifrado con Fernet.
+
+    Solo existe hasta que se crea la cuenta del fijo: entonces se borra y el correo queda
+    únicamente en `Usuario` (`db_auth`). `Cuidador` nunca guarda correo.
+    """
+
+    cuidador = models.OneToOneField(Cuidador, on_delete=models.CASCADE, related_name="correo_pendiente")
+    correo_cifrado = models.TextField()
+    registrado_en = models.DateTimeField(default=timezone.now)
+
+    def __str__(self):
+        return f"Correo pendiente del cuidador {self.cuidador_id}"
 
 
 class PersonaBloqueada(models.Model):

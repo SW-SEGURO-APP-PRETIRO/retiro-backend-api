@@ -59,6 +59,14 @@ def test_rechaza(archivo):
     assert list(error.value.message_dict) == ["foto_documento"]
 
 
+def test_archivo_sin_nombre_es_error_de_validacion():
+    archivo = subida()
+    archivo.name = None
+    with pytest.raises(ValidationError) as error:
+        fotos.cifrar_png(archivo)
+    assert list(error.value.message_dict) == ["foto_documento"]
+
+
 def test_limite_de_5_mb(monkeypatch):
     contenido = imagen()
     monkeypatch.setattr(fotos, "MAX_BYTES", len(contenido))

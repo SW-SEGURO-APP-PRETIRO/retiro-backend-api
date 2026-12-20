@@ -1,8 +1,8 @@
 # Modelo de datos objetivo para microservicios
 
-## Modelo aprobado: 23 tablas en nueve servicios
+## Modelo aprobado: 24 tablas en nueve servicios
 
-El modelo define **23 tablas** distribuidas en nueve microservicios. El registro institucional y la cuenta del Administrador Escolar quedan pendientes; al aprobarlos el Administrador del Sistema, la cuenta se activa con las credenciales definidas en el formulario, sin verificación previa del correo. El cuidador temporal no tiene cuenta ni `PerfilPersona`; sus datos mínimos viven en `Cuidador`. Las imágenes se almacenan cifradas en Object Storage. La distribución de servicios se basa en dominios, no en un límite artificial de tablas por servicio.
+El modelo define **24 tablas** distribuidas en nueve microservicios. El registro institucional y la cuenta del Administrador Escolar quedan pendientes; al aprobarlos el Administrador del Sistema, la cuenta se activa con las credenciales definidas en el formulario, sin verificación previa del correo. El cuidador temporal no tiene cuenta ni `PerfilPersona`; sus datos mínimos viven en `Cuidador`. Las imágenes se almacenan cifradas en Object Storage. La distribución de servicios se basa en dominios, no en un límite artificial de tablas por servicio.
 
 ### Reglas de integridad y normalización aplicadas
 
@@ -12,7 +12,7 @@ El modelo define **23 tablas** distribuidas en nueve microservicios. El registro
 * **Imágenes y retención:** Todas las imágenes se cifran antes de almacenarse en Object Storage. La foto del documento del fijo y del temporal se conserva mientras exista al menos una autorización pendiente o vigente de esa persona. Se elimina cuando todas quedan rechazadas, revocadas o completadas. La foto del estudiante se elimina al inactivarlo. La evidencia de entrega solo la ven el padre vinculado y el Administrador Escolar; se conserva según el plazo de la institución, entre 30 y 365 días, 90 por defecto.
 * **Reglas temporales:** Cada institución tiene zona horaria, predeterminada a `America/Guayaquil`. Se permite un retiro por estudiante y día local. El límite es de cinco autorizaciones aprobadas y vigentes por estudiante; solicitudes pendientes no cuentan.
 * **Aprobación y revocación:** El padre registra al fijo y el Administrador Escolar lo aprueba o rechaza. El temporal lo activa el padre, con `fecha_inicio` y `fecha_fin` de 1 a 7 días, y nace aprobado. El padre y el Administrador Escolar pueden revocar. `RECHAZADO` es una solicitud fija no aprobada; `REVOCADO` es un permiso cancelado. El fijo dura hasta revocación. El temporal dura el rango elegido y, dentro de él, una salida por estudiante y por día. El pase del propio padre (`es_titular`) no ocupa el cupo de 5.
-* **Cuentas:** La postulación institucional registra las credenciales del Administrador Escolar, que se activan al aprobarse la institución sin verificación previa del correo. El padre proporciona el correo del cuidador fijo; el sistema crea su cuenta después de aprobar la autorización y le asigna una contraseña temporal de cambio obligatorio. El cuidador temporal no tiene cuenta.
+* **Cuentas:** La postulación institucional registra las credenciales del Administrador Escolar, que se activan al aprobarse la institución sin verificación previa del correo. El padre proporciona el correo del cuidador fijo; el sistema crea su cuenta después de aprobar la autorización y le asigna una contraseña temporal de cambio obligatorio. Hasta entonces el correo se guarda cifrado en `CorreoPendiente` (`db_cuidadores`), y se borra al crear la cuenta. El cuidador temporal no tiene cuenta.
 * **Pases grupales:** Cada hijo lleva su `autorizacion_id`. Solo se agrupan hermanos del mismo padre con la misma hora de salida; horarios diferentes requieren QR distintos. El QR se consume al primer escaneo válido. Se registran filas `Retiro` individuales por cada hijo efectivamente entregado; una entrega parcial deja pendientes los demás hijos, que requieren un QR nuevo.
 * **Expiración QR:** El código impreso es un token opaco; `PaseQR.hash_token` guarda su hash. El dinámico de salida normal y el estático temporal vencen a la hora de salida más `Institucion.holgura_minutos` (30 por defecto, 15 a 45). El dinámico de salida anticipada vence a los 20 minutos. El dinámico rota cada 30 segundos. El estático temporal se consume por día, no para siempre. Revocar una autorización incluida en un QR grupal invalida ese QR completo.
 
@@ -24,7 +24,7 @@ El modelo define **23 tablas** distribuidas en nueve microservicios. El registro
 | **MS Instituciones (`ms-instituciones`)** | `Institucion`, `Curso`, `Puerta` | Catálogo raíz (*Tenant*); incluye zona horaria, plazo de retención y `holgura_minutos`. No existe verificación de correo previa. |
 | **MS Identidades (`ms-identidades`)** | `PerfilPersona`, `MembresiaInstitucion` | `PerfilPersona` solo corresponde a usuarios con cuenta. `MembresiaInstitucion` vincula cuenta, institución, rol, puerta del guardia y, para ese rol, el tramo de jornada. El Administrador del Sistema es global y no tiene membresía escolar. |
 | **MS Estudiantes (`ms-estudiantes`)** | `Estudiante`, `RelacionPadreEstudiante` | Padrón y vínculos padre-estudiante administrados por el colegio. `foto_key` es la foto del documento que el padre entrega y el colegio sube; se elimina al inactivar al estudiante. |
-| **MS Cuidadores (`ms-cuidadores`)** | `Cuidador`, `AutorizacionCuidador`, `PersonaBloqueada` | `Cuidador.perfil_id` solo aplica a FIJOS. Fijo y temporal guardan `foto_documento_key` cifrada. El temporal no tiene cuenta, perfil, teléfono ni correo, y su autorización lleva `fecha_inicio` y `fecha_fin`. `es_titular` marca el pase del propio padre y queda fuera del cupo. |
+| **MS Cuidadores (`ms-cuidadores`)** | `Cuidador`, `AutorizacionCuidador`, `CorreoPendiente`, `PersonaBloqueada` | `Cuidador.perfil_id` solo aplica a FIJOS. `CorreoPendiente` guarda, cifrado, el correo del fijo solo hasta crear su cuenta. Fijo y temporal guardan `foto_documento_key` cifrada. El temporal no tiene cuenta, perfil, teléfono ni correo, y su autorización lleva `fecha_inicio` y `fecha_fin`. `es_titular` marca el pase del propio padre y queda fuera del cupo. |
 | **MS Retiros y QR (`ms-retiros`)** | `SesionSalida`, `PaseQR`, `PaseEstudiante`, `Retiro` | `PaseEstudiante.autorizacion_id` mantiene autorización individual por hijo. Un QR grupal puede abarcar hermanos con la misma hora de salida; el primer escaneo válido lo consume y permite registrar retiros parciales, uno por hijo entregado. `Retiro` impone unicidad por pase/estudiante y por estudiante/día local; almacena `foto_entrega_key` cifrada y `fecha_hora`. |
 | **MS Notificaciones (`ms-notificaciones`)** | `Notificacion`, `DispositivoFCM` | Desacoplado de chat (2 tablas) para gestión de alertas push sanitizadas (FCM / `FDP_ETC.2`), registro de tokens de dispositivos móviles e historial de lectura por `destinatario_id`. |
 | **MS Chat (`ms-chat`)** | `SalaChat`, `SalaParticipante`, `MensajeChat`, `LecturaMensajeChat` | Microservicio dedicado en tiempo real (4 tablas) sobre WebSockets seguros (WSS) y Redis Pub/Sub, con estado de lectura por participante y desacoplado por `institucion_id` y `usuario_id`. El `ADMIN_SISTEMA` no participa en chats escolares. |
@@ -49,6 +49,7 @@ erDiagram
 
     PerfilPersona ||..o| Cuidador : "perfil_id (solo FIJO)"
     Cuidador ||--o{ AutorizacionCuidador : "cuidador_id"
+    Cuidador ||--o| CorreoPendiente : "cuidador_id (solo FIJO sin cuenta)"
     Estudiante ||..o{ AutorizacionCuidador : "estudiante_id"
     PerfilPersona ||..o{ AutorizacionCuidador : "solicitada_por_perfil_id"
     Estudiante ||..o{ PersonaBloqueada : "estudiante_id"
@@ -179,6 +180,12 @@ erDiagram
         string apellidos
         string foto_documento_key "FIJO y TEMPORAL, PNG, la sube el padre. Vacía si es_titular"
         datetime creado_en
+    }
+    CorreoPendiente {
+        bigint id PK
+        bigint cuidador_id FK, UK
+        string correo_cifrado "Fernet; se borra al crear la cuenta"
+        datetime registrado_en
     }
     AutorizacionCuidador {
         bigint id PK

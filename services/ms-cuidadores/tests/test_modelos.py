@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 from django.db import IntegrityError, transaction
 
-from cuidadores.models import AutorizacionCuidador, Cuidador, PersonaBloqueada
+from cuidadores.models import AutorizacionCuidador, CorreoPendiente, Cuidador, PersonaBloqueada
 from tests.conftest import OTRO_PLANTEL, PLANTEL, cedula
 
 pytestmark = pytest.mark.django_db
@@ -69,7 +69,7 @@ def test_una_autorizacion_viva_por_cuidador_y_estudiante():
     primera = autorizacion(quien)
     rechaza(autorizacion, quien, estado="APROBADA")
     autorizacion(quien, estudiante_id=6)
-    primera.estado = "REVOCADA"
+    primera.estado = "REVOCADO"
     primera.save()
     autorizacion(quien)
 
@@ -106,3 +106,15 @@ def test_health(client):
     respuesta = client.get("/health")
     assert respuesta.status_code == 200
     assert respuesta.json() == {"estado": "ok", "servicio": "ms-cuidadores"}
+
+
+@pytest.mark.parametrize("estado", ["RECHAZADA", "REVOCADA"])
+def test_estados_con_los_nombres_de_la_documentacion(estado):
+    assert AutorizacionCuidador.Estado.values == ["PENDIENTE", "APROBADA", "RECHAZADO", "REVOCADO", "COMPLETADA"]
+    rechaza(autorizacion, cuidador(), estado=estado)
+
+
+def test_un_correo_pendiente_por_cuidador():
+    quien = cuidador()
+    CorreoPendiente.objects.create(cuidador=quien, correo_cifrado="x")
+    rechaza(CorreoPendiente.objects.create, cuidador=quien, correo_cifrado="y")
