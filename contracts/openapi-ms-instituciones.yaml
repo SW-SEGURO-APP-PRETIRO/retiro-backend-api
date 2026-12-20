@@ -1,0 +1,1082 @@
+openapi: 3.0.3
+info:
+  title: Retiro Escolar Seguro · ms-instituciones
+  version: 1.0.0
+  description: Microservicio de gestión institucional, cursos y puertas físicas.
+paths:
+  /api/v1/instituciones/:
+    get:
+      operationId: api_v1_instituciones_list
+      description: 'GET: lista instituciones (ADMIN_SISTEMA). POST: postulación pública
+        de institución.'
+      parameters:
+      - in: query
+        name: estado
+        schema:
+          type: string
+        description: Filtra por estado (PENDIENTE, ACTIVA, SUSPENDIDA, RECHAZADA).
+      tags:
+      - Instituciones
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Institucion'
+          description: ''
+    post:
+      operationId: api_v1_instituciones_create
+      description: 'GET: lista instituciones (ADMIN_SISTEMA). POST: postulación pública
+        de institución.'
+      tags:
+      - Instituciones
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegistroInstitucion'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/RegistroInstitucion'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/RegistroInstitucion'
+        required: true
+      security:
+      - BearerJWT: []
+      - {}
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Institucion'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+  /api/v1/instituciones/{id}/:
+    get:
+      operationId: api_v1_instituciones_retrieve
+      description: Consulta una institución específica (ADMIN_SISTEMA o miembro de
+        esa misma institución activa).
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Instituciones
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Institucion'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+  /api/v1/instituciones/{id}/aprobar/:
+    post:
+      operationId: api_v1_instituciones_aprobar_create
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Instituciones
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Institucion'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+  /api/v1/instituciones/{id}/reactivar/:
+    post:
+      operationId: api_v1_instituciones_reactivar_create
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Instituciones
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Institucion'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+  /api/v1/instituciones/{id}/rechazar/:
+    post:
+      operationId: api_v1_instituciones_rechazar_create
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Instituciones
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MotivoObligatorio'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MotivoObligatorio'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MotivoObligatorio'
+        required: true
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Institucion'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+  /api/v1/instituciones/{id}/suspender/:
+    post:
+      operationId: api_v1_instituciones_suspender_create
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Instituciones
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MotivoObligatorio'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MotivoObligatorio'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MotivoObligatorio'
+        required: true
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Institucion'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+  /api/v1/instituciones/cursos/:
+    get:
+      operationId: api_v1_instituciones_cursos_list
+      parameters:
+      - in: query
+        name: activo
+        schema:
+          type: boolean
+        description: Filtra por estado activo.
+      tags:
+      - Cursos
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Curso'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+    post:
+      operationId: api_v1_instituciones_cursos_create
+      tags:
+      - Cursos
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Curso'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Curso'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Curso'
+        required: true
+      security:
+      - BearerJWT: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Curso'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+  /api/v1/instituciones/cursos/{id}/:
+    get:
+      operationId: api_v1_instituciones_cursos_retrieve
+      description: Consulta un curso acotado al institucion_id del JWT. Todo consumidor
+        debe filtrar siempre por (institucion_id, id) y nunca solo por clave primaria.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Cursos
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Curso'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+    patch:
+      operationId: api_v1_instituciones_cursos_partial_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Cursos
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedCurso'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedCurso'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedCurso'
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Curso'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+    delete:
+      operationId: api_v1_instituciones_cursos_destroy
+      description: Desactiva lógicamente el curso (activo=false) para preservar integridad
+        referencial con ms-estudiantes.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Cursos
+      security:
+      - BearerJWT: []
+      responses:
+        '204':
+          description: No response body
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+  /api/v1/instituciones/mi-institucion/:
+    get:
+      operationId: api_v1_instituciones_mi_institucion_retrieve
+      description: Consulta y actualización de la propia institución según el institucion_id
+        del JWT.
+      tags:
+      - Instituciones
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Institucion'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+    patch:
+      operationId: api_v1_instituciones_mi_institucion_partial_update
+      description: Consulta y actualización de la propia institución según el institucion_id
+        del JWT.
+      tags:
+      - Instituciones
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedMiInstitucionUpdate'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedMiInstitucionUpdate'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedMiInstitucionUpdate'
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Institucion'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+  /api/v1/instituciones/pendientes/:
+    get:
+      operationId: api_v1_instituciones_pendientes_list
+      description: Bandeja de postulaciones pendientes para ADMIN_SISTEMA.
+      tags:
+      - Instituciones
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Institucion'
+          description: ''
+  /api/v1/instituciones/puertas/:
+    get:
+      operationId: api_v1_instituciones_puertas_list
+      parameters:
+      - in: query
+        name: activa
+        schema:
+          type: boolean
+        description: Filtra por estado activo.
+      tags:
+      - Puertas
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Puerta'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+    post:
+      operationId: api_v1_instituciones_puertas_create
+      tags:
+      - Puertas
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Puerta'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Puerta'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Puerta'
+        required: true
+      security:
+      - BearerJWT: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Puerta'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+  /api/v1/instituciones/puertas/{id}/:
+    get:
+      operationId: api_v1_instituciones_puertas_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Puertas
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Puerta'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+    patch:
+      operationId: api_v1_instituciones_puertas_partial_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Puertas
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedPuerta'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedPuerta'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedPuerta'
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Puerta'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+    delete:
+      operationId: api_v1_instituciones_puertas_destroy
+      description: Desactiva lógicamente la puerta (activa=false) para preservar integridad
+        referencial con otros servicios.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Puertas
+      security:
+      - BearerJWT: []
+      responses:
+        '204':
+          description: No response body
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+  /health:
+    get:
+      operationId: health_retrieve
+      tags:
+      - Infraestructura
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+          description: ''
+components:
+  schemas:
+    AdminEscolarPostulante:
+      type: object
+      properties:
+        correo:
+          type: string
+          format: email
+          maxLength: 254
+        cedula:
+          type: string
+          maxLength: 10
+        nombres:
+          type: string
+          maxLength: 100
+        apellidos:
+          type: string
+          maxLength: 100
+        telefono:
+          type: string
+          default: ''
+          maxLength: 20
+        contrasena:
+          type: string
+          writeOnly: true
+          maxLength: 64
+          minLength: 10
+      required:
+      - apellidos
+      - cedula
+      - contrasena
+      - correo
+      - nombres
+    Curso:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        institucion_id:
+          type: integer
+          readOnly: true
+        nombre:
+          type: string
+          maxLength: 80
+        hora_salida:
+          type: string
+          format: time
+        activo:
+          type: boolean
+      required:
+      - hora_salida
+      - id
+      - institucion_id
+      - nombre
+    DetalleError:
+      type: object
+      properties:
+        detalle:
+          type: string
+      required:
+      - detalle
+    EstadoEnum:
+      enum:
+      - PENDIENTE
+      - ACTIVA
+      - SUSPENDIDA
+      - RECHAZADA
+      type: string
+      description: |-
+        * `PENDIENTE` - Pendiente
+        * `ACTIVA` - Activa
+        * `SUSPENDIDA` - Suspendida
+        * `RECHAZADA` - Rechazada
+    Health:
+      type: object
+      properties:
+        estado:
+          type: string
+        servicio:
+          type: string
+      required:
+      - estado
+      - servicio
+    Institucion:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        nombre:
+          type: string
+          readOnly: true
+        ruc:
+          type: string
+          readOnly: true
+        direccion:
+          type: string
+          readOnly: true
+        telefono:
+          type: string
+          readOnly: true
+        correo:
+          type: string
+          format: email
+          readOnly: true
+        responsable:
+          type: string
+          readOnly: true
+        estado:
+          allOf:
+          - $ref: '#/components/schemas/EstadoEnum'
+          readOnly: true
+        motivo_estado:
+          type: string
+          readOnly: true
+        zona_horaria:
+          type: string
+          readOnly: true
+        retencion_foto_entrega_dias:
+          type: integer
+          readOnly: true
+        holgura_minutos:
+          type: integer
+          readOnly: true
+        creada_en:
+          type: string
+          format: date-time
+          readOnly: true
+        creada_por_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        resuelta_en:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        resuelta_por_id:
+          type: integer
+          readOnly: true
+          nullable: true
+      required:
+      - correo
+      - creada_en
+      - creada_por_id
+      - direccion
+      - estado
+      - holgura_minutos
+      - id
+      - motivo_estado
+      - nombre
+      - responsable
+      - resuelta_en
+      - resuelta_por_id
+      - retencion_foto_entrega_dias
+      - ruc
+      - telefono
+      - zona_horaria
+    MotivoObligatorio:
+      type: object
+      properties:
+        motivo:
+          type: string
+          maxLength: 255
+      required:
+      - motivo
+    PatchedCurso:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        institucion_id:
+          type: integer
+          readOnly: true
+        nombre:
+          type: string
+          maxLength: 80
+        hora_salida:
+          type: string
+          format: time
+        activo:
+          type: boolean
+    PatchedMiInstitucionUpdate:
+      type: object
+      properties:
+        nombre:
+          type: string
+          maxLength: 200
+        ruc:
+          type: string
+          maxLength: 13
+        direccion:
+          type: string
+          maxLength: 255
+        telefono:
+          type: string
+          maxLength: 20
+        responsable:
+          type: string
+          maxLength: 150
+        zona_horaria:
+          type: string
+          maxLength: 64
+        retencion_foto_entrega_dias:
+          type: integer
+          maximum: 365
+          minimum: 30
+        holgura_minutos:
+          type: integer
+          maximum: 45
+          minimum: 15
+    PatchedPuerta:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        institucion_id:
+          type: integer
+          readOnly: true
+        nombre:
+          type: string
+          maxLength: 80
+        activa:
+          type: boolean
+    Puerta:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        institucion_id:
+          type: integer
+          readOnly: true
+        nombre:
+          type: string
+          maxLength: 80
+        activa:
+          type: boolean
+      required:
+      - id
+      - institucion_id
+      - nombre
+    RegistroInstitucion:
+      type: object
+      properties:
+        nombre:
+          type: string
+          maxLength: 200
+        ruc:
+          type: string
+          maxLength: 13
+        direccion:
+          type: string
+          maxLength: 255
+        telefono:
+          type: string
+          maxLength: 20
+        correo:
+          type: string
+          format: email
+          maxLength: 254
+        responsable:
+          type: string
+          maxLength: 150
+        admin_escolar:
+          allOf:
+          - $ref: '#/components/schemas/AdminEscolarPostulante'
+          writeOnly: true
+      required:
+      - admin_escolar
+      - correo
+      - direccion
+      - nombre
+      - responsable
+      - ruc
+      - telefono
+  securitySchemes:
+    BearerJWT:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Token JWT RS256 emitido por ms-auth (ver contracts/jwt.md).
