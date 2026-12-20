@@ -1,26 +1,127 @@
+x-django-healthcheck: &django-healthcheck
+  test: ["CMD-SHELL", "curl -fsS http://localhost:8000/health >/dev/null || exit 1"]
+  interval: 15s
+  timeout: 5s
+  retries: 5
+  start_period: 20s
+
+x-django-env-base: &django-env-base
+  JWT_PUBLIC_KEY_PATH: /run/secrets/jwt_public_key
+  REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}@redis:6379/0
+  RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:?Set RABBITMQ_DEFAULT_USER in .env}:${RABBITMQ_DEFAULT_PASS:?Set RABBITMQ_DEFAULT_PASS in .env}@rabbitmq:5672/
+
+x-django-service-base: &django-service-base
+  restart: unless-stopped
+  networks:
+    - backend_internal
+  environment: *django-env-base
+  secrets:
+    - jwt_public_key
+  depends_on:
+    sql-init:
+      condition: service_completed_successfully
+    redis:
+      condition: service_healthy
+    rabbitmq:
+      condition: service_healthy
+  healthcheck: *django-healthcheck
+
+x-django-worker-base: &django-worker-base
+  restart: unless-stopped
+  networks:
+    - backend_internal
+  environment: *django-env-base
+  secrets:
+    - jwt_public_key
+  depends_on:
+    sql-init:
+      condition: service_completed_successfully
+    redis:
+      condition: service_healthy
+    rabbitmq:
+      condition: service_healthy
+
+networks:
+  edge:
+    driver: bridge
+  backend_internal:
+    driver: bridge
+    internal: true
+
+secrets:
+  jwt_public_key:
+    file: ${JWT_PUBLIC_KEY_FILE:?Set JWT_PUBLIC_KEY_FILE in .env}
+  jwt_private_key:
+    file: ${JWT_PRIVATE_KEY_FILE:?Set JWT_PRIVATE_KEY_FILE in .env}
+  hmac_autorizaciones_key:
+    file: ${HMAC_AUTORIZACIONES_KEY_FILE:?Set HMAC_AUTORIZACIONES_KEY_FILE in .env}
+  fernet_key:
+    file: ${FERNET_KEY_FILE:?Set FERNET_KEY_FILE in .env}
+
 services:
   sqlserver:
     image: mcr.microsoft.com/mssql/server:2022-latest
+    networks:
+      - backend_internal
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env}
       MSSQL_PID: Developer
-    ports:
-      - "127.0.0.1:${DB_HOST_PORT:-1433}:1433"
     volumes:
       - sqlserver_data:/var/opt/mssql
     healthcheck:
-      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" || exit 1"]
+      test: ["CMD-SHELL", "SQLCMDPASSWORD=\"$$MSSQL_SA_PASSWORD\" /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -Q \"SELECT 1\" || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 12
       start_period: 20s
     restart: unless-stopped
 
+  sql-init:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    networks:
+      - backend_internal
+    entrypoint: ["/bin/sh", "/sql-init/run-init.sh"]
+    environment:
+      DB_HOST: sqlserver
+      DB_PORT: "1433"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env}
+      DB_AUTH_PASSWORD: ${DB_AUTH_PASSWORD:?Set DB_AUTH_PASSWORD in .env}
+      DB_INSTITUCIONES_PASSWORD: ${DB_INSTITUCIONES_PASSWORD:?Set DB_INSTITUCIONES_PASSWORD in .env}
+      DB_IDENTIDADES_PASSWORD: ${DB_IDENTIDADES_PASSWORD:?Set DB_IDENTIDADES_PASSWORD in .env}
+      DB_ESTUDIANTES_PASSWORD: ${DB_ESTUDIANTES_PASSWORD:?Set DB_ESTUDIANTES_PASSWORD in .env}
+      DB_CUIDADORES_PASSWORD: ${DB_CUIDADORES_PASSWORD:?Set DB_CUIDADORES_PASSWORD in .env}
+      DB_RETIROS_PASSWORD: ${DB_RETIROS_PASSWORD:?Set DB_RETIROS_PASSWORD in .env}
+      DB_NOTIFICACIONES_PASSWORD: ${DB_NOTIFICACIONES_PASSWORD:?Set DB_NOTIFICACIONES_PASSWORD in .env}
+      DB_CHAT_PASSWORD: ${DB_CHAT_PASSWORD:?Set DB_CHAT_PASSWORD in .env}
+      DB_AUDITORIA_PASSWORD: ${DB_AUDITORIA_PASSWORD:?Set DB_AUDITORIA_PASSWORD in .env}
+    volumes:
+      - ./sql-init:/sql-init:ro
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    restart: "no"
+
   redis:
     image: redis:7-alpine
+    networks:
+      - backend_internal
+    command:
+      - sh
+      - -eu
+      - -c
+      - |
+        umask 077
+        conf="$${REDIS_CONF_PATH:-/tmp/redis.conf}"
+        escaped_pass=$$(printf '%s' "$$REDIS_PASSWORD" | sed 's/\\/\\\\/g; s/"/\\"/g')
+        printf 'dir /data\nappendonly yes\nrequirepass "%s"\n' "$$escaped_pass" > "$$conf"
+        exec redis-server "$$conf"
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+    volumes:
+      - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -28,12 +129,13 @@ services:
 
   rabbitmq:
     image: rabbitmq:3-management
+    networks:
+      - backend_internal
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:?Set RABBITMQ_DEFAULT_USER in .env}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:?Set RABBITMQ_DEFAULT_PASS in .env}
-    ports:
-      - "127.0.0.1:5672:5672"
-      - "127.0.0.1:15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
@@ -43,19 +145,51 @@ services:
 
   minio:
     image: minio/minio:latest
+    networks:
+      - backend_internal
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in .env}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
-    ports:
-      - "127.0.0.1:9000:9000"
-      - "127.0.0.1:9001:9001"
+      MINIO_REGION_NAME: ${MINIO_REGION:-us-east-1}
     volumes:
       - minio_data:/data
     restart: unless-stopped
 
+  minio-init:
+    image: minio/mc:latest
+    networks:
+      - backend_internal
+    entrypoint:
+      - /bin/sh
+      - -eu
+      - -c
+      - |
+        i=0
+        until mc ready local >/dev/null 2>&1; do
+          i=$$((i + 1))
+          if [ "$$i" -ge 30 ]; then
+            echo "minio-init: MinIO no respondió a tiempo" >&2
+            exit 1
+          fi
+          sleep 2
+        done
+        mc mb --ignore-existing --region "$$MINIO_REGION" "local/$$MINIO_BUCKET_DOCUMENTOS"
+        mc mb --ignore-existing --region "$$MINIO_REGION" "local/$$MINIO_BUCKET_EVIDENCIAS"
+    environment:
+      MC_HOST_local: http://${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in .env}:${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}@minio:9000
+      MINIO_REGION: ${MINIO_REGION:-us-east-1}
+      MINIO_BUCKET_DOCUMENTOS: ${MINIO_BUCKET_DOCUMENTOS:?Set MINIO_BUCKET_DOCUMENTOS in .env}
+      MINIO_BUCKET_EVIDENCIAS: ${MINIO_BUCKET_EVIDENCIAS:?Set MINIO_BUCKET_EVIDENCIAS in .env}
+    depends_on:
+      - minio
+    restart: "no"
+
   gateway:
     image: caddy:2-alpine
+    networks:
+      - edge
+      - backend_internal
     ports:
       - "127.0.0.1:${GATEWAY_HOST_PORT:-8443}:443"
     volumes:
@@ -63,7 +197,17 @@ services:
       - caddy_data:/data
     restart: unless-stopped
 
+  # Cada dueño registra su microservicio HTTP/ASGI (`<<: *django-service-base`, `/health`,
+  # y `daphne -b 0.0.0.0 -p 8000 config.asgi:application` en `ms-notificaciones` y `ms-chat`)
+  # y sus workers de RabbitMQ (`<<: *django-worker-base`: `consumir_auditoria`,
+  # `consumir_notificaciones`, `consumir_alertas`) una vez que el servicio exista en `main`.
+  # Consulta los patrones, variables y montaje de secretos en `sql-init/README.md`.
+  # Para exponer herramientas de depuración solo en loopback local, usa el overlay opcional:
+  # docker compose -f docker-compose.yml -f docker-compose.local-tools.yml up -d
+
 volumes:
   sqlserver_data:
+  redis_data:
+  rabbitmq_data:
   minio_data:
   caddy_data:

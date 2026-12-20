@@ -1,0 +1,754 @@
+from __future__ import annotations
+
+import json
+import os
+import re
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SQL_INIT_DIR = REPO_ROOT / "sql-init"
+INIT_SQL_PATH = SQL_INIT_DIR / "init-databases.sql"
+RUN_INIT_PATH = SQL_INIT_DIR / "run-init.sh"
+README_PATH = SQL_INIT_DIR / "README.md"
+ENV_EXAMPLE_PATH = REPO_ROOT / ".env.example"
+COMPOSE_PATH = REPO_ROOT / "docker-compose.yml"
+ARCH_DOC_PATH = REPO_ROOT / "docs" / "microservices-architecture.md"
+
+EXPECTED_DATABASES = [
+    ("db_auth", "usr_auth", "DB_AUTH_PASSWORD"),
+    ("db_instituciones", "usr_instituciones", "DB_INSTITUCIONES_PASSWORD"),
+    ("db_identidades", "usr_identidades", "DB_IDENTIDADES_PASSWORD"),
+    ("db_estudiantes", "usr_estudiantes", "DB_ESTUDIANTES_PASSWORD"),
+    ("db_cuidadores", "usr_cuidadores", "DB_CUIDADORES_PASSWORD"),
+    ("db_retiros", "usr_retiros", "DB_RETIROS_PASSWORD"),
+    ("db_notificaciones", "usr_notificaciones", "DB_NOTIFICACIONES_PASSWORD"),
+    ("db_chat", "usr_chat", "DB_CHAT_PASSWORD"),
+    ("db_auditoria", "usr_auditoria", "DB_AUDITORIA_PASSWORD"),
+]
+
+BASE_ENV_KEYS = {
+    "MSSQL_SA_PASSWORD",
+    "DB_HOST_PORT",
+    "RABBITMQ_DEFAULT_USER",
+    "RABBITMQ_DEFAULT_PASS",
+    "MINIO_ROOT_USER",
+    "MINIO_ROOT_PASSWORD",
+    "GATEWAY_HOST_PORT",
+}
+
+
+def _parse_env_file(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, sep, val = line.partition("=")
+        assert sep == "=", f"Linea invalida en {path}: {raw_line!r}"
+        values[key.strip()] = val.strip()
+    return values
+
+
+def _build_base_secret_env() -> dict[str, str]:
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
+        "MSSQL_SA_PASSWORD": "SaStrong!Local#2026",
+        "DB_HOST": "127.0.0.1",
+        "DB_PORT": "1433",
+        "SQL_INIT_FILE": str(INIT_SQL_PATH),
+        "SQL_INIT_MAX_RETRIES": "3",
+        "SQL_INIT_RETRY_SLEEP": "0",
+    }
+    for idx, (_, _, var_name) in enumerate(EXPECTED_DATABASES, start=1):
+        env[var_name] = f"LocalUnitSecret!{idx}Aa"
+    return env
+
+
+def _write_fake_sqlcmd(tmp_path: Path, behavior_script: str) -> Path:
+    fake_bin = tmp_path / "sqlcmd"
+    fake_bin.write_text(behavior_script, encoding="utf-8")
+    fake_bin.chmod(fake_bin.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return fake_bin
+
+
+def test_init_sql_cubre_las_9_bases_y_9_logins_confinados():
+    sql = INIT_SQL_PATH.read_text(encoding="utf-8")
+
+    # Sin roles a nivel de servidor ni CRLF.
+    assert "\r\n" not in sql
+    assert not re.search(r"\bALTER\s+SERVER\s+ROLE\b", sql, re.IGNORECASE)
+    assert "THROW 50001" in sql
+
+    all_users = [usr for _, usr, _ in EXPECTED_DATABASES]
+
+    # Las 9 bases se crean antes de cualquier bloque USE [db_...].
+    first_db_use = re.search(r"USE\s+\[db_[a-z_]+\]\s*;", sql, re.IGNORECASE)
+    assert first_db_use is not None
+    create_phase = sql[: first_db_use.start()]
+
+    for db_name, usr_name, env_var in EXPECTED_DATABASES:
+        assert f"N'$' + N'({env_var})'" in sql
+        assert f"CREATE DATABASE [{db_name}]" in create_phase
+        assert f"SUSER_ID(N'{usr_name}')" in sql
+        assert f"CREATE LOGIN [{usr_name}]" in sql
+        assert f"PASSWORD = N'$({env_var})'" in sql
+        assert f"DEFAULT_DATABASE = [{db_name}]" in sql
+
+        section_match = re.search(
+            rf"USE\s+\[{re.escape(db_name)}\]\s*;\s*GO\s*\n(.*?)(?=\nGO\b|\Z)",
+            sql,
+            re.DOTALL | re.IGNORECASE,
+        )
+        assert section_match is not None, f"Falta bloque confinado USE [{db_name}]"
+        section = section_match.group(1)
+
+        assert f"CREATE USER [{usr_name}] FOR LOGIN [{usr_name}]" in section
+        assert f"ALTER ROLE [db_owner] ADD MEMBER [{usr_name}]" in section
+        assert "REVOKE CONNECT FROM [guest]" in section
+
+        for other_user in all_users:
+            if other_user != usr_name:
+                assert other_user not in section, (
+                    f"El usuario {other_user} no debe aparecer dentro de {db_name}"
+                )
+
+
+def test_sin_contrasenas_del_documento_de_arquitectura():
+    arch_text = ARCH_DOC_PATH.read_text(encoding="utf-8")
+    forbidden_passwords = set(
+        re.findall(
+            r"CREATE\s+LOGIN\s+usr_[a-z_]+\s+WITH\s+PASSWORD\s*=\s*'([^']+)'",
+            arch_text,
+            flags=re.IGNORECASE,
+        )
+    )
+    assert len(forbidden_passwords) == 9, "No se detectaron las 9 claves de ejemplo en arquitectura"
+
+    checked_files = [
+        INIT_SQL_PATH,
+        RUN_INIT_PATH,
+        README_PATH,
+        ENV_EXAMPLE_PATH,
+        COMPOSE_PATH,
+    ]
+    for target_file in checked_files:
+        content = target_file.read_text(encoding="utf-8")
+        for forbidden in forbidden_passwords:
+            assert forbidden not in content, (
+                f"{target_file.relative_to(REPO_ROOT)} no debe copiar contrasenas de ejemplo de arquitectura"
+            )
+
+
+def test_env_example_define_todas_las_variables_y_cumple_politica_sqlserver():
+    env_map = _parse_env_file(ENV_EXAMPLE_PATH)
+    expected_db_vars = [var for _, _, var in EXPECTED_DATABASES]
+
+    for key in BASE_ENV_KEYS | set(expected_db_vars):
+        assert key in env_map, f"Falta {key} en .env.example"
+        assert env_map[key], f"{key} no puede estar vacio en .env.example"
+
+    seen_passwords: list[str] = []
+    for var_name in ["MSSQL_SA_PASSWORD", *expected_db_vars]:
+        pwd = env_map[var_name]
+        assert len(pwd) >= 8, f"{var_name} debe tener al menos 8 caracteres"
+        assert any(c.isupper() for c in pwd), f"{var_name} requiere mayuscula"
+        assert any(c.islower() for c in pwd), f"{var_name} requiere minuscula"
+        assert any(c.isdigit() for c in pwd), f"{var_name} requiere digito"
+        assert any(not c.isalnum() for c in pwd), f"{var_name} requiere simbolo"
+        seen_passwords.append(pwd)
+
+    assert len(set(seen_passwords)) == len(seen_passwords), (
+        "Cada variable de contrasena en .env.example debe tener un valor distinto"
+    )
+
+
+def test_run_init_sh_escapa_comillas_y_no_expone_secretos_en_argv_ni_logs(tmp_path):
+    assert "\r\n" not in RUN_INIT_PATH.read_text(encoding="utf-8")
+    syntax_check = subprocess.run(
+        ["/bin/sh", "-n", str(RUN_INIT_PATH)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert syntax_check.returncode == 0, syntax_check.stderr
+
+    capture_file = tmp_path / "captured.json"
+    fake_sqlcmd = _write_fake_sqlcmd(
+        tmp_path,
+        f"""#!/usr/bin/env python3
+import json, os, sys
+entry = {{
+    "argv": sys.argv[1:],
+    "SQLCMDPASSWORD": os.environ.get("SQLCMDPASSWORD"),
+    "vars": {{k: os.environ.get(k) for k in {json.dumps([v for _, _, v in EXPECTED_DATABASES])}}},
+}}
+log_path = {json.dumps(str(capture_file))}
+entries = json.loads(open(log_path, encoding="utf-8").read()) if os.path.exists(log_path) else []
+entries.append(entry)
+with open(log_path, "w", encoding="utf-8") as f:
+    json.dump(entries, f)
+sys.exit(0)
+""",
+    )
+
+    env = _build_base_secret_env()
+    env["SQLCMD_BIN"] = str(fake_sqlcmd)
+    env["MSSQL_SA_PASSWORD"] = "Sa'With\"$Special$(id)`uname`;1!"
+    special_passwords = {
+        "DB_AUTH_PASSWORD": "Pa'ss\"With$1!Aa",
+        "DB_INSTITUCIONES_PASSWORD": "$(whoami)'Inst#2Bb",
+        "DB_IDENTIDADES_PASSWORD": "`id`;Ident'Pass3!Cc",
+        "DB_ESTUDIANTES_PASSWORD": "Est'u dia$nte4!Dd",
+        "DB_CUIDADORES_PASSWORD": "Cuid''TwoQuotes5!Ee",
+        "DB_RETIROS_PASSWORD": "Ret'iro;DROP TABLE;6!Ff",
+        "DB_NOTIFICACIONES_PASSWORD": "Notif\"Quote'7!Gg",
+        "DB_CHAT_PASSWORD": "Chat\\Backslash'8!Hh",
+        "DB_AUDITORIA_PASSWORD": "Audit'Trail$VAR9!Ii",
+    }
+    env.update(special_passwords)
+
+    result = subprocess.run(
+        ["/bin/sh", str(RUN_INIT_PATH)],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+    combined_output = result.stdout + "\n" + result.stderr
+    assert env["MSSQL_SA_PASSWORD"] not in combined_output
+    for raw_secret in special_passwords.values():
+        assert raw_secret not in combined_output
+        assert raw_secret.replace("'", "''") not in combined_output
+
+    invocations = json.loads(capture_file.read_text(encoding="utf-8"))
+    assert len(invocations) == 2  # SELECT 1 + -i init-databases.sql
+
+    for call in invocations:
+        argv_str = " ".join(call["argv"])
+        assert "-P" not in call["argv"]
+        assert env["MSSQL_SA_PASSWORD"] not in argv_str
+        assert call["SQLCMDPASSWORD"] == env["MSSQL_SA_PASSWORD"]
+        for var_name, raw_secret in special_passwords.items():
+            assert raw_secret not in argv_str
+            assert call["vars"][var_name] == raw_secret.replace("'", "''")
+
+
+@pytest.mark.parametrize("missing_var", ["MSSQL_SA_PASSWORD", "DB_AUTH_PASSWORD", "DB_AUDITORIA_PASSWORD"])
+def test_run_init_sh_falla_si_falta_variable(tmp_path, missing_var):
+    fake_sqlcmd = _write_fake_sqlcmd(tmp_path, "#!/bin/sh\nexit 0\n")
+    env = _build_base_secret_env()
+    env["SQLCMD_BIN"] = str(fake_sqlcmd)
+    env.pop(missing_var)
+
+    result = subprocess.run(
+        ["/bin/sh", str(RUN_INIT_PATH)],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert missing_var in result.stderr
+    for var_name, secret in env.items():
+        if var_name.endswith("_PASSWORD"):
+            assert secret not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("bad_char", ["\n", "\r"])
+def test_run_init_sh_rechaza_saltos_de_linea_en_claves(tmp_path, bad_char):
+    fake_sqlcmd = _write_fake_sqlcmd(tmp_path, "#!/bin/sh\nexit 0\n")
+    env = _build_base_secret_env()
+    env["SQLCMD_BIN"] = str(fake_sqlcmd)
+    env["DB_RETIROS_PASSWORD"] = f"Before{bad_char}After1!Aa"
+
+    result = subprocess.run(
+        ["/bin/sh", str(RUN_INIT_PATH)],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "DB_RETIROS_PASSWORD" in result.stderr
+    assert "Before" not in result.stderr
+    assert "After1!Aa" not in result.stderr
+
+
+def test_run_init_sh_reintenta_espera_y_propaga_error_de_sqlcmd(tmp_path):
+    counter_file = tmp_path / "count.txt"
+    fake_sqlcmd = _write_fake_sqlcmd(
+        tmp_path,
+        f"""#!/usr/bin/env python3
+import os, sys
+counter_path = {json.dumps(str(counter_file))}
+count = int(open(counter_path).read()) if os.path.exists(counter_path) else 0
+count += 1
+open(counter_path, "w").write(str(count))
+if "-Q" in sys.argv and count < 3:
+    sys.exit(1)
+if "-i" in sys.argv and os.environ.get("SIMULATE_INIT_FAIL") == "1":
+    sys.stderr.write("simulated SQL error\\n")
+    sys.exit(42)
+sys.exit(0)
+""",
+    )
+
+    env = _build_base_secret_env()
+    env["SQLCMD_BIN"] = str(fake_sqlcmd)
+    env["SQL_INIT_MAX_RETRIES"] = "4"
+    env["SQL_INIT_RETRY_SLEEP"] = "0"
+
+    ok = subprocess.run(["/bin/sh", str(RUN_INIT_PATH)], env=env, capture_output=True, text=True, check=False)
+    assert ok.returncode == 0
+    assert int(counter_file.read_text()) == 4  # 3 checks SELECT 1 + 1 init
+
+    counter_file.unlink()
+    env_timeout = dict(env, SQL_INIT_MAX_RETRIES="2")
+    timeout = subprocess.run(
+        ["/bin/sh", str(RUN_INIT_PATH)], env=env_timeout, capture_output=True, text=True, check=False
+    )
+    assert timeout.returncode != 0
+    assert int(counter_file.read_text()) == 2
+
+    counter_file.unlink()
+    env_sql_fail = dict(env, SIMULATE_INIT_FAIL="1")
+    sql_fail = subprocess.run(
+        ["/bin/sh", str(RUN_INIT_PATH)], env=env_sql_fail, capture_output=True, text=True, check=False
+    )
+    assert sql_fail.returncode == 42
+
+
+def test_docker_compose_config_valido_con_env_example_y_fail_closed_sin_claves(tmp_path):
+    raw_compose = yaml.safe_load(COMPOSE_PATH.read_text(encoding="utf-8"))
+    assert "x-django-healthcheck" in raw_compose
+    assert "x-django-service-base" in raw_compose
+    assert "x-django-worker-base" in raw_compose
+
+    clean_env = {
+        k: v
+        for k, v in os.environ.items()
+        if k != "MSSQL_SA_PASSWORD" and not k.startswith("DB_")
+    }
+
+    res = subprocess.run(
+        ["docker", "compose", "--env-file", str(ENV_EXAMPLE_PATH), "config"],
+        cwd=REPO_ROOT,
+        env=clean_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+
+    parsed = yaml.safe_load(res.stdout)
+    services = parsed["services"]
+
+    sqlserver_hc = " ".join(services["sqlserver"]["healthcheck"]["test"])
+    assert "SQLCMDPASSWORD=" in sqlserver_hc
+    assert " -P " not in sqlserver_hc
+
+    sql_init = services["sql-init"]
+    assert sql_init["depends_on"]["sqlserver"]["condition"] == "service_healthy"
+    assert sql_init["restart"] == "no"
+    assert sql_init["entrypoint"] == ["/bin/sh", "/sql-init/run-init.sh"]
+
+    volumes = sql_init["volumes"]
+    assert any(
+        isinstance(vol, dict)
+        and vol.get("target") == "/sql-init"
+        and vol.get("read_only") is True
+        and Path(vol.get("source", "")).resolve() == SQL_INIT_DIR.resolve()
+        for vol in volumes
+    ), f"Volumen ./sql-init:/sql-init:ro esperado en {volumes!r}"
+
+    init_env = sql_init["environment"]
+    assert "MSSQL_SA_PASSWORD" in init_env
+    for _, _, var_name in EXPECTED_DATABASES:
+        assert var_name in init_env
+
+    # Fail-closed cuando falta una clave requerida en el env-file.
+    incomplete_env_file = tmp_path / ".env.missing"
+    lines = [
+        line
+        for line in ENV_EXAMPLE_PATH.read_text(encoding="utf-8").splitlines()
+        if not line.startswith("DB_AUTH_PASSWORD=")
+    ]
+    incomplete_env_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    res_missing = subprocess.run(
+        ["docker", "compose", "--env-file", str(incomplete_env_file), "config"],
+        cwd=REPO_ROOT,
+        env=clean_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_missing.returncode != 0
+    assert "DB_AUTH_PASSWORD" in res_missing.stderr
+
+
+def _clean_compose_env() -> dict[str, str]:
+    prefixes = (
+        "MSSQL_SA_PASSWORD",
+        "DB_",
+        "REDIS_",
+        "RABBITMQ_",
+        "MINIO_",
+        "JWT_",
+        "HMAC_",
+        "FERNET_",
+        "MS_",
+    )
+    return {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(prefixes)
+    }
+
+
+def _resolve_compose_config(extra_args: list[str] | None = None, env: dict[str, str] | None = None) -> dict:
+    cmd = ["docker", "compose", *(extra_args or []), "--env-file", str(ENV_EXAMPLE_PATH), "config"]
+    res = subprocess.run(
+        cmd,
+        cwd=REPO_ROOT,
+        env=env if env is not None else _clean_compose_env(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    return yaml.safe_load(res.stdout)
+
+
+def test_compose_termina_en_salto_de_linea():
+    assert COMPOSE_PATH.read_bytes().endswith(b"\n")
+
+
+def test_gitignore_excluye_llaves_y_secretos():
+    entries = {
+        line.strip()
+        for line in (REPO_ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    }
+    assert {"shared/keys/", "secrets/", "*.pem", "*.key"}.issubset(entries)
+
+
+def test_compose_redes_internas_sin_puertos_redis_auth_y_secretos(tmp_path):
+    clean_env = _clean_compose_env()
+    parsed = _resolve_compose_config(env=clean_env)
+
+    networks = parsed["networks"]
+    assert networks["backend_internal"]["internal"] is True
+    assert not networks["edge"].get("internal", False)
+
+    services = parsed["services"]
+    for internal_svc in ("sqlserver", "sql-init", "redis", "rabbitmq", "minio", "minio-init"):
+        svc = services[internal_svc]
+        assert set(svc["networks"].keys()) == {"backend_internal"}, (
+            f"{internal_svc} debe pertenecer únicamente a backend_internal"
+        )
+        assert not svc.get("ports"), f"{internal_svc} no debe publicar puertos en docker-compose.yml"
+
+    minio_svc = services["minio"]
+    assert minio_svc["environment"]["MINIO_REGION_NAME"] == "us-east-1"
+
+    minio_init = services["minio-init"]
+    assert minio_init["restart"] == "no"
+    assert "MC_HOST_local" in minio_init["environment"]
+    assert "MINIO_REGION" in minio_init["environment"]
+    assert "MINIO_BUCKET_DOCUMENTOS" in minio_init["environment"]
+    assert "MINIO_BUCKET_EVIDENCIAS" in minio_init["environment"]
+    assert "MINIO_ROOT_PASSWORD" not in " ".join(minio_init["entrypoint"])
+
+    gateway = services["gateway"]
+    assert set(gateway["networks"].keys()) == {"edge", "backend_internal"}
+    assert len(gateway["ports"]) == 1
+    assert gateway["ports"][0]["host_ip"] == "127.0.0.1"
+
+    redis_svc = services["redis"]
+    redis_cmd = " ".join(redis_svc["command"])
+    assert "--requirepass" not in redis_cmd
+    assert "/tmp/redis.conf" in redis_cmd
+    assert "exec redis-server" in redis_cmd
+    assert "REDIS_PASSWORD" in redis_svc["environment"]
+    redis_hc = " ".join(redis_svc["healthcheck"]["test"])
+    assert "REDISCLI_AUTH=" in redis_hc
+
+    assert "redis_data" in parsed["volumes"]
+    assert "rabbitmq_data" in parsed["volumes"]
+
+    raw_compose = yaml.safe_load(COMPOSE_PATH.read_text(encoding="utf-8"))
+    env_base = raw_compose["x-django-env-base"]
+    assert env_base["JWT_PUBLIC_KEY_PATH"] == "/run/secrets/jwt_public_key"
+    assert "REDIS_URL" in env_base
+    assert "RABBITMQ_URL" in env_base
+    for secret_name in ("jwt_public_key", "jwt_private_key", "hmac_autorizaciones_key", "fernet_key"):
+        assert secret_name in raw_compose["secrets"], f"Falta secreto top-level {secret_name}"
+    for anchor_name in ("x-django-service-base", "x-django-worker-base"):
+        assert raw_compose[anchor_name]["networks"] == ["backend_internal"]
+        assert raw_compose[anchor_name]["secrets"] == ["jwt_public_key"]
+        assert raw_compose[anchor_name]["environment"] == env_base
+
+    # Verifica un Compose efímero que herede *django-service-base con secretos adicionales.
+    merged = tmp_path / "docker-compose.merged.yml"
+    compose_lines = COMPOSE_PATH.read_text(encoding="utf-8").splitlines()
+    insert_idx = next(i for i, line in enumerate(compose_lines) if line.startswith("volumes:"))
+    compose_lines[insert_idx:insert_idx] = [
+        "  ejemplo-cuidadores:",
+        "    <<: *django-service-base",
+        "    image: python:3.12-slim",
+        "    secrets:",
+        "      - jwt_public_key",
+        "      - fernet_key",
+        "      - hmac_autorizaciones_key",
+    ]
+    merged.write_text("\n".join(compose_lines) + "\n", encoding="utf-8")
+    parsed_merged = _resolve_compose_config(
+        extra_args=["--project-directory", str(REPO_ROOT), "-f", str(merged)],
+        env=clean_env,
+    )
+    for secret_name in ("jwt_public_key", "fernet_key", "hmac_autorizaciones_key"):
+        assert secret_name in parsed_merged["secrets"], f"Falta secreto resuelto {secret_name}"
+    svc_ej = parsed_merged["services"]["ejemplo-cuidadores"]
+    assert set(svc_ej["networks"].keys()) == {"backend_internal"}
+    assert svc_ej["environment"]["JWT_PUBLIC_KEY_PATH"] == "/run/secrets/jwt_public_key"
+    assert [s["source"] for s in svc_ej["secrets"]] == [
+        "jwt_public_key",
+        "fernet_key",
+        "hmac_autorizaciones_key",
+    ]
+
+
+def test_redis_command_carga_requirepass_desde_archivo_sin_argv(tmp_path):
+    parsed = _resolve_compose_config()
+    # docker compose config re-emite $$ para que su salida siga siendo un Compose válido;
+    # al arrancar el contenedor, Compose convierte $$ en $.
+    redis_cmd = [part.replace("$$", "$") for part in parsed["services"]["redis"]["command"]]
+    assert any("$" in part for part in redis_cmd)
+    assert all("$$" not in part for part in redis_cmd)
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    capture_file = tmp_path / "redis_argv.json"
+    stub = bin_dir / "redis-server"
+    stub.write_text(
+        f"""#!/usr/bin/env python3
+import json, os, stat, sys
+conf_path = sys.argv[1]
+mode = stat.S_IMODE(os.stat(conf_path).st_mode)
+content = open(conf_path, encoding="utf-8").read()
+with open({json.dumps(str(capture_file))}, "w", encoding="utf-8") as fh:
+    json.dump({{"argv": sys.argv[1:], "mode": mode, "content": content}}, fh)
+""",
+        encoding="utf-8",
+    )
+    stub.chmod(0o755)
+
+    secret_password = r'Pass"With\Quote1_'
+    conf_path = tmp_path / "redis.conf"
+    env = {
+        "PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+        "REDIS_PASSWORD": secret_password,
+        "REDIS_CONF_PATH": str(conf_path),
+    }
+    res = subprocess.run(redis_cmd, env=env, capture_output=True, text=True, check=False)
+    assert res.returncode == 0, res.stderr
+
+    captured = json.loads(capture_file.read_text(encoding="utf-8"))
+    assert captured["argv"] == [str(conf_path)]
+    assert secret_password not in " ".join(captured["argv"])
+    assert captured["mode"] == 0o600
+    assert "dir /data\n" in captured["content"]
+    assert "appendonly yes\n" in captured["content"]
+    assert r'requirepass "Pass\"With\\Quote1_"' in captured["content"]
+
+
+def test_minio_init_crea_buckets_sin_secretos_en_argv(tmp_path):
+    parsed = _resolve_compose_config()
+    minio_init = parsed["services"]["minio-init"]
+    entrypoint = [part.replace("$$", "$") for part in minio_init["entrypoint"]]
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls_file = tmp_path / "mc_calls.json"
+    stub = bin_dir / "mc"
+    stub.write_text(
+        f"""#!/usr/bin/env python3
+import json, os, sys
+path = {json.dumps(str(calls_file))}
+entries = json.loads(open(path, encoding="utf-8").read()) if os.path.exists(path) else []
+entries.append({{"argv": sys.argv[1:], "has_mc_host": bool(os.environ.get("MC_HOST_local"))}})
+with open(path, "w", encoding="utf-8") as fh:
+    json.dump(entries, fh)
+""",
+        encoding="utf-8",
+    )
+    stub.chmod(0o755)
+
+    fake_secret = "SuperSecretMinioPassword99!"
+    env = {
+        "PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+        "MC_HOST_local": f"http://local_minio:{fake_secret}@minio:9000",
+        "MINIO_REGION": "us-east-1",
+        "MINIO_BUCKET_DOCUMENTOS": "documentos-identidad",
+        "MINIO_BUCKET_EVIDENCIAS": "evidencias-retiro",
+    }
+    res = subprocess.run(entrypoint, env=env, capture_output=True, text=True, check=False)
+    assert res.returncode == 0, res.stderr
+
+    calls = json.loads(calls_file.read_text(encoding="utf-8"))
+    for call in calls:
+        assert call["has_mc_host"] is True
+        assert fake_secret not in " ".join(call["argv"])
+    assert ["mb", "--ignore-existing", "--region", "us-east-1", "local/documentos-identidad"] in [
+        c["argv"] for c in calls
+    ]
+    assert ["mb", "--ignore-existing", "--region", "us-east-1", "local/evidencias-retiro"] in [
+        c["argv"] for c in calls
+    ]
+
+
+@pytest.mark.parametrize("missing_var", ["REDIS_PASSWORD", "JWT_PUBLIC_KEY_FILE"])
+def test_compose_fail_closed_sin_redis_password_o_llaves(tmp_path, missing_var):
+    clean_env = _clean_compose_env()
+    env_file = tmp_path / f".env.no-{missing_var}"
+    lines = [
+        line
+        for line in ENV_EXAMPLE_PATH.read_text(encoding="utf-8").splitlines()
+        if not line.startswith(f"{missing_var}=")
+    ]
+    env_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    res = subprocess.run(
+        ["docker", "compose", "--env-file", str(env_file), "config"],
+        cwd=REPO_ROOT,
+        env=clean_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode != 0
+    assert missing_var in res.stderr
+
+
+def test_compose_local_tools_overlay_solo_expone_loopback():
+    clean_env = _clean_compose_env()
+    parsed = _resolve_compose_config(
+        extra_args=["-f", "docker-compose.yml", "-f", "docker-compose.local-tools.yml"],
+        env=clean_env,
+    )
+    for svc_name in ("sqlserver", "rabbitmq", "minio", "gateway"):
+        ports = parsed["services"][svc_name].get("ports", [])
+        assert ports, f"{svc_name} debe exponer puerto en local-tools overlay"
+        for port_cfg in ports:
+            assert port_cfg["host_ip"] == "127.0.0.1", (
+                f"Puerto de {svc_name} debe quedar en loopback 127.0.0.1: {port_cfg!r}"
+            )
+
+    override_env = dict(
+        clean_env,
+        DB_HOST_PORT="15433",
+        RABBITMQ_MGMT_HOST_PORT="25672",
+        MINIO_CONSOLE_HOST_PORT="29001",
+    )
+    parsed_custom = _resolve_compose_config(
+        extra_args=["-f", "docker-compose.yml", "-f", "docker-compose.local-tools.yml"],
+        env=override_env,
+    )
+    assert parsed_custom["services"]["sqlserver"]["ports"][0]["published"] == "15433"
+    assert parsed_custom["services"]["rabbitmq"]["ports"][0]["published"] == "25672"
+    assert parsed_custom["services"]["minio"]["ports"][0]["published"] == "29001"
+
+
+def test_dockerignore_excluye_llaves_y_secretos():
+    entries = {
+        line.strip()
+        for line in (REPO_ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    }
+    assert {"shared/keys", "secrets", "*.pem", "*.key"}.issubset(entries)
+
+
+def test_servicios_base_env_example_alineados_con_compose_y_secretos():
+    for rel_path in (
+        "services/_plantilla/.env.example",
+        "services/ms-auditoria/.env.example",
+        "services/ms-notificaciones/.env.example",
+    ):
+        env_map = _parse_env_file(REPO_ROOT / rel_path)
+        assert env_map["JWT_PUBLIC_KEY_PATH"] == "/run/secrets/jwt_public_key"
+        assert "/app/shared/keys/" not in env_map["JWT_PUBLIC_KEY_PATH"]
+        assert "guest:guest" not in env_map["RABBITMQ_URL"]
+        assert not env_map["REDIS_URL"].startswith("redis://redis:")
+        assert env_map["REDIS_URL"].startswith("redis://:")
+
+
+def test_generar_secretos_locales_genera_llaves_validas_sin_imprimir_secretos(tmp_path):
+    import jwt
+    from cryptography.fernet import Fernet
+
+    script = REPO_ROOT / "scripts" / "generar_secretos_locales.py"
+    target_dir = tmp_path / "keys"
+
+    res = subprocess.run(
+        [os.sys.executable, str(script), "--dir", str(target_dir)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+
+    private_pem = (target_dir / "jwt_private.pem").read_bytes()
+    public_pem = (target_dir / "jwt_public.pem").read_bytes()
+    fernet_key = (target_dir / "fernet.key").read_bytes().strip()
+    hmac_key = (target_dir / "hmac_autorizaciones.key").read_bytes().strip()
+
+    assert len(hmac_key) >= 32
+    assert b"BEGIN PRIVATE KEY" in private_pem
+    assert b"BEGIN PUBLIC KEY" in public_pem
+
+    # Ningún valor secreto debe aparecer en stdout ni stderr.
+    combined = res.stdout + "\n" + res.stderr
+    assert private_pem.decode("utf-8") not in combined
+    assert fernet_key.decode("utf-8") not in combined
+    assert hmac_key.decode("utf-8") not in combined
+
+    # Par RSA válido para RS256.
+    token = jwt.encode({"sub": "1", "rol": "ADMIN_SISTEMA"}, private_pem, algorithm="RS256")
+    decoded = jwt.decode(token, public_pem, algorithms=["RS256"])
+    assert decoded["sub"] == "1"
+
+    # Llave Fernet válida para cifrar/descifrar.
+    cipher = Fernet(fernet_key)
+    assert cipher.decrypt(cipher.encrypt(b"evidencia")) == b"evidencia"
+
+    # Sin --force no sobrescribe archivos existentes.
+    res_exists = subprocess.run(
+        [os.sys.executable, str(script), "--dir", str(target_dir)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_exists.returncode != 0
+
+
+def test_sql_init_readme_usa_env_base_y_variables_documentadas():
+    readme = README_PATH.read_text(encoding="utf-8")
+    env_map = _parse_env_file(ENV_EXAMPLE_PATH)
+    assert "gunicorn" not in readme
+    assert "python manage.py runserver 0.0.0.0:8000" not in readme
+    assert "<<: *django-env-base" in readme
+    assert "JWT_PUBLIC_KEY_PATH" in readme
+    assert "/run/secrets/jwt_public_key" in readme
+
+    referenced_vars = set(re.findall(r"\$\{([A-Z0-9_]+):\?", readme))
+    assert referenced_vars, "El README debe documentar variables obligatorias ${VAR:?...}"
+    missing = referenced_vars - set(env_map.keys())
+    assert not missing, f"Variables obligatorias en sql-init/README.md ausentes en .env.example: {sorted(missing)}"
