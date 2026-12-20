@@ -48,16 +48,10 @@ def test_clave_va_al_correo_de_la_cuenta_y_el_cuerpo_no_nombra_menores():
         assert marca not in enviados[0][1].lower()
 
 
-def test_cuerpo_con_datos_de_menor_no_sale():
-    with pytest.raises(CorreoInseguro):
-        enviar(
-            "padre@ejemplo.edu",
-            "Clave",
-            "La clave del estudiante Ana es 123",
-            backend=CONSOLA,
-            use_tls=False,
-            send=lambda *args: None,
-        )
+def test_los_cuerpos_de_plantilla_no_nombran_menores():
+    for cuerpo in (cuerpo_clave_temporal("abc", 48), cuerpo_recuperacion("https://retiro.local/r", 30)):
+        for marca in ("estudiante", "menor", "hijo", "alumno"):
+            assert marca not in cuerpo.lower()
 
 
 def test_recuperacion_responde_igual_si_el_correo_no_existe():

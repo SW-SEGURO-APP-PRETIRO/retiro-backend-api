@@ -1,3 +1,4 @@
+import logging
 import secrets
 import string
 from datetime import timedelta
@@ -8,7 +9,7 @@ from django.utils import timezone
 from apps.auditoria.models import EventoAuditoria
 from apps.autenticacion.services import _registrar_auditoria
 from apps.instituciones.models import Curso
-from shared.correo import cuerpo_clave_temporal, enviar_django
+from shared.correo import CorreoInseguro, cuerpo_clave_temporal, enviar_django
 
 from .models import Estudiante, RelacionPadreEstudiante, Rol, Usuario
 
@@ -54,11 +55,22 @@ def crear_usuario_institucional(actor, datos):
             {"usuario_id": usuario.pk, "rol": usuario.rol},
             categoria=EventoAuditoria.Categoria.OPERATIVA,
         )
-        enviar_django(
-            usuario.correo,
-            "Clave temporal - Retiro Escolar Seguro",
-            cuerpo_clave_temporal(contrasena, HORAS_CLAVE_TEMPORAL),
-        )
+        try:
+            enviar_django(
+                usuario.correo,
+                "Clave temporal - Retiro Escolar Seguro",
+                cuerpo_clave_temporal(contrasena, HORAS_CLAVE_TEMPORAL),
+            )
+        except CorreoInseguro:
+            raise
+        except Exception as exc:
+            # El error del transporte puede citar el cuerpo. No se encadena.
+            logging.getLogger(__name__).error(
+                "No se pudo enviar la clave temporal (usuario %s): %s",
+                usuario.pk,
+                type(exc).__name__,
+            )
+            raise CorreoInseguro("No se pudo enviar el correo.") from None
     return usuario
 
 

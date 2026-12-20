@@ -227,11 +227,12 @@ def solicitar_recuperacion(correo):
                 "Recuperación de contraseña - Retiro Seguro",
                 cuerpo_recuperacion(enlace, 30),
             )
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
             registro.delete()
-            logging.getLogger(__name__).exception(
-                "No se pudo enviar el correo de recuperación para el usuario %s.",
+            logging.getLogger(__name__).error(
+                "No se pudo enviar el correo de recuperación para el usuario %s: %s",
                 user.pk,
+                type(exc).__name__,
             )
 
     return resultado_recuperacion(user is not None, _enviar)

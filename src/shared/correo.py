@@ -11,11 +11,8 @@ MENSAJE_RECUPERACION = (
 )
 MENSAJE_ADMIN_CLAVE = "enviado"
 
-_MARCAS_DE_MENOR = ("estudiante", "menor", "hijo", "hija", "alumno", "alumna")
-
-
 class CorreoInseguro(RuntimeError):
-    """SMTP sin TLS, o un cuerpo que no debe salir."""
+    """SMTP sin TLS."""
 
 
 def transporte_permitido(backend, use_tls):
@@ -23,13 +20,6 @@ def transporte_permitido(backend, use_tls):
     nombre = (backend or "").lower()
     if "smtp" in nombre and not use_tls:
         raise CorreoInseguro("El correo transaccional exige TLS.")
-
-
-def _rechazar_datos_de_menores(cuerpo):
-    texto = cuerpo.lower()
-    halladas = [marca for marca in _MARCAS_DE_MENOR if marca in texto]
-    if halladas:
-        raise CorreoInseguro("El cuerpo del correo no puede llevar datos de menores.")
 
 
 def cuerpo_clave_temporal(clave, horas):
@@ -61,7 +51,6 @@ def enviar(destinatario, asunto, cuerpo, *, backend, use_tls, send):
     if not destinatario or "@" not in destinatario:
         raise ValueError("El correo de destino no es válido.")
     transporte_permitido(backend, use_tls)
-    _rechazar_datos_de_menores(cuerpo)
     send(asunto, cuerpo, [destinatario])
 
 

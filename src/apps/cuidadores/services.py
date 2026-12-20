@@ -309,4 +309,4 @@ def _enviar_credenciales(cuidador, contrasena):
         )
     except Exception as exc:  # noqa: BLE001 - cualquier fallo de transporte debe revertir la aprobación
         logger.error("No se pudo enviar el correo de credenciales (cuidador %s): %s", cuidador.pk, type(exc).__name__)
-        raise ErrorEnvioCorreo("No se pudo enviar el correo con las credenciales.") from exc
+        raise ErrorEnvioCorreo("No se pudo enviar el correo con las credenciales.") from None
