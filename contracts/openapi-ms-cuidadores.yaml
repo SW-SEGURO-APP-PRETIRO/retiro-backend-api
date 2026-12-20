@@ -181,8 +181,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DetalleError'
-          description: Ya fue resuelta, el estudiante no tiene cupo, o su firma no
-            es válida.
+          description: Ya fue resuelta, no hay cupo, la persona está bloqueada o la
+            firma no es válida.
         '503':
           content:
             application/json:
@@ -352,7 +352,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DetalleError'
-          description: Ya tiene una solicitud o autorización para el estudiante.
+          description: Ya tiene una solicitud o autorización para el estudiante, o
+            la persona está bloqueada.
         '503':
           content:
             application/json:
@@ -409,7 +410,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DetalleError'
-          description: El estudiante ya tiene 5 autorizaciones vigentes.
+          description: Ya hay 5 autorizaciones vigentes, o la persona está bloqueada.
         '503':
           content:
             application/json:
@@ -417,6 +418,259 @@ paths:
                 $ref: '#/components/schemas/DetalleError'
           description: ms-estudiantes o el almacén de fotos no responden. No se concede
             nada.
+  /api/v1/cuidadores/bloqueos/:
+    get:
+      operationId: listar_bloqueos
+      summary: Listar personas bloqueadas del plantel, de la más reciente a la más
+        antigua
+      parameters:
+      - in: query
+        name: activa
+        schema:
+          type: boolean
+          nullable: true
+      - in: query
+        name: cedula
+        schema:
+          type: string
+          maxLength: 10
+          minLength: 1
+      - in: query
+        name: estudiante_id
+        schema:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
+        schema:
+          type: integer
+      tags:
+      - Personas bloqueadas
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedBloqueoList'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: 'Solo `ADMIN_ESCOLAR`; al modificar, con `step_up: true`.'
+    post:
+      operationId: bloquear_persona
+      description: 'Solo `ADMIN_ESCOLAR`, con `step_up: true`. Desde ese momento no
+        se puede autorizar a esa cédula para ese estudiante, y la verificación de
+        ms-retiros la deniega aunque tenga una autorización aprobada. Las autorizaciones
+        no cambian de estado.'
+      summary: Impedir que una persona retire a un estudiante
+      tags:
+      - Personas bloqueadas
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Bloqueo'
+        required: true
+      security:
+      - BearerJWT: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Bloqueo'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: 'Solo `ADMIN_ESCOLAR`; al modificar, con `step_up: true`.'
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Ya está bloqueada para ese estudiante.
+  /api/v1/cuidadores/bloqueos/{id}/:
+    get:
+      operationId: ver_bloqueo
+      summary: Ver una persona bloqueada
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Personas bloqueadas
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Bloqueo'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: 'Solo `ADMIN_ESCOLAR`; al modificar, con `step_up: true`.'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No existe en el plantel.
+  /api/v1/cuidadores/bloqueos/{id}/levantar/:
+    post:
+      operationId: levantar_bloqueo
+      description: 'Solo `ADMIN_ESCOLAR`, con `step_up: true`. La fila queda como
+        historial, inactiva.'
+      summary: Levantar el bloqueo
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Personas bloqueadas
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Bloqueo'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: 'Solo `ADMIN_ESCOLAR`; al modificar, con `step_up: true`.'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No existe en el plantel.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Ya estaba levantado.
+  /api/v1/cuidadores/internos/autorizaciones/{id}/verificacion/:
+    get:
+      operationId: verificar_autorizacion
+      description: Para ms-retiros, antes de emitir o validar un pase, con `X-Internal-Service-Token`.
+        `puede_retirar` solo es verdadero si está aprobada, sin vencer, con la firma
+        correcta y la persona no está bloqueada para ese estudiante. Ante cualquier
+        error, ms-retiros debe denegar.
+      summary: Comprobar si una autorización permite retirar hoy
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      - in: query
+        name: institucion_id
+        schema:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        required: true
+      tags:
+      - Internos
+      security:
+      - TokenServicioInterno: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Verificacion'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el token de servicio o no es válido.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No existe en ese plantel.
   /api/v1/cuidadores/internos/titulares/:
     post:
       operationId: autorizar_titular
@@ -454,6 +708,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/DetalleError'
           description: Falta el token de servicio o no es válido.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El padre está bloqueado para ese estudiante.
   /health:
     get:
       operationId: health_retrieve
@@ -526,8 +786,14 @@ components:
           format: date-time
           readOnly: true
           nullable: true
+        bloqueada:
+          type: boolean
+          readOnly: true
+          description: 'La persona tiene un impedimento activo para este estudiante:
+            no puede retirar.'
       required:
       - acceso_emitido_en
+      - bloqueada
       - cuidador
       - estado
       - estudiante_id
@@ -598,8 +864,14 @@ components:
           format: date-time
           readOnly: true
           nullable: true
+        bloqueada:
+          type: boolean
+          readOnly: true
+          description: 'La persona tiene un impedimento activo para este estudiante:
+            no puede retirar.'
       required:
       - acceso_emitido_en
+      - bloqueada
       - cuidador
       - estado
       - estudiante_id
@@ -612,6 +884,41 @@ components:
       - solicitada_en
       - solicitada_por_perfil_id
       - vigente
+    Bloqueo:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        estudiante_id:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        cedula:
+          type: string
+          maxLength: 10
+        motivo:
+          type: string
+          maxLength: 255
+        activa:
+          type: boolean
+          readOnly: true
+        registrada_por_id:
+          type: integer
+          readOnly: true
+        registrada_en:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - activa
+      - cedula
+      - estudiante_id
+      - id
+      - motivo
+      - registrada_en
+      - registrada_por_id
     Cuidador:
       type: object
       properties:
@@ -697,6 +1004,18 @@ components:
       required:
       - estado
       - servicio
+    MotivoEnum:
+      enum:
+      - VIGENTE
+      - NO_VIGENTE
+      - FIRMA_INVALIDA
+      - PERSONA_BLOQUEADA
+      type: string
+      description: |-
+        * `VIGENTE` - VIGENTE
+        * `NO_VIGENTE` - NO_VIGENTE
+        * `FIRMA_INVALIDA` - FIRMA_INVALIDA
+        * `PERSONA_BLOQUEADA` - PERSONA_BLOQUEADA
     PaginatedAutorizacionList:
       type: object
       required:
@@ -720,6 +1039,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Autorizacion'
+    PaginatedBloqueoList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Bloqueo'
     Rechazo:
       type: object
       properties:
@@ -839,6 +1181,52 @@ components:
       - institucion_id
       - nombres
       - perfil_id
+    Verificacion:
+      type: object
+      properties:
+        autorizacion_id:
+          type: integer
+        institucion_id:
+          type: integer
+        estudiante_id:
+          type: integer
+        cuidador_id:
+          type: integer
+        tipo:
+          $ref: '#/components/schemas/TipoEnum'
+        es_titular:
+          type: boolean
+        perfil_id:
+          type: integer
+          nullable: true
+        estado:
+          $ref: '#/components/schemas/EstadoEnum'
+        fecha_inicio:
+          type: string
+          format: date
+          nullable: true
+        fecha_fin:
+          type: string
+          format: date
+          nullable: true
+        puede_retirar:
+          type: boolean
+          description: Solo es verdadero si motivo es VIGENTE.
+        motivo:
+          $ref: '#/components/schemas/MotivoEnum'
+      required:
+      - autorizacion_id
+      - cuidador_id
+      - es_titular
+      - estado
+      - estudiante_id
+      - fecha_fin
+      - fecha_inicio
+      - institucion_id
+      - motivo
+      - perfil_id
+      - puede_retirar
+      - tipo
   securitySchemes:
     BearerJWT:
       type: http

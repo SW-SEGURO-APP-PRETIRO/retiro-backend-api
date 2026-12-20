@@ -1,12 +1,15 @@
+from datetime import timedelta
 from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.utils import timezone
 from PIL import Image
 
 PLANTEL = 1
 OTRO_PLANTEL = 2
+ESTUDIANTE = 5
 
 
 def cedula(numero: int) -> str:
@@ -53,3 +56,46 @@ def almacen():
 @pytest.fixture
 def datos(almacen):
     return {"cedula": cedula(1), "nombres": "Rosa", "apellidos": "Mena", "foto": subida(), "almacen": almacen}
+
+
+def hoy(dias=0):
+    return timezone.localdate() + timedelta(days=dias)
+
+
+class Vinculos:
+    """Doble de la consulta a ms-estudiantes: representan los perfiles dados, para ESTUDIANTE."""
+
+    def __init__(self, *perfiles):
+        self.perfiles = perfiles
+
+    def es_representante(self, *, institucion_id, perfil_id, estudiante_id):
+        return institucion_id == PLANTEL and estudiante_id == ESTUDIANTE and perfil_id in self.perfiles
+
+
+VINCULOS = Vinculos(10)
+
+
+@pytest.fixture
+def solicitar(almacen):
+    from cuidadores.autorizaciones import solicitar_fijo
+
+    def _solicitar(numero=1, quien=None, vinculos=VINCULOS):
+        return solicitar_fijo(
+            quien or actor(), estudiante_id=ESTUDIANTE, cedula=cedula(numero), nombres="Rosa", apellidos="Mena",
+            correo=f"rosa{numero}@example.com", foto=subida(), almacen=almacen, vinculos=vinculos,
+        )
+
+    return _solicitar
+
+
+@pytest.fixture
+def temporal(almacen):
+    from cuidadores.autorizaciones import crear_temporal
+
+    def _temporal(numero=1, inicio=0, fin=0, quien=None, vinculos=VINCULOS):
+        return crear_temporal(
+            quien or actor(), estudiante_id=ESTUDIANTE, cedula=cedula(numero), nombres="Rosa", apellidos="Mena",
+            foto=subida(), almacen=almacen, vinculos=vinculos, fecha_inicio=hoy(inicio), fecha_fin=hoy(fin),
+        )
+
+    return _temporal

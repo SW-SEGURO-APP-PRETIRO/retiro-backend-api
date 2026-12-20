@@ -41,6 +41,31 @@ Cuidadores fijos y temporales. Base propia: `db_cuidadores`, con cuatro tablas.
   menos 32 bytes. Cubre la autorización y el cuidador, incluido su `perfil_id`. Si la fila se cambió
   fuera del servicio, la operación se deniega.
 
+## Personas bloqueadas (`cuidadores/bloqueos.py`)
+
+El colegio (`ADMIN_ESCOLAR` + `step_up`) impide que una cédula retire a un estudiante. Mientras el
+bloqueo esté activo:
+
+- no se puede solicitar, crear ni aprobar una autorización para esa persona y ese estudiante, ni
+  crear el pase del propio padre si es él (409);
+- la verificación para `ms-retiros` responde `puede_retirar: false` con `PERSONA_BLOQUEADA`, aunque la
+  autorización siga aprobada;
+- las autorizaciones no cambian de estado: el padre o el colegio pueden revocarlas, y al levantar el
+  bloqueo vuelven a valer.
+
+Levantar el bloqueo lo deja inactivo como historial. Ambos se auditan sin la cédula ni el motivo.
+
+## Retención de la foto (`cuidadores/retencion.py`)
+
+Un cron ejecuta `python manage.py aplicar_retencion`, por ejemplo cada hora:
+
+1. Pasa a `COMPLETADA` cada temporal aprobado cuyo último día ya terminó.
+2. Borra del almacén la foto del fijo o temporal que no tiene ninguna autorización `PENDIENTE` ni
+   `APROBADA`, y el correo pendiente del fijo. Si nunca tuvo autorizaciones, espera un día.
+
+Si la persona vuelve a ser solicitada, se envía otra foto. Si el almacén falla, la clave se conserva,
+el comando termina con error y la siguiente ejecución lo reintenta.
+
 ## Endpoints
 
 Contrato: [`contracts/openapi-ms-cuidadores.yaml`](../../contracts/openapi-ms-cuidadores.yaml).
@@ -54,7 +79,11 @@ Contrato: [`contracts/openapi-ms-cuidadores.yaml`](../../contracts/openapi-ms-cu
 | `POST /api/v1/cuidadores/autorizaciones/<id>/aprobar/` | `ADMIN_ESCOLAR` + `step_up` |
 | `POST /api/v1/cuidadores/autorizaciones/<id>/rechazar/` | `ADMIN_ESCOLAR` + `step_up` |
 | `POST /api/v1/cuidadores/autorizaciones/<id>/revocar/` | `ADMIN_ESCOLAR`, el `PADRE` que la solicitó u otro representante, + `step_up` |
+| `GET /api/v1/cuidadores/bloqueos/` y `GET .../bloqueos/<id>/` | `ADMIN_ESCOLAR`. Filtros `estudiante_id`, `cedula` y `activa`. |
+| `POST /api/v1/cuidadores/bloqueos/` | `ADMIN_ESCOLAR` + `step_up` |
+| `POST /api/v1/cuidadores/bloqueos/<id>/levantar/` | `ADMIN_ESCOLAR` + `step_up` |
 | `POST /api/v1/cuidadores/internos/titulares/` | Solo `ms-estudiantes`, con `X-Internal-Service-Token`. Crea el pase del propio padre. |
+| `GET /api/v1/cuidadores/internos/autorizaciones/<id>/verificacion/?institucion_id=` | Solo `ms-retiros`, con `X-Internal-Service-Token`. Dice si puede retirar hoy y por qué. |
 
 El listado admite los filtros `estado`, `tipo` y `estudiante_id`; 20 por página, máximo 100.
 
@@ -66,7 +95,7 @@ Todos fallan cerrados: si no responden, no se concede nada y la respuesta es 503
   `MS_ESTUDIANTES_URL`, con el JWT del padre. Representa si hay un vínculo vigente con ese plantel,
   ese perfil y ese estudiante. Sin `MS_ESTUDIANTES_URL`, nadie representa a nadie.
 - **Almacén de fotos** y **cuentas del fijo:** sin conectar; responden 503 hasta BE-5.2 y `ms-auth`.
-- **Ruta interna:** exige `INTERNAL_SERVICE_TOKEN`, de al menos 32 caracteres. Vacío: nadie entra.
+- **Rutas internas:** exigen `INTERNAL_SERVICE_TOKEN`, de al menos 32 caracteres. Vacío: nadie entra.
 
 ## Eventos
 
@@ -85,7 +114,9 @@ cifrado son los de `shared/fotos_documento.py`: cabecera, máximo 5 MB y 20 mega
 ## Pendiente
 
 - Conectar el puerto `Cuentas` con `ms-auth`, `ms-identidades` y el correo SMTP.
-- Guardar las fotos en MinIO (BE-5.2).
+- Guardar las fotos en MinIO (BE-5.2). Mientras tanto, `aplicar_retencion` termina con error.
+- Que `ms-retiros` consulte la verificación antes de emitir y de validar un pase (BE-3.x).
+- Programar el cron de `aplicar_retencion` cuando el servicio esté en `docker-compose.yml`.
 - Que `ms-estudiantes` llame a la ruta interna al vincular a un padre, y retirar su pase al revocar el vínculo.
 - Bandeja de salida para no perder `autorizacion.revocada` si RabbitMQ no responde (#41).
 - Registrar el servicio en `docker-compose.yml` y en el gateway.

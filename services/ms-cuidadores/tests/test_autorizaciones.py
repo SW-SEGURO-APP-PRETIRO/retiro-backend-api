@@ -9,29 +9,17 @@ from cuidadores import autorizaciones as a
 from cuidadores.firma import firma_valida
 from cuidadores.models import AutorizacionCuidador, CorreoPendiente, Cuidador
 from cuidadores.services import PermisoDenegado, ReautenticacionRequerida
-from tests.conftest import OTRO_PLANTEL, PLANTEL, actor, cedula, subida
+from tests.conftest import ESTUDIANTE, OTRO_PLANTEL, PLANTEL, VINCULOS, Vinculos, actor, cedula, hoy, subida
 
 pytestmark = pytest.mark.django_db
 
-ESTUDIANTE = 5
 PADRE = actor()
 ADMIN = actor(rol="ADMIN_ESCOLAR")
-
-
-class Vinculos:
-    def __init__(self, *perfiles):
-        self.perfiles = perfiles
-
-    def es_representante(self, *, institucion_id, perfil_id, estudiante_id):
-        return institucion_id == PLANTEL and estudiante_id == ESTUDIANTE and perfil_id in self.perfiles
 
 
 class VinculosCaido:
     def es_representante(self, **datos):
         raise ConnectionError
-
-
-VINCULOS = Vinculos(10)
 
 
 class Cuentas:
@@ -50,32 +38,6 @@ class Cuentas:
 class SinCuenta:
     def crear_cuenta_fijo(self, **datos):
         pytest.fail("no debe crear la cuenta")
-
-
-def hoy(dias=0):
-    return timezone.localdate() + timedelta(days=dias)
-
-
-@pytest.fixture
-def solicitar(almacen):
-    def _solicitar(numero=1, quien=PADRE, vinculos=VINCULOS):
-        return a.solicitar_fijo(
-            quien, estudiante_id=ESTUDIANTE, cedula=cedula(numero), nombres="Rosa", apellidos="Mena",
-            correo=f"rosa{numero}@example.com", foto=subida(), almacen=almacen, vinculos=vinculos,
-        )
-
-    return _solicitar
-
-
-@pytest.fixture
-def temporal(almacen):
-    def _temporal(numero=1, inicio=0, fin=0, quien=PADRE, vinculos=VINCULOS):
-        return a.crear_temporal(
-            quien, estudiante_id=ESTUDIANTE, cedula=cedula(numero), nombres="Rosa", apellidos="Mena",
-            foto=subida(), almacen=almacen, vinculos=vinculos, fecha_inicio=hoy(inicio), fecha_fin=hoy(fin),
-        )
-
-    return _temporal
 
 
 def aprobar(autorizacion, perfil_id=77):

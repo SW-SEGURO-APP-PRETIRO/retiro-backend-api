@@ -14,6 +14,7 @@ from django.db import connection, transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 
+from cuidadores.bloqueos import bloqueo_activo, esta_bloqueada
 from cuidadores.firma import firma_valida, firmar
 from cuidadores.models import AutorizacionCuidador, Cuidador
 from cuidadores.services import (
@@ -48,6 +49,10 @@ class ConflictoAutorizacion(Exception):
 
 class FirmaInvalida(Exception):
     """La fila fue modificada fuera del servicio: se deniega la operación."""
+
+
+class PersonaBloqueadaError(ConflictoAutorizacion):
+    """La persona tiene un impedimento activo para retirar al estudiante."""
 
 
 class CuentaPendiente(Exception):
@@ -90,7 +95,11 @@ def ocupan_cupo(institucion_id: int, estudiante_id: int) -> int:
 
 def visibles(actor) -> QuerySet[AutorizacionCuidador]:
     """Las que el actor puede consultar. Leer no exige `step_up`."""
-    consulta = AutorizacionCuidador.objects.filter(institucion_id=actor.institucion_id).select_related("cuidador")
+    consulta = (
+        AutorizacionCuidador.objects.filter(institucion_id=actor.institucion_id)
+        .select_related("cuidador")
+        .annotate(bloqueada=bloqueo_activo())
+    )
     if actor.institucion_id:
         if actor.rol == "ADMIN_ESCOLAR":
             return consulta
@@ -122,11 +131,16 @@ def solicitar_fijo(
     registro queda y se reutiliza al reintentar.
     """
     _exigir_representante(actor, estudiante_id, vinculos)
+    _exigir_sin_bloqueo(actor.institucion_id, estudiante_id, datos.get("cedula", ""))
     cuidador = registrar_fijo(actor, almacen=almacen, **datos)
     with transaction.atomic():
         _tomar_turno(actor.institucion_id, estudiante_id)
         # Se vuelve a leer bloqueado: si mientras tanto recibió su cuenta, se firma con ese perfil.
         cuidador = Cuidador.objects.select_for_update().get(pk=cuidador.pk)
+        _exigir_sin_bloqueo(actor.institucion_id, estudiante_id, cuidador.cedula)
+        if not cuidador.foto_documento_key:
+            # La retención borró la foto entre el registro y este paso: el padre la vuelve a enviar.
+            raise ConflictoAutorizacion("La foto del cuidador ya no está disponible. Envíe de nuevo la solicitud.")
         if cuidador.autorizaciones.filter(
             estudiante_id=estudiante_id, estado__in=[Estado.PENDIENTE, Estado.APROBADA]
         ).exists():
@@ -151,11 +165,13 @@ def crear_temporal(
     """
     _exigir_representante(actor, estudiante_id, vinculos)
     _validar_rango(fecha_inicio, fecha_fin)
+    _exigir_sin_bloqueo(actor.institucion_id, estudiante_id, datos.get("cedula", ""))
     _exigir_cupo(actor.institucion_id, estudiante_id)
     cuidador = registrar_temporal(actor, almacen=almacen, **datos)
     try:
         with transaction.atomic():
             _tomar_turno(actor.institucion_id, estudiante_id)
+            _exigir_sin_bloqueo(actor.institucion_id, estudiante_id, cuidador.cedula)
             _exigir_cupo(actor.institucion_id, estudiante_id)
             return _crear(
                 cuidador,
@@ -179,6 +195,7 @@ def autorizar_titular(
     Se puede repetir sin duplicar. Los datos vienen de otros servicios, nunca de un padre.
     """
     _tomar_turno(institucion_id, estudiante_id)
+    _exigir_sin_bloqueo(institucion_id, estudiante_id, cedula)
     titular = asegurar_titular(
         institucion_id=institucion_id, perfil_id=perfil_id, cedula=cedula, nombres=nombres, apellidos=apellidos
     )
@@ -199,6 +216,7 @@ def aprobar(actor, autorizacion_id: int, *, cuentas: Cuentas) -> AutorizacionCui
         cuidador = autorizacion.cuidador
         if not (autorizacion.estado == Estado.APROBADA and _sin_cuenta(cuidador)):
             _exigir_pendiente(autorizacion)
+            _exigir_sin_bloqueo(actor.institucion_id, autorizacion.estudiante_id, cuidador.cedula)
             _exigir_cupo(actor.institucion_id, autorizacion.estudiante_id)
             autorizacion.acceso_emitido_por_id = actor.id
             autorizacion.acceso_emitido_en = timezone.now()
@@ -261,6 +279,45 @@ def revocar(actor, autorizacion_id: int, *, vinculos: Vinculos) -> AutorizacionC
     return autorizacion
 
 
+def verificar(*, institucion_id: int, autorizacion_id: int) -> dict:
+    """Lo que ms-retiros consulta antes de emitir o validar un pase.
+
+    `puede_retirar` solo es verdadero si la autorización está aprobada, sin vencer, con la firma
+    correcta y la persona no está bloqueada para ese estudiante. Cualquier otro caso lo deniega.
+    """
+    autorizacion = (
+        AutorizacionCuidador.objects.filter(pk=autorizacion_id, institucion_id=institucion_id)
+        .select_related("cuidador")
+        .first()
+    )
+    if autorizacion is None:
+        raise AutorizacionNoEncontrada("La autorización no existe.")
+    if not firma_valida(autorizacion):
+        logger.error("Firma inválida en la autorización %s al verificarla", autorizacion.pk)
+        motivo = "FIRMA_INVALIDA"
+    elif esta_bloqueada(institucion_id, autorizacion.estudiante_id, autorizacion.cuidador.cedula):
+        motivo = "PERSONA_BLOQUEADA"
+    elif not esta_vigente(autorizacion):
+        motivo = "NO_VIGENTE"
+    else:
+        motivo = "VIGENTE"
+    cuidador = autorizacion.cuidador
+    return {
+        "autorizacion_id": autorizacion.pk,
+        "institucion_id": autorizacion.institucion_id,
+        "estudiante_id": autorizacion.estudiante_id,
+        "cuidador_id": cuidador.pk,
+        "tipo": cuidador.tipo,
+        "es_titular": cuidador.es_titular,
+        "perfil_id": cuidador.perfil_id,
+        "estado": autorizacion.estado,
+        "fecha_inicio": autorizacion.fecha_inicio,
+        "fecha_fin": autorizacion.fecha_fin,
+        "puede_retirar": motivo == "VIGENTE",
+        "motivo": motivo,
+    }
+
+
 def _perfil(actor) -> int:
     # En el JWT es texto y en la base es un entero: la firma y las comparaciones usan el entero.
     return int(actor.perfil_id)
@@ -283,6 +340,11 @@ def _validar_rango(inicio: date, fin: date) -> None:
         raise ValidationError({"fecha_inicio": "No puede ser una fecha pasada."})
     if not 1 <= (fin - inicio).days + 1 <= MAX_DIAS_TEMPORAL:
         raise ValidationError({"fecha_fin": f"El rango debe ser de 1 a {MAX_DIAS_TEMPORAL} días."})
+
+
+def _exigir_sin_bloqueo(institucion_id: int, estudiante_id: int, cedula: str) -> None:
+    if esta_bloqueada(institucion_id, estudiante_id, (cedula or "").strip()):
+        raise PersonaBloqueadaError("Esta persona no puede ser autorizada para retirar a este estudiante.")
 
 
 def _exigir_pendiente(autorizacion: AutorizacionCuidador) -> None:
