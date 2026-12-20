@@ -1,3 +1,4 @@
+import logging
 import secrets
 import string
 from datetime import timedelta
@@ -8,8 +9,11 @@ from django.utils import timezone
 from apps.auditoria.models import EventoAuditoria
 from apps.autenticacion.services import _registrar_auditoria
 from apps.instituciones.models import Curso
+from shared.correo import CorreoInseguro, cuerpo_clave_temporal, enviar_django
 
 from .models import Estudiante, RelacionPadreEstudiante, Rol, Usuario
+
+HORAS_CLAVE_TEMPORAL = 48
 
 
 def generar_contrasena_temporal():
@@ -24,32 +28,50 @@ def generar_contrasena_temporal():
 
 
 def crear_usuario_institucional(actor, datos):
+    """Crea la cuenta y manda la clave al correo. No devuelve la clave."""
     if datos["rol"] not in (Rol.PADRE, Rol.GUARDIA):
         raise ValueError("Solo se pueden crear cuentas PADRE o GUARDIA.")
     contrasena = generar_contrasena_temporal()
-    usuario = Usuario.objects.crear_usuario(
-        correo=datos["correo"],
-        password=contrasena,
-        cedula=datos["cedula"],
-        nombres=datos["nombres"],
-        apellidos=datos["apellidos"],
-        telefono=datos.get("telefono", ""),
-        rol=datos["rol"],
-        institucion_id=actor.institucion_id,
-        estado=Usuario.Estado.PENDIENTE,
-        puerta_id=datos.get("puerta_id"),
-    )
-    usuario.contrasena_temporal = True
-    usuario.expira_temporal = timezone.now() + timedelta(hours=48)
-    usuario.save(update_fields=["contrasena_temporal", "expira_temporal"])
-    _registrar_auditoria(
-        actor,
-        "USUARIO_CREADO",
-        "EXITO",
-        {"usuario_id": usuario.pk, "rol": usuario.rol},
-        categoria=EventoAuditoria.Categoria.OPERATIVA,
-    )
-    return usuario, contrasena
+    with transaction.atomic():
+        usuario = Usuario.objects.crear_usuario(
+            correo=datos["correo"],
+            password=contrasena,
+            cedula=datos["cedula"],
+            nombres=datos["nombres"],
+            apellidos=datos["apellidos"],
+            telefono=datos.get("telefono", ""),
+            rol=datos["rol"],
+            institucion_id=actor.institucion_id,
+            estado=Usuario.Estado.PENDIENTE,
+            puerta_id=datos.get("puerta_id"),
+        )
+        usuario.contrasena_temporal = True
+        usuario.expira_temporal = timezone.now() + timedelta(hours=HORAS_CLAVE_TEMPORAL)
+        usuario.save(update_fields=["contrasena_temporal", "expira_temporal"])
+        _registrar_auditoria(
+            actor,
+            "USUARIO_CREADO",
+            "EXITO",
+            {"usuario_id": usuario.pk, "rol": usuario.rol},
+            categoria=EventoAuditoria.Categoria.OPERATIVA,
+        )
+        try:
+            enviar_django(
+                usuario.correo,
+                "Clave temporal - Retiro Escolar Seguro",
+                cuerpo_clave_temporal(contrasena, HORAS_CLAVE_TEMPORAL),
+            )
+        except CorreoInseguro:
+            raise
+        except Exception as exc:
+            # El error del transporte puede citar el cuerpo. No se encadena.
+            logging.getLogger(__name__).error(
+                "No se pudo enviar la clave temporal (usuario %s): %s",
+                usuario.pk,
+                type(exc).__name__,
+            )
+            raise CorreoInseguro("No se pudo enviar el correo.") from None
+    return usuario
 
 
 def editar_usuario(actor, usuario, datos):
