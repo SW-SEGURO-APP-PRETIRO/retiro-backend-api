@@ -36,9 +36,9 @@ La nueva arquitectura se rige bajo principios formales de diseño de software y 
 | **Observabilidad y Salud** | Prometheus + Grafana + Endpoints `/health` | Elastic Stack (ELK) / Datadog | Recolección de métricas de telemetría operativa, paneles visuales de rendimiento y bitácoras estructuradas. | Integración con *django-prometheus* (monitoreo de latencia y tasas de error HTTP), tableros Grafana, logs estructurados JSON sanitizados sin credenciales (`FAU_GEN.1`). |
 | **Contenerización y CI/CD** | Docker Compose + GitHub Actions | Podman + GitLab CI | Empaquetamiento desacoplado en contenedores y automatización de pruebas y compilación continua. | Un Dockerfile optimizado por microservicio, pipeline automatizado de validación con *pytest*, linters de seguridad (*bandit*) y compilación de imágenes para despliegue Cloud. |
 
-## 3. Arquitectura de los 9 Microservicios y Distribución de las 23 Tablas
+## 3. Arquitectura de los 9 Microservicios y Distribución de las 24 Tablas
 
-El modelo relacional global está compuesto por **23 tablas**, distribuidas en nueve microservicios por responsabilidad de dominio. El número de tablas por servicio no es un criterio de diseño ni una cuota. Las transacciones ACID solo abarcan datos propiedad de un mismo servicio.
+El modelo relacional global está compuesto por **24 tablas**, distribuidas en nueve microservicios por responsabilidad de dominio. El número de tablas por servicio no es un criterio de diseño ni una cuota. Las transacciones ACID solo abarcan datos propiedad de un mismo servicio.
 
 ```text
 +---------------------------------------------------------------------------------------------------------------------------------------------------+
@@ -49,7 +49,7 @@ El modelo relacional global está compuesto por **23 tablas**, distribuidas en n
 +--------------+  +-----------------+  +--------------+  +--------------+  +---------------+  +--------------+  +-----------------+  +--------+  +---------+
 |   ms-auth    |  |ms-instituciones |  |ms-identidades|  |ms-estudiantes|  | ms-cuidadores |  |  ms-retiros  |  |ms-notificaciones|  |ms-chat |  |ms-audit.|
 |   db_auth    |  |db_instituciones |  |db_identidades|  |db_estudiantes|  | db_cuidadores |  |  db_retiros  |  |db_notificaciones|  |db_chat |  |db_audit |
-|   2 Tablas   |  |    3 Tablas     |  |   2 Tablas   |  |   2 Tablas   |  |   3 Tablas    |  |   4 Tablas   |  |    2 Tablas     |  |4 Tablas|  | 1 Tabla |
+|   2 Tablas   |  |    3 Tablas     |  |   2 Tablas   |  |   2 Tablas   |  |   4 Tablas    |  |   4 Tablas   |  |    2 Tablas     |  |4 Tablas|  | 1 Tabla |
 +--------------+  +-----------------+  +--------------+  +--------------+  +---------------+  +--------------+  +-----------------+  +--------+  +---------+
        |                                                                                             |                   ^               ^          ^
        |                                                                                             +--[ RabbitMQ ]-----+---------------+----------+
@@ -104,12 +104,14 @@ El modelo relacional global está compuesto por **23 tablas**, distribuidas en n
 ### 3.5. MS 5: `ms-cuidadores` (Servicio de Autorización de Cuidadores y Restricciones)
 
 * **Base de Datos Asignada:** `db_cuidadores` (Usuario de BD: `usr_cuidadores`)
-* **Tablas (3):**
+* **Tablas (4):**
   1. `Cuidador`: Clasificación (`FIJO` | `TEMPORAL`). El fijo referencia `PerfilPersona`. El temporal no tiene cuenta ni perfil. Los dos conservan nombres, apellidos, número de documento y `foto_documento_key` cifrada. Esa foto la sube el padre y solo se acepta PNG de hasta 5 MB. No se solicita correo ni teléfono al temporal. `es_titular` identifica el pase del propio padre, no crea otra cuenta y usa la foto que el colegio cargó en `PerfilPersona`.
   2. `AutorizacionCuidador`: Vínculo entre un cuidador y un estudiante. El fijo lo registra el padre y lo aprueba o rechaza el Administrador Escolar; dura hasta revocación. El temporal lo activa el padre, con `fecha_inicio` y `fecha_fin` de 1 a 7 días, sin aprobación previa.
-  3. `PersonaBloqueada`: Registro de impedimentos de retiro y medidas cautelares judiciales o administrativas.
+  3. `PropuestaFijo`: Datos con los que cada padre registró a un fijo (nombres, correo cifrado y su huella HMAC). Si difieren de los válidos queda en `CONFLICTO`, con su foto, hasta que el Administrador Escolar la resuelva.
+  4. `PersonaBloqueada`: Registro de impedimentos de retiro y medidas cautelares judiciales o administrativas.
 * **Responsabilidades de Seguridad y Reglas de Negocio:**
   * **RS-25:** Firma criptográfica de autorizaciones delegadas mediante HMAC-SHA256, con claves fuera de la base de datos.
+  * **Suplantación de un fijo:** con un conflicto abierto no se crea la cuenta. Si la cuenta ya existe, solo se bloquea la solicitud del padre cuyos datos difieren. Al padre no se le informa del conflicto. Lo resuelve el Administrador Escolar con `step_up` y queda en auditoría.
   * **RS-26:** Máximo de 5 autorizaciones aprobadas y vigentes por estudiante; solicitudes pendientes no ocupan cupo. Padre y Administrador Escolar pueden revocar una autorización específica. Si se revoca una autorización incluida en un QR grupal, se invalida el QR completo y se puede emitir otro solo con los hermanos que sigan autorizados.
 
 ### 3.6. MS 6: `ms-retiros` (Servicio de Operaciones de Retiro y Despacho)
