@@ -181,8 +181,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DetalleError'
-          description: Ya fue resuelta, no hay cupo, la persona está bloqueada o la
-            firma no es válida.
+          description: Ya fue resuelta, no hay cupo, la persona está bloqueada, sus
+            datos están en conflicto o la firma no es válida.
         '503':
           content:
             application/json:
@@ -306,9 +306,8 @@ paths:
     post:
       operationId: solicitar_fijo
       description: 'Solo `PADRE`, con `step_up: true`, representante vigente del estudiante
-        según ms-estudiantes. Queda `PENDIENTE` y no ocupa cupo. Si otro padre ya
-        registró a esa persona, se reutiliza sin cambiar sus datos, su foto ni su
-        correo.'
+        según ms-estudiantes. Queda `PENDIENTE` y no ocupa cupo. Los datos los revisa
+        el colegio.'
       summary: Solicitar la autorización de un cuidador fijo
       tags:
       - Autorizaciones
@@ -619,6 +618,151 @@ paths:
               schema:
                 $ref: '#/components/schemas/DetalleError'
           description: Ya estaba levantado.
+  /api/v1/cuidadores/conflictos/:
+    get:
+      operationId: listar_conflictos
+      description: Solo `ADMIN_ESCOLAR`. Un padre pudo registrar la cédula de otra
+        persona con un correo propio.
+      summary: Listar los fijos registrados con datos distintos, del más reciente
+        al más antiguo
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
+        schema:
+          type: integer
+      tags:
+      - Conflictos
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedConflictoList'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: 'El rol no permite la operación, o falta `step_up: true`.'
+  /api/v1/cuidadores/conflictos/{id}/:
+    get:
+      operationId: ver_conflicto
+      summary: Ver un conflicto, con los dos correos
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Conflictos
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConflictoDetalle'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No hay un conflicto abierto con ese id en el plantel.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: 'El rol no permite la operación, o falta `step_up: true`.'
+  /api/v1/cuidadores/conflictos/{id}/resolver/:
+    post:
+      operationId: resolver_conflicto
+      description: 'Solo `ADMIN_ESCOLAR`, con `step_up: true`, después de verificar
+        la identidad y el correo con la persona. No use un contacto que solo aparezca
+        en las solicitudes en duda. Al aceptar, los datos propuestos reemplazan a
+        los registrados y las solicitudes que usaban los anteriores no se pueden aprobar.
+        Queda en auditoría.'
+      summary: Decidir qué datos del fijo son los correctos
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Conflictos
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolverConflicto'
+        required: true
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConflictoResuelto'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No hay un conflicto abierto con ese id en el plantel.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El fijo ya tiene cuenta y no se pueden aceptar otros datos.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: 'El rol no permite la operación, o falta `step_up: true`.'
   /api/v1/cuidadores/internos/autorizaciones/{id}/verificacion/:
     get:
       operationId: verificar_autorizacion
@@ -869,10 +1013,25 @@ components:
           readOnly: true
           description: 'La persona tiene un impedimento activo para este estudiante:
             no puede retirar.'
+        correo_registrado:
+          type: string
+          nullable: true
+          readOnly: true
+          description: 'Solo para `ADMIN_ESCOLAR`, en una solicitud pendiente de un
+            fijo sin cuenta: recibirá ahí su clave. Debe confirmarlo con la persona
+            antes de aprobar. En otro caso, null.'
+        datos_en_conflicto:
+          type: boolean
+          nullable: true
+          readOnly: true
+          description: 'Solo para `ADMIN_ESCOLAR`: otro padre registró a este fijo
+            con otro nombre o correo. En los demás roles, null.'
       required:
       - acceso_emitido_en
       - bloqueada
+      - correo_registrado
       - cuidador
+      - datos_en_conflicto
       - estado
       - estudiante_id
       - fecha_fin
@@ -919,6 +1078,113 @@ components:
       - motivo
       - registrada_en
       - registrada_por_id
+    Conflicto:
+      type: object
+      description: '`cuidador` lleva los datos válidos hoy; `nombres` y `apellidos`,
+        los que propuso este padre.'
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        cuidador:
+          allOf:
+          - $ref: '#/components/schemas/CuidadorDetalle'
+          readOnly: true
+        nombres:
+          type: string
+          readOnly: true
+        apellidos:
+          type: string
+          readOnly: true
+        solicitada_por_perfil_id:
+          type: integer
+          readOnly: true
+        registrada_en:
+          type: string
+          format: date-time
+          readOnly: true
+        tiene_cuenta:
+          type: boolean
+          readOnly: true
+          description: 'Si es verdadero no se puede aceptar: antes hay que bloquear
+            y corregir la cuenta.'
+      required:
+      - apellidos
+      - cuidador
+      - id
+      - nombres
+      - registrada_en
+      - solicitada_por_perfil_id
+      - tiene_cuenta
+    ConflictoDetalle:
+      type: object
+      description: '`cuidador` lleva los datos válidos hoy; `nombres` y `apellidos`,
+        los que propuso este padre.'
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        cuidador:
+          allOf:
+          - $ref: '#/components/schemas/CuidadorDetalle'
+          readOnly: true
+        nombres:
+          type: string
+          readOnly: true
+        apellidos:
+          type: string
+          readOnly: true
+        solicitada_por_perfil_id:
+          type: integer
+          readOnly: true
+        registrada_en:
+          type: string
+          format: date-time
+          readOnly: true
+        tiene_cuenta:
+          type: boolean
+          readOnly: true
+          description: 'Si es verdadero no se puede aceptar: antes hay que bloquear
+            y corregir la cuenta.'
+        correo_registrado:
+          type: string
+          nullable: true
+          readOnly: true
+          description: El válido hoy. Null si la cuenta ya existe.
+        correo_propuesto:
+          type: string
+          nullable: true
+          readOnly: true
+          description: El que envió este padre.
+      required:
+      - apellidos
+      - correo_propuesto
+      - correo_registrado
+      - cuidador
+      - id
+      - nombres
+      - registrada_en
+      - solicitada_por_perfil_id
+      - tiene_cuenta
+    ConflictoResuelto:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        estado:
+          allOf:
+          - $ref: '#/components/schemas/EstadoPropuestaEnum'
+          readOnly: true
+        resuelta_en:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+      required:
+      - estado
+      - id
+      - resuelta_en
     Cuidador:
       type: object
       properties:
@@ -994,6 +1260,16 @@ components:
         * `RECHAZADO` - Rechazado
         * `REVOCADO` - Revocado
         * `COMPLETADA` - Completada
+    EstadoPropuestaEnum:
+      enum:
+      - VALIDA
+      - CONFLICTO
+      - DESCARTADA
+      type: string
+      description: |-
+        * `VALIDA` - Válida
+        * `CONFLICTO` - En conflicto
+        * `DESCARTADA` - Descartada
     Health:
       type: object
       properties:
@@ -1062,6 +1338,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Bloqueo'
+    PaginatedConflictoList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Conflicto'
     Rechazo:
       type: object
       properties:
@@ -1069,6 +1368,15 @@ components:
           type: string
           default: ''
           maxLength: 255
+    ResolverConflicto:
+      type: object
+      properties:
+        aceptar:
+          type: boolean
+          description: 'Verdadero: los datos propuestos son los correctos. Falso:
+            se conservan los registrados.'
+      required:
+      - aceptar
     SolicitudFijo:
       type: object
       properties:

@@ -155,10 +155,12 @@ def test_roles_no_autorizados_reciben_403_en_todos_los_endpoints(rol_prohibido):
 
 
 def test_rechaza_jti_revocado_refresh_token_y_rol_fuera_de_lista(fake_redis):
+    from shared.jwt_auth import clave_jti_revocado
+
     client = APIClient()
 
     jti = _auth(client, rol="ADMIN_ESCOLAR", institucion_id=1)
-    fake_redis.sadd("jti_revocados", jti)
+    fake_redis.set(clave_jti_revocado(jti), "1")
     assert client.get("/api/v1/estudiantes/").status_code == 401
 
     _auth(client, rol="ADMIN_ESCOLAR", institucion_id=1, token_type="refresh")
@@ -705,4 +707,60 @@ def test_ms_estudiantes_env_example_alineado():
     assert "redis://redis:" not in content
     assert "DB_TRUST_SERVER_CERTIFICATE=false" in content
     assert "MS_IDENTIDADES_URL=" in content
+
+
+@pytest.mark.parametrize(
+    "valor",
+    ["170000000²", "²²²²²²²²²²", "171003406¹", "١٧١٠٠٣٤٠٦٥", "", None, 1710034065],
+)
+def test_validador_cedula_rechaza_digitos_no_ascii_y_valores_invalidos(valor):
+    from django.core.exceptions import ValidationError
+
+    from estudiantes.validadores import es_cedula_ec, validar_cedula_ec
+
+    assert es_cedula_ec(valor) is False
+    with pytest.raises(ValidationError) as exc_info:
+        validar_cedula_ec(valor)
+    assert exc_info.value.code == "cedula_invalida"
+
+
+def test_validador_cedula_acepta_cedulas_validas():
+    from estudiantes.validadores import es_cedula_ec, validar_cedula_ec
+
+    for cedula_valida in ("1710034065", "0926687856"):
+        assert es_cedula_ec(cedula_valida) is True
+        validar_cedula_ec(cedula_valida)
+
+
+def test_api_rechaza_con_400_cedula_y_filtros_con_digitos_no_ascii():
+    client = APIClient()
+    _auth(client, sub="12", rol="ADMIN_ESCOLAR", institucion_id=1)
+
+    # POST con cédula que contiene «²» debe responder 400 (issue #65), nunca 500.
+    resp_post = client.post(
+        "/api/v1/estudiantes/",
+        _payload_estudiante(cedula="170000000²"),
+        format="json",
+    )
+    assert resp_post.status_code == 400
+    assert "cedula" in resp_post.json()
+
+    # PATCH con cédula que contiene «²» también debe responder 400.
+    resp_creado = client.post("/api/v1/estudiantes/", _payload_estudiante(), format="json")
+    assert resp_creado.status_code == 201
+    est_id = resp_creado.json()["id"]
+
+    resp_patch = client.patch(
+        f"/api/v1/estudiantes/{est_id}/",
+        {"cedula": "170000000²"},
+        format="json",
+    )
+    assert resp_patch.status_code == 400
+    assert "cedula" in resp_patch.json()
+
+    # Parámetros de consulta enteros con «²» deben responder 400, no 500.
+    assert client.get("/api/v1/estudiantes/?curso_id=1²").status_code == 400
+    assert client.get("/api/v1/estudiantes/relaciones-padre-estudiante/?padre_perfil_id=1²").status_code == 400
+    assert client.get("/api/v1/estudiantes/relaciones-padre-estudiante/?estudiante_id=1²").status_code == 400
+
 

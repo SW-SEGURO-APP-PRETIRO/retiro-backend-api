@@ -14,7 +14,7 @@ from django.utils import timezone
 
 from cuidadores.autorizaciones import _cambiar_estado, _tomar_turno
 from cuidadores.firma import firma_valida
-from cuidadores.models import AutorizacionCuidador, CorreoPendiente, Cuidador
+from cuidadores.models import AutorizacionCuidador, Cuidador, PropuestaFijo
 from cuidadores.services import Almacen
 
 logger = logging.getLogger(__name__)
@@ -59,16 +59,18 @@ def completar_vencidas(resultado: Resultado) -> None:
 
 
 def purgar_fotos(resultado: Resultado, *, almacen: Almacen) -> None:
-    """Borra la foto, y el correo pendiente, de quien ya no tiene autorizaciones vivas."""
+    """Borra las fotos y los correos de quien ya no tiene autorizaciones vivas."""
     limite = timezone.now() - ESPERA_SIN_AUTORIZACIONES
     candidatos = (
         Cuidador.objects.filter(es_titular=False)
-        .exclude(foto_documento_key="")
         .annotate(
+            con_datos=Exists(_con_datos(OuterRef("pk"))),
             viva=Exists(AutorizacionCuidador.objects.filter(cuidador=OuterRef("pk"), estado__in=VIVAS)),
             alguna=Exists(AutorizacionCuidador.objects.filter(cuidador=OuterRef("pk"))),
         )
-        .filter(Q(alguna=True) | Q(creado_en__lt=limite), viva=False)
+        .filter(
+            Q(alguna=True) | Q(creado_en__lt=limite), ~Q(foto_documento_key="") | Q(con_datos=True), viva=False
+        )
     )
     for pk in candidatos.values_list("pk", flat=True):
         try:
@@ -79,6 +81,11 @@ def purgar_fotos(resultado: Resultado, *, almacen: Almacen) -> None:
             resultado.fallos += 1
 
 
+def _con_datos(cuidador):
+    """Propuestas del fijo que aún guardan una foto o un correo."""
+    return PropuestaFijo.objects.filter(cuidador=cuidador).exclude(foto_documento_key="", correo_cifrado="")
+
+
 @transaction.atomic
 def _purgar(cuidador_id: int, almacen: Almacen, limite) -> bool:
     # Bloqueado: una solicitud que reutiliza a este fijo espera y, si la foto ya no está, se rechaza.
@@ -86,14 +93,19 @@ def _purgar(cuidador_id: int, almacen: Almacen, limite) -> bool:
     autorizaciones = AutorizacionCuidador.objects.filter(cuidador=cuidador)
     if (
         cuidador.es_titular
-        or not cuidador.foto_documento_key
+        or not (cuidador.foto_documento_key or _con_datos(cuidador).exists())
         or autorizaciones.filter(estado__in=VIVAS).exists()
         or (not autorizaciones.exists() and cuidador.creado_en >= limite)
     ):
         return False
     # Primero el objeto: si falla, la clave se conserva y el siguiente cron lo reintenta.
-    almacen.eliminar(cuidador.foto_documento_key)
-    cuidador.foto_documento_key = ""
-    cuidador.save(update_fields=["foto_documento_key"])
-    CorreoPendiente.objects.filter(cuidador=cuidador).delete()
-    return True
+    tenia_foto = bool(cuidador.foto_documento_key)
+    for fila in [cuidador, *cuidador.propuestas.select_for_update().exclude(foto_documento_key="")]:
+        if fila.foto_documento_key:
+            almacen.eliminar(fila.foto_documento_key)
+            fila.foto_documento_key = ""
+            fila.save(update_fields=["foto_documento_key"])
+    # Las filas y la huella se conservan: si alguien vuelve a registrarlo con otro correo, se detecta.
+    cuidador.propuestas.filter(estado=PropuestaFijo.Estado.CONFLICTO).update(estado=PropuestaFijo.Estado.DESCARTADA)
+    cuidador.propuestas.update(correo_cifrado="")
+    return tenia_foto

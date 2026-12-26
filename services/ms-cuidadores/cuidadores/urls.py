@@ -9,6 +9,9 @@ from cuidadores.views import (
     BloqueoDetailView,
     BloqueoLevantarView,
     BloqueoListView,
+    ConflictoDetailView,
+    ConflictoListView,
+    ConflictoResolverView,
     SolicitudFijoView,
     TemporalView,
     TitularInternoView,
@@ -34,4 +37,7 @@ urlpatterns = [
     path("api/v1/cuidadores/bloqueos/", BloqueoListView.as_view(), name="bloqueo-list"),
     path("api/v1/cuidadores/bloqueos/<int:pk>/", BloqueoDetailView.as_view(), name="bloqueo-detail"),
     path("api/v1/cuidadores/bloqueos/<int:pk>/levantar/", BloqueoLevantarView.as_view(), name="bloqueo-levantar"),
+    path("api/v1/cuidadores/conflictos/", ConflictoListView.as_view(), name="conflicto-list"),
+    path("api/v1/cuidadores/conflictos/<int:pk>/", ConflictoDetailView.as_view(), name="conflicto-detail"),
+    path("api/v1/cuidadores/conflictos/<int:pk>/resolver/", ConflictoResolverView.as_view(), name="conflicto-resolver"),
 ]

@@ -118,19 +118,53 @@ class AutorizacionCuidador(models.Model):
         return f"Autorización {self.pk} ({self.estado})"
 
 
-class CorreoPendiente(models.Model):
-    """Correo que el padre dio para el fijo, cifrado con Fernet.
+class PropuestaFijo(models.Model):
+    """Datos con los que un padre registró a un fijo.
 
-    Solo existe hasta que se crea la cuenta del fijo: entonces se borra y el correo queda
-    únicamente en `Usuario` (`db_auth`). `Cuidador` nunca guarda correo.
+    Se guardan por padre para detectar que alguien registre la cédula de otra persona con un
+    correo propio: recibiría la clave de la cuenta. Si difieren de los válidos, la propuesta
+    queda en `CONFLICTO` hasta que el colegio la resuelva. `Cuidador` nunca guarda correo.
     """
 
-    cuidador = models.OneToOneField(Cuidador, on_delete=models.CASCADE, related_name="correo_pendiente")
-    correo_cifrado = models.TextField()
-    registrado_en = models.DateTimeField(default=timezone.now)
+    class Estado(models.TextChoices):
+        VALIDA = "VALIDA", "Válida"
+        CONFLICTO = "CONFLICTO", "En conflicto"
+        DESCARTADA = "DESCARTADA", "Descartada"
+
+    cuidador = models.ForeignKey(Cuidador, on_delete=models.CASCADE, related_name="propuestas")
+    solicitada_por_perfil_id = models.PositiveBigIntegerField()
+    nombres = models.CharField(max_length=100)
+    apellidos = models.CharField(max_length=100)
+    # Fernet. Se vacía al crear la cuenta o al descartar la propuesta.
+    correo_cifrado = models.TextField(blank=True)
+    # HMAC del correo: permite comparar después de borrarlo, sin poder leerlo.
+    correo_huella = models.CharField(max_length=64)
+    # Solo en CONFLICTO: el colegio la compara con la de `Cuidador`.
+    foto_documento_key = models.CharField(max_length=255, blank=True)
+    estado = models.CharField(max_length=10, choices=Estado.choices)
+    registrada_en = models.DateTimeField(default=timezone.now)
+    resuelta_por_id = models.PositiveBigIntegerField(null=True, blank=True)
+    resuelta_en = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(estado__in=["VALIDA", "CONFLICTO", "DESCARTADA"]), name="ck_propuesta_estado"
+            ),
+            models.UniqueConstraint(
+                fields=["cuidador", "solicitada_por_perfil_id"],
+                condition=Q(estado="VALIDA"),
+                name="uq_propuesta_valida",
+            ),
+            models.UniqueConstraint(
+                fields=["cuidador", "solicitada_por_perfil_id"],
+                condition=Q(estado="CONFLICTO"),
+                name="uq_propuesta_conflicto",
+            ),
+        ]
 
     def __str__(self):
-        return f"Correo pendiente del cuidador {self.cuidador_id}"
+        return f"Propuesta {self.pk} ({self.estado})"
 
 
 class PersonaBloqueada(models.Model):

@@ -2,7 +2,9 @@ from rest_framework import serializers
 
 from cuidadores.autorizaciones import esta_vigente
 from cuidadores.bloqueos import esta_bloqueada
-from cuidadores.models import AutorizacionCuidador, Cuidador, PersonaBloqueada
+from cuidadores.conflictos import correo_registrado
+from cuidadores.models import AutorizacionCuidador, Cuidador, PersonaBloqueada, PropuestaFijo
+from cuidadores.services import descifrar_correo
 
 
 class DetalleErrorSerializer(serializers.Serializer):
@@ -92,10 +94,101 @@ class AutorizacionSerializer(serializers.ModelSerializer):
             return autorizacion.bloqueada
         return esta_bloqueada(autorizacion.institucion_id, autorizacion.estudiante_id, autorizacion.cuidador.cedula)
 
+    def to_representation(self, autorizacion):
+        datos = super().to_representation(autorizacion)
+        # El padre ve el nombre que él escribió. El de `Cuidador` puede venir de otro padre y le
+        # revelaría que la cédula ya estaba registrada.
+        cuidador = autorizacion.cuidador
+        if self._rol() == "PADRE" and cuidador.tipo == Cuidador.Tipo.FIJO and not cuidador.es_titular:
+            datos["cuidador"].update(self._nombre_propuesto(autorizacion))
+        return datos
+
+    def _rol(self) -> str | None:
+        return getattr(self.context.get("actor"), "rol", None)
+
+    def _nombre_propuesto(self, autorizacion) -> dict:
+        # El listado y el detalle lo traen anotado; tras solicitar o revocar se consulta.
+        if hasattr(autorizacion, "nombres_propuestos"):
+            return {"nombres": autorizacion.nombres_propuestos, "apellidos": autorizacion.apellidos_propuestos}
+        propuesta = (
+            autorizacion.cuidador.propuestas.filter(solicitada_por_perfil_id=autorizacion.solicitada_por_perfil_id)
+            .order_by("-pk")
+            .first()
+        )
+        return {"nombres": propuesta and propuesta.nombres, "apellidos": propuesta and propuesta.apellidos}
+
 
 class AutorizacionDetalleSerializer(AutorizacionSerializer):
     # La cédula solo va en el detalle, no en el listado.
     cuidador = CuidadorDetalleSerializer(read_only=True)
+    correo_registrado = serializers.SerializerMethodField(
+        help_text="Solo para `ADMIN_ESCOLAR`, en una solicitud pendiente de un fijo sin cuenta: recibirá ahí su "
+        "clave. Debe confirmarlo con la persona antes de aprobar. En otro caso, null."
+    )
+    datos_en_conflicto = serializers.SerializerMethodField(
+        help_text="Solo para `ADMIN_ESCOLAR`: otro padre registró a este fijo con otro nombre o correo. "
+        "En los demás roles, null."
+    )
+
+    class Meta(AutorizacionSerializer.Meta):
+        fields = [*AutorizacionSerializer.Meta.fields, "correo_registrado", "datos_en_conflicto"]
+        read_only_fields = fields
+
+    def get_correo_registrado(self, autorizacion) -> str | None:
+        if self._rol() != "ADMIN_ESCOLAR" or autorizacion.estado != AutorizacionCuidador.Estado.PENDIENTE:
+            return None
+        return correo_registrado(autorizacion.cuidador_id)
+
+    def get_datos_en_conflicto(self, autorizacion) -> bool | None:
+        if self._rol() != "ADMIN_ESCOLAR":
+            return None
+        return autorizacion.cuidador.propuestas.filter(estado=PropuestaFijo.Estado.CONFLICTO).exists()
+
+
+class ConflictoSerializer(serializers.ModelSerializer):
+    """`cuidador` lleva los datos válidos hoy; `nombres` y `apellidos`, los que propuso este padre."""
+
+    cuidador = CuidadorDetalleSerializer(read_only=True)
+    tiene_cuenta = serializers.SerializerMethodField(
+        help_text="Si es verdadero no se puede aceptar: antes hay que bloquear y corregir la cuenta."
+    )
+
+    class Meta:
+        model = PropuestaFijo
+        fields = ["id", "cuidador", "nombres", "apellidos", "solicitada_por_perfil_id", "registrada_en", "tiene_cuenta"]
+        read_only_fields = fields
+
+    def get_tiene_cuenta(self, propuesta) -> bool:
+        return propuesta.cuidador.perfil_id is not None
+
+
+class ConflictoDetalleSerializer(ConflictoSerializer):
+    # Los correos solo van en el detalle.
+    correo_registrado = serializers.SerializerMethodField(help_text="El válido hoy. Null si la cuenta ya existe.")
+    correo_propuesto = serializers.SerializerMethodField(help_text="El que envió este padre.")
+
+    class Meta(ConflictoSerializer.Meta):
+        fields = [*ConflictoSerializer.Meta.fields, "correo_registrado", "correo_propuesto"]
+        read_only_fields = fields
+
+    def get_correo_registrado(self, propuesta) -> str | None:
+        return correo_registrado(propuesta.cuidador_id)
+
+    def get_correo_propuesto(self, propuesta) -> str | None:
+        return descifrar_correo(propuesta)
+
+
+class ResolverConflictoSerializer(serializers.Serializer):
+    aceptar = serializers.BooleanField(
+        help_text="Verdadero: los datos propuestos son los correctos. Falso: se conservan los registrados."
+    )
+
+
+class ConflictoResueltoSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PropuestaFijo
+        fields = ["id", "estado", "resuelta_en"]
+        read_only_fields = fields
 
 
 class BloqueoSerializer(serializers.ModelSerializer):
