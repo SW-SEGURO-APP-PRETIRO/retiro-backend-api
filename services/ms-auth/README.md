@@ -34,7 +34,7 @@ Envía una clave temporal al correo y no la muestra en pantalla. Si falla a medi
 ## Qué falta
 
 - **Rutas internas de `ms-identidades` (BE-1.4):** el cliente está en `cuentas/identidades.py`, pero ese servicio aún no las ofrece. Hasta entonces se responde 503 al ingresar con una cuenta enrolada, al cambiar una clave y al registrar un postulante.
-- **Nombre del colegio:** ningún servicio lo da por una ruta interna, así que al cambiar la clave todavía no se rechaza una que lo contenga.
+- **Nombre del colegio:** `cuentas/instituciones.py` lo pide a `ms-instituciones` (ruta de la PR #76). Si no responde, el cambio de clave da 503 en vez de aceptar una clave sin comprobar.
 - **BE-1.3:** `refresh/`, `cerrar-sesion/`, `reautenticar/` y la revocación de `jti`. Hasta entonces, recuperar la clave no cierra las sesiones abiertas.
 - **Auditoría:** ingresos fallidos y bloqueos todavía no se publican.
 - **Compose y gateway:** el servicio no está registrado.

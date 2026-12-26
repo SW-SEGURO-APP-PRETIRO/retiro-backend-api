@@ -11,7 +11,7 @@ from django.core import mail
 from django.core.management import CommandError, call_command
 from rest_framework.test import APIClient
 
-from cuentas import correo, identidades
+from cuentas import correo, instituciones, internos
 from cuentas.errores import Conflicto, ServicioNoDisponible
 from cuentas.identidades import IdentidadesHttp
 from cuentas.models import Usuario
@@ -49,6 +49,19 @@ def test_sin_el_token_interno_nadie_entra(token, ruta, interno):
     assert not Usuario.objects.exists()
 
 
+def test_con_el_token_sin_configurar_no_entra_nadie(interno, settings):
+    settings.INTERNAL_SERVICE_TOKEN = ""
+    assert interno("cuentas", {"correo": CORREO}, token="").status_code == 403
+
+
+@pytest.mark.parametrize("telefono, guardado", [("+593 99 123-4567", "+593991234567"), ("", "")])
+def test_el_telefono_se_envia_sin_separadores(telefono, guardado, interno, fuente, monkeypatch):
+    recibido = {}
+    monkeypatch.setattr(fuente, "crear_perfil", lambda **d: recibido.update(d["persona"]))
+    assert interno("postulantes", postulante(telefono=telefono)).status_code == 201
+    assert recibido["telefono"] == guardado
+
+
 def test_el_postulante_entra_solo_cuando_aprueban_su_plantel(interno, ingresar, fuente):
     creado = interno("postulantes", postulante())
     assert creado.status_code == 201, creado.json()
@@ -84,6 +97,7 @@ def test_compensar_no_borra_la_cuenta_de_otra_persona(interno, fuente):
     {"password_hash": CLAVE},
     {"password_hash": "argon2$argon2id$v=19$m=1024,t=1,p=1$c2FsdA$aGFzaA"},
     {"contrasena_temporal": True},
+    {"telefono": "1234567890123456"},
     {"estado_cuenta": "ACTIVA"},
 ])
 def test_rechaza_un_postulante_mal_formado(cambios, interno):
@@ -193,8 +207,8 @@ def remoto(monkeypatch):
             llamadas.append((metodo, url, headers["X-Internal-Service-Token"], body and json.loads(body)))
             return SimpleNamespace(status=estado, data=json.dumps(datos).encode() if datos is not None else b"")
 
-        monkeypatch.setattr(identidades, "_http", SimpleNamespace(request=pedir))
-        return IdentidadesHttp("http://ids", "tok"), llamadas
+        monkeypatch.setattr(internos, "_http", SimpleNamespace(request=pedir))
+        return IdentidadesHttp("http://ids"), llamadas
 
     return preparar
 
@@ -204,7 +218,7 @@ def test_contexto_exige_una_sola_membresia(remoto):
     cliente, llamadas = remoto(200, {"perfil_id": 45, "membresias": [una]})
     contexto = cliente.contexto(3, es_admin_sistema=False)
     assert (contexto.perfil_id, contexto.rol, contexto.institucion_id) == (45, "PADRE", 7)
-    assert llamadas == [("GET", "http://ids/api/v1/identidades/internos/usuarios/3/contexto/", "tok", None)]
+    assert llamadas == [("GET", "http://ids/api/v1/identidades/internos/usuarios/3/contexto/", settings.INTERNAL_SERVICE_TOKEN, None)]
     assert remoto(200, {"perfil_id": 45, "membresias": []})[0].contexto(3, es_admin_sistema=False) is None
     assert remoto(200, {"perfil_id": 45, "membresias": [una, una]})[0].contexto(3, es_admin_sistema=False) is None
     assert remoto(404)[0].contexto(3, es_admin_sistema=False) is None
@@ -220,6 +234,10 @@ def test_el_administrador_del_sistema_no_puede_tener_ademas_otro_rol(remoto):
 @pytest.mark.parametrize("estado, datos", [(500, None), (403, None), (200, {}), (200, []),
     (200, {"perfil_id": 1, "membresias": [{"rol": "ADMIN_SISTEMA", "institucion_id": 7}]}),
     (200, {"perfil_id": 1, "membresias": [{"rol": "PADRE", "institucion_id": None}]}),
+    (200, {"perfil_id": 1, "membresias": [{"rol": "PADRE", "institucion_id": 0}]}),
+    (200, {"perfil_id": None, "membresias": [{"rol": "PADRE", "institucion_id": 7}]}),
+    (200, {"perfil_id": True, "membresias": [{"rol": "PADRE", "institucion_id": 7}]}),
+    (200, {"perfil_id": -1, "membresias": [{"rol": "PADRE", "institucion_id": 7}]}),
 ])
 def test_una_respuesta_inesperada_falla_cerrado(estado, datos, remoto):
     with pytest.raises(ServicioNoDisponible):
@@ -234,3 +252,28 @@ def test_crear_y_eliminar_perfil(remoto):
     with pytest.raises(ServicioNoDisponible):
         remoto(404)[0].crear_perfil(**datos)
     remoto(404)[0].eliminar_perfil(3)
+
+
+# `conftest` reemplaza `instituciones.nombre`; esta es la original.
+nombre_real = instituciones.nombre
+
+
+def test_nombre_del_plantel(remoto, settings):
+    settings.MS_INSTITUCIONES_URL = "http://inst"
+    _, llamadas = remoto(200, {"nombre": "Colegio Montebello"})
+    assert nombre_real(7) == "Colegio Montebello"
+    assert llamadas[0][:2] == ("GET", "http://inst/api/v1/instituciones/internos/7/nombre/")
+
+
+@pytest.mark.parametrize("estado, datos", [(404, None), (401, None), (200, {}), (200, []), (200, {"nombre": " "})])
+def test_sin_el_nombre_del_plantel_falla_cerrado(estado, datos, remoto, settings):
+    settings.MS_INSTITUCIONES_URL = "http://inst"
+    remoto(estado, datos)
+    with pytest.raises(ServicioNoDisponible):
+        nombre_real(7)
+
+
+def test_sin_direccion_configurada_falla_cerrado(settings):
+    settings.MS_INSTITUCIONES_URL = ""
+    with pytest.raises(ServicioNoDisponible):
+        nombre_real(7)

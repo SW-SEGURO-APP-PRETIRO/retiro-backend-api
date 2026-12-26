@@ -249,6 +249,9 @@
           }
         },
         "responses": {
+          "503": {
+            "$ref": "#/components/responses/ServicioNoDisponible"
+          },
           "200": {
             "description": "Secreto mostrado una sola vez. `totp_activo` sigue en falso.",
             "content": {
@@ -283,6 +286,9 @@
           }
         },
         "responses": {
+          "503": {
+            "$ref": "#/components/responses/ServicioNoDisponible"
+          },
           "200": {
             "description": "TOTP activo.",
             "content": {
@@ -379,7 +385,7 @@
     },
     "responses": {
       "ServicioNoDisponible": {
-        "description": "No responde `ms-identidades`, que da el rol, el plantel y el nombre del colegio. No se emite ningún token ni se cambia la clave. Solo llega aquí quien ya comprobó sus credenciales, su ticket o su token.",
+        "description": "No responde `ms-identidades` (rol y plantel), `ms-instituciones` (nombre del colegio) o Redis (tickets). No se emite ningún token ni se cambia la clave. Solo llega aquí quien ya comprobó sus credenciales, su ticket o su token.",
         "content": {
           "application/json": {
             "schema": {

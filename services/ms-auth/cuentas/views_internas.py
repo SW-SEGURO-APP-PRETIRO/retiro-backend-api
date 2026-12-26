@@ -18,7 +18,9 @@ from cuentas.errores import ErrorAuth
 class EsServicioInterno(BasePermission):
     def has_permission(self, request, view) -> bool:
         recibido = request.headers.get("X-Internal-Service-Token", "")
-        return hmac.compare_digest(recibido.encode(), settings.INTERNAL_SERVICE_TOKEN.encode())
+        esperado = settings.INTERNAL_SERVICE_TOKEN
+        # Dos cadenas vacías son iguales: sin token configurado no entra nadie.
+        return bool(esperado) and hmac.compare_digest(recibido.encode(), esperado.encode())
 
 
 class _Interna(APIView):

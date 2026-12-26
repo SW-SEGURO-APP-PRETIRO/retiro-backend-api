@@ -151,3 +151,18 @@ def test_el_correo_no_se_repite_con_otras_mayusculas(cuenta):
     cuenta()
     with pytest.raises(IntegrityError):
         Usuario.objects.create(correo=CORREO.upper(), password_hash="x")
+
+
+def test_un_503_no_gasta_el_codigo(cuenta, ingresar, fuente, monkeypatch):
+    usuario, codigo = cuenta()
+
+    def caido(usuario_id, **opciones):
+        raise ServicioNoDisponible
+
+    with monkeypatch.context() as caida:
+        caida.setattr(fuente, "contexto", caido, raising=False)
+        assert ingresar(codigo()).status_code == 503
+    usuario.refresh_from_db()
+    assert (usuario.totp_ultimo_paso, usuario.intentos_fallidos) == (0, 0)
+    assert ingresar(codigo()).status_code == 200
+    assert falla(ingresar(codigo()))

@@ -1,3 +1,5 @@
+import re
+
 from rest_framework import serializers
 
 
@@ -64,9 +66,16 @@ class PostulanteSerializer(Estricto):
     cedula = serializers.CharField(max_length=10)
     nombres = serializers.CharField(max_length=100)
     apellidos = serializers.CharField(max_length=100)
-    telefono = serializers.CharField(max_length=15, allow_blank=True)
+    # `ms-instituciones` acepta 20 caracteres con separadores; `ms-identidades` guarda 15.
+    telefono = serializers.CharField(max_length=20, allow_blank=True)
     password_hash = Texto(max_length=255)
     contrasena_temporal = serializers.BooleanField()
+
+    def validate_telefono(self, valor):
+        limpio = re.sub(r"[\s().-]", "", valor)
+        if len(limpio) > 15:
+            raise serializers.ValidationError("El teléfono tiene demasiados dígitos.")
+        return limpio
 
     def validate_contrasena_temporal(self, valor):
         if valor:

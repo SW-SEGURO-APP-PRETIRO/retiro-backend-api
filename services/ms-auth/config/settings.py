@@ -28,6 +28,7 @@ if len(INTERNAL_SERVICE_TOKEN) < 32:
     raise ImproperlyConfigured("INTERNAL_SERVICE_TOKEN debe tener al menos 32 caracteres.")
 
 MS_IDENTIDADES_URL = env("MS_IDENTIDADES_URL", default="").strip().rstrip("/")
+MS_INSTITUCIONES_URL = env("MS_INSTITUCIONES_URL", default="").strip().rstrip("/")
 
 # TLS no es configurable: estos correos llevan claves y tokens.
 EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"

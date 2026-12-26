@@ -2,6 +2,7 @@ import re
 
 import pyotp
 import pytest
+import redis
 from django.core import mail
 
 from cuentas.models import TokenRecuperacion
@@ -136,3 +137,17 @@ def test_no_se_puede_inundar_de_correos(cuenta, enviar, reloj):
 @pytest.mark.parametrize("cuerpo", [{}, {"token": 5, "nueva_contrasena": NUEVA}, {"token": "x", "nueva_contrasena": NUEVA, "usuario_id": 1}])
 def test_un_cuerpo_mal_formado_responde_solicitud_invalida(cuerpo, enviar):
     assert error(enviar("confirmar-recuperacion", **cuerpo)) == "SOLICITUD_INVALIDA"
+
+
+def test_si_redis_no_responde_da_503(cuenta, ingresar, enviar, redis_falso, monkeypatch):
+    cuenta(enrolada=False)
+    ticket = ingresar().json()["datos"]["ticket"]
+
+    def caido(*args, **opciones):
+        raise redis.TimeoutError
+
+    for orden in ("set", "get", "getdel"):
+        monkeypatch.setattr(redis_falso, orden, caido, raising=False)
+    assert ingresar().status_code == 503
+    assert enviar("enrolar-totp", ticket=ticket).status_code == 503
+    assert enviar("confirmar-enrolamiento", ticket=ticket, codigo_totp="123456").status_code == 503

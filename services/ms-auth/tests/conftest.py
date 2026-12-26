@@ -7,7 +7,7 @@ from django.contrib.auth.hashers import make_password
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from cuentas import correo, identidades, tickets, totp
+from cuentas import correo, identidades, instituciones, tickets, totp
 from cuentas.identidades import Contexto
 from cuentas.models import Usuario
 
@@ -33,7 +33,7 @@ class RedisFalso:
 
 
 class IdentidadesFalsas:
-    datos = Contexto(perfil_id=45, rol="PADRE", institucion_id=7, institucion_nombre="Colegio Montebello")
+    datos = Contexto(perfil_id=45, rol="PADRE", institucion_id=7)
 
     def __init__(self):
         self.perfiles = {}
@@ -59,6 +59,7 @@ def redis_falso(monkeypatch):
 def fuente(monkeypatch):
     falsa = IdentidadesFalsas()
     monkeypatch.setattr(identidades, "identidades", lambda: falsa)
+    monkeypatch.setattr(instituciones, "nombre", {7: "Colegio Montebello"}.__getitem__)
     return falsa
 
 
