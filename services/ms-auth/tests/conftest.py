@@ -1,0 +1,122 @@
+import time
+from datetime import timedelta
+
+import pyotp
+import pytest
+from django.contrib.auth.hashers import make_password
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from cuentas import correo, identidades, tickets, totp
+from cuentas.identidades import Contexto
+from cuentas.models import Usuario
+
+CORREO, CLAVE, NUEVA = "rosa@example.com", "tres gatos azules", "otra frase muy larga"
+RUTA = "/api/v1/auth/"
+
+
+class RedisFalso:
+    def __init__(self):
+        self.datos = {}
+
+    def set(self, clave, valor, ex):
+        self.datos[clave] = (valor, time.time() + ex)
+
+    def get(self, clave):
+        valor, vence = self.datos.get(clave, (None, 0))
+        return valor if vence > time.time() else None
+
+    def getdel(self, clave):
+        valor = self.get(clave)
+        self.datos.pop(clave, None)
+        return valor
+
+
+class IdentidadesFalsas:
+    datos = Contexto(perfil_id=45, rol="PADRE", institucion_id=7, institucion_nombre="Colegio Montebello")
+
+    def __init__(self):
+        self.perfiles = {}
+
+    def contexto(self, usuario_id, *, es_admin_sistema):
+        return Contexto(perfil_id=1, rol="ADMIN_SISTEMA", institucion_id=None) if es_admin_sistema else self.datos
+
+    def crear_perfil(self, *, usuario_id, institucion_id, rol, persona):
+        self.perfiles[usuario_id] = (institucion_id, rol, persona["cedula"])
+
+    def eliminar_perfil(self, usuario_id):
+        self.perfiles.pop(usuario_id, None)
+
+
+@pytest.fixture(autouse=True)
+def redis_falso(monkeypatch):
+    falso = RedisFalso()
+    monkeypatch.setattr(tickets, "_redis", falso)
+    return falso
+
+
+@pytest.fixture(autouse=True)
+def fuente(monkeypatch):
+    falsa = IdentidadesFalsas()
+    monkeypatch.setattr(identidades, "identidades", lambda: falsa)
+    return falsa
+
+
+@pytest.fixture(autouse=True)
+def correo_inmediato(monkeypatch):
+    monkeypatch.setattr(correo, "en_segundo_plano", lambda funcion, *args: funcion(*args))
+
+
+class Reloj:
+    """Adelanta a la vez `time.time` y `timezone.now`."""
+
+    def __init__(self, monkeypatch):
+        self.ahora = 1_800_000_000.0
+        monkeypatch.setattr(time, "time", lambda: self.ahora)
+        base = timezone.datetime.fromtimestamp(self.ahora, tz=timezone.get_default_timezone())
+        inicio = self.ahora
+        monkeypatch.setattr(timezone, "now", lambda: base + timedelta(seconds=self.ahora - inicio))
+
+    def avanzar(self, segundos):
+        self.ahora += segundos
+
+
+@pytest.fixture
+def reloj(monkeypatch):
+    return Reloj(monkeypatch)
+
+
+@pytest.fixture
+def cuenta(db, reloj):
+    """Crea una cuenta y devuelve `(usuario, función que da el código TOTP actual)`."""
+
+    def _cuenta(*, enrolada=True, temporal=False, estado="ACTIVA", email=CORREO):
+        usuario = Usuario(
+            correo=email, password_hash=make_password(CLAVE), estado_cuenta=estado, contrasena_temporal=temporal,
+            expira_temporal=timezone.now() + timedelta(hours=72) if temporal else None,
+        )
+        secreto = totp.nuevo_secreto(usuario) if enrolada else pyotp.random_base32()
+        usuario.totp_activo = enrolada
+        usuario.save()
+        return usuario, lambda pasos=0: pyotp.TOTP(secreto).generate_otp(int(reloj.ahora) // 30 + pasos)
+
+    return _cuenta
+
+
+@pytest.fixture
+def enviar():
+    api = APIClient()
+
+    def _enviar(ruta, **cuerpo):
+        return api.post(f"{RUTA}{ruta}/", cuerpo, format="json")
+
+    return _enviar
+
+
+@pytest.fixture
+def ingresar(enviar):
+    def _ingresar(codigo=None, clave=CLAVE, correo=CORREO):
+        extra = {} if codigo is None else {"codigo_totp": codigo}
+        return enviar("ingresar", correo=correo, contrasena=clave, **extra)
+
+    return _ingresar

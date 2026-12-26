@@ -1,0 +1,19 @@
+from django.urls import path
+
+from cuentas import views, views_internas as internas
+
+RUTA = "api/v1/auth/"
+
+urlpatterns = [
+    path("health", views.health),
+    path(f"{RUTA}ingresar/", views.IngresarView.as_view()),
+    path(f"{RUTA}cambiar-contrasena-temporal/", views.CambiarTemporalView.as_view()),
+    path(f"{RUTA}enrolar-totp/", views.EnrolarView.as_view()),
+    path(f"{RUTA}confirmar-enrolamiento/", views.ConfirmarEnrolamientoView.as_view()),
+    path(f"{RUTA}solicitar-recuperacion/", views.SolicitarRecuperacionView.as_view()),
+    path(f"{RUTA}confirmar-recuperacion/", views.ConfirmarRecuperacionView.as_view()),
+    path(f"{RUTA}internos/postulantes/", internas.PostulantesView.as_view()),
+    path(f"{RUTA}internos/postulantes/<int:institucion_id>/<str:accion>/", internas.AccionPostulanteView.as_view()),
+    path(f"{RUTA}internos/cuentas/", internas.CuentasView.as_view()),
+    path(f"{RUTA}internos/cuentas/<int:usuario_id>/activar/", internas.ActivarCuentaView.as_view()),
+]

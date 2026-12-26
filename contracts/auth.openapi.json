@@ -3,7 +3,7 @@
   "info": {
     "title": "ms-auth",
     "version": "0.1.0",
-    "description": "Contrato de `/api/v1/auth/*`. Aún no está implementado: `ms-auth` lo cumple en un issue posterior. La emisión y la validación del JWT están en `contracts/jwt.md`, y este archivo no puede contradecirlo.\n\nEl monolito de referencia vive en `/api/v1/autenticacion/` y usa sesión. Esas rutas no forman parte de este contrato.\n\nReglas que no son un campo del JSON: Argon2id con al menos m=19456, t=2 y p=1. Contraseña de 10 a 64 caracteres, sin regla de composición y sin caducidad periódica. Se rechaza si es una clave común o si contiene el correo de la cuenta o el nombre del colegio. Tres fallos seguidos del mismo correo normalizado, exista o no la cuenta, bloquean el ingreso 15 minutos. El mensaje de ingreso es el mismo si el correo no existe, si la clave o el TOTP fallan, si la cuenta está bloqueada o si está `PENDIENTE`. Una cuenta `PENDIENTE` no recibe JWT ni ticket. La clave temporal dura 72 horas, se envía solo por correo y obliga a cambiarla y a enrolar TOTP antes del primer JWT. El secreto TOTP se muestra una sola vez, en `cambiar-contrasena-temporal` o en `enrolar-totp`, y `totp_activo` sigue en falso hasta que `confirmar-enrolamiento` acepta un código. El primer administrador escolar no cambia la contraseña del formulario: su ingreso pide solo enrolamiento. Tres fallos de `reautenticar` bloquean ese endpoint 15 minutos y no suman al bloqueo del ingreso. El token de recuperación es de un solo uso y dura 15 minutos. El ticket de cambio no es un JWT. Esos plazos están fijos en `x-retiro-duraciones`. Los logs no guardan contraseñas, códigos TOTP, tokens, tickets ni el secreto."
+    "description": "Contrato de `/api/v1/auth/*`. `services/ms-auth` implementa ingreso, cambio de clave temporal, enrolamiento y recuperación. Faltan `refresh`, `cerrar-sesion` y `reautenticar` (BE-1.3). La emisión y la validación del JWT están en `contracts/jwt.md`, y este archivo no puede contradecirlo.\n\nEl monolito de referencia vive en `/api/v1/autenticacion/` y usa sesión. Esas rutas no forman parte de este contrato.\n\nReglas que no son un campo del JSON: Argon2id con al menos m=19456, t=2 y p=1. Contraseña de 10 a 64 caracteres, sin regla de composición y sin caducidad periódica. Se rechaza si es una clave común o si contiene el correo de la cuenta o el nombre del colegio. Tres fallos seguidos del mismo correo normalizado, exista o no la cuenta, bloquean el ingreso 15 minutos. El mensaje de ingreso es el mismo si el correo no existe, si la clave o el TOTP fallan, si la cuenta está bloqueada o si está `PENDIENTE`. Una cuenta `PENDIENTE` no recibe JWT ni ticket. La clave temporal dura 72 horas, se envía solo por correo y obliga a cambiarla y a enrolar TOTP antes del primer JWT. El secreto TOTP se muestra una sola vez, en `cambiar-contrasena-temporal` o en `enrolar-totp`, y `totp_activo` sigue en falso hasta que `confirmar-enrolamiento` acepta un código. El primer administrador escolar no cambia la contraseña del formulario: su ingreso pide solo enrolamiento. Tres fallos de `reautenticar` bloquean ese endpoint 15 minutos y no suman al bloqueo del ingreso. El token de recuperación es de un solo uso y dura 15 minutos. El ticket de cambio no es un JWT. Esos plazos están fijos en `x-retiro-duraciones`. Los logs no guardan contraseñas, códigos TOTP, tokens, tickets ni el secreto."
   },
   "x-retiro-duraciones": {
     "access_segundos": 900,
@@ -65,6 +65,9 @@
           }
         },
         "responses": {
+          "503": {
+            "$ref": "#/components/responses/ServicioNoDisponible"
+          },
           "200": {
             "description": "Sesión, cambio obligatorio o enrolamiento. Solo el primer caso trae JWT.",
             "content": {
@@ -209,6 +212,9 @@
           }
         },
         "responses": {
+          "503": {
+            "$ref": "#/components/responses/ServicioNoDisponible"
+          },
           "200": {
             "description": "Clave reemplazada y secreto TOTP mostrado una sola vez. `totp_activo` sigue en falso.",
             "content": {
@@ -342,6 +348,9 @@
           }
         },
         "responses": {
+          "503": {
+            "$ref": "#/components/responses/ServicioNoDisponible"
+          },
           "200": {
             "description": "Clave reemplazada.",
             "content": {
@@ -369,6 +378,23 @@
       }
     },
     "responses": {
+      "ServicioNoDisponible": {
+        "description": "No responde `ms-identidades`, que da el rol, el plantel y el nombre del colegio. No se emite ningún token ni se cambia la clave. Solo llega aquí quien ya comprobó sus credenciales, su ticket o su token.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "codigo": "SERVICIO_NO_DISPONIBLE",
+                "mensaje": "El servicio no está disponible. Intente de nuevo.",
+                "detalles": {}
+              }
+            }
+          }
+        }
+      },
       "AutenticacionFallida": {
         "description": "Mismo cuerpo para correo desconocido, clave o TOTP incorrectos, cuenta bloqueada y cuenta PENDIENTE. Solo lo usa el ingreso.",
         "content": {
@@ -514,7 +540,8 @@
                   "CONTRASENA_ACTUAL_INVALIDA",
                   "TICKET_INVALIDO",
                   "CODIGO_TOTP_INVALIDO",
-                  "TOKEN_INVALIDO"
+                  "TOKEN_INVALIDO",
+                  "SERVICIO_NO_DISPONIBLE"
                 ]
               },
               "mensaje": {

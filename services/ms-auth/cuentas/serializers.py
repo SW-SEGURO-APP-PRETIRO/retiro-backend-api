@@ -1,0 +1,89 @@
+from rest_framework import serializers
+
+
+class Estricto(serializers.Serializer):
+    """Rechaza campos desconocidos: el contrato usa `additionalProperties: false`."""
+
+    def to_internal_value(self, data):
+        if isinstance(data, dict) and set(data) - set(self.fields):
+            raise serializers.ValidationError({"detalle": ["Campos no permitidos."]})
+        return super().to_internal_value(data)
+
+
+class Texto(serializers.CharField):
+    """Solo cadenas, sin recortar espacios: forman parte de la clave."""
+
+    def __init__(self, **opciones):
+        super().__init__(**{"trim_whitespace": False, "max_length": 512, **opciones})
+
+    def to_internal_value(self, data):
+        if not isinstance(data, str):
+            raise serializers.ValidationError("Debe ser texto.")
+        return super().to_internal_value(data)
+
+
+class CodigoTotp(serializers.RegexField):
+    def __init__(self, **opciones):
+        super().__init__(r"\A[0-9]{6}\Z", **opciones)
+
+
+class IngresoSerializer(Estricto):
+    correo = serializers.EmailField(max_length=254)
+    contrasena = Texto()
+    codigo_totp = CodigoTotp(required=False)
+
+
+class CambioTemporalSerializer(Estricto):
+    ticket = Texto()
+    contrasena_actual = Texto()
+    # La longitud la comprueba la política, que responde POLITICA_CONTRASENA.
+    nueva_contrasena = Texto()
+
+
+class TicketSerializer(Estricto):
+    ticket = Texto()
+
+
+class ConfirmacionEnrolamientoSerializer(Estricto):
+    ticket = Texto()
+    codigo_totp = CodigoTotp()
+
+
+class SolicitudRecuperacionSerializer(Estricto):
+    correo = serializers.EmailField(max_length=254)
+
+
+class ConfirmacionRecuperacionSerializer(Estricto):
+    token = Texto()
+    nueva_contrasena = Texto()
+
+
+class PostulanteSerializer(Estricto):
+    institucion_id = serializers.IntegerField(min_value=1)
+    correo = serializers.EmailField(max_length=254)
+    cedula = serializers.CharField(max_length=10)
+    nombres = serializers.CharField(max_length=100)
+    apellidos = serializers.CharField(max_length=100)
+    telefono = serializers.CharField(max_length=15, allow_blank=True)
+    password_hash = Texto(max_length=255)
+    contrasena_temporal = serializers.BooleanField()
+
+    def validate_contrasena_temporal(self, valor):
+        if valor:
+            raise serializers.ValidationError("El postulante ya eligió su clave.")
+        return valor
+
+
+class AccionPostulanteSerializer(Estricto):
+    institucion_id = serializers.IntegerField(min_value=1)
+    usuario_id = serializers.IntegerField(min_value=1, allow_null=True)
+    # `ms-instituciones` lo envía al compensar. Se ignora: ver `altas.compensar_postulante`.
+    correo = serializers.EmailField(allow_null=True, required=False)
+
+
+class CuentaSerializer(Estricto):
+    correo = serializers.EmailField(max_length=254)
+
+
+class VacioSerializer(Estricto):
+    pass

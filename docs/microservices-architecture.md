@@ -60,7 +60,7 @@ El modelo relacional global está compuesto por **24 tablas**, distribuidas en n
 
 * **Base de Datos Asignada:** `db_auth` (Usuario de BD: `usr_auth`)
 * **Tablas (2):**
-  1. `Usuario`: Identificador primario `bigint` (consistente con el ER), email, contraseña hash, secret TOTP (2FA), estado de bloqueo, intentos fallidos acumulados y vencimiento de contraseña temporal.
+  1. `Usuario`: Identificador primario `bigint` (consistente con el ER), email, contraseña hash, secret TOTP (2FA), último paso TOTP aceptado (cada código sirve una vez), estado de bloqueo, intentos fallidos acumulados y vencimiento de contraseña temporal.
   2. `TokenRecuperacion`: Token criptográfico unívoco, `usuario_id`, vigencia temporal, estado de utilización.
 * **Responsabilidades de Seguridad y Reglas de Negocio:**
   * **RS-01:** Derivación de contraseñas con Argon2id (`FCS_COP.1`): al menos 19 MiB, 2 iteraciones y paralelismo 1 (`m=19456`, `t=2`, `p=1`). No hay caducidad periódica de la clave elegida.
