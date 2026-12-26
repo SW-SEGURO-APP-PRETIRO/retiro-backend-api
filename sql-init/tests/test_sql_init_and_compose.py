@@ -405,6 +405,7 @@ def _clean_compose_env() -> dict[str, str]:
         "HMAC_",
         "FERNET_",
         "MS_",
+        "INTERNAL_",
     )
     return {
         k: v
@@ -752,3 +753,51 @@ def test_sql_init_readme_usa_env_base_y_variables_documentadas():
     assert referenced_vars, "El README debe documentar variables obligatorias ${VAR:?...}"
     missing = referenced_vars - set(env_map.keys())
     assert not missing, f"Variables obligatorias en sql-init/README.md ausentes en .env.example: {sorted(missing)}"
+
+
+def test_dockerfiles_plantilla_instituciones_estudiantes_sin_apt_key():
+    for rel_path in (
+        "services/_plantilla/Dockerfile",
+        "services/ms-instituciones/Dockerfile",
+        "services/ms-estudiantes/Dockerfile",
+    ):
+        content = (REPO_ROOT / rel_path).read_text(encoding="utf-8")
+        assert content.startswith("FROM python:3.12-slim-bookworm\n"), rel_path
+        assert "apt-key" not in content, f"{rel_path} no debe usar apt-key"
+        assert "/usr/share/keyrings/microsoft-prod.gpg" in content, rel_path
+        assert "msodbcsql18" in content, rel_path
+
+
+def test_compose_registra_ms_instituciones_y_ms_estudiantes():
+    parsed = _resolve_compose_config()
+    services = parsed["services"]
+
+    inst = services["ms-instituciones"]
+    assert set(inst["networks"].keys()) == {"backend_internal"}
+    assert not inst.get("ports")
+    assert inst["environment"]["SERVICE_NAME"] == "ms-instituciones"
+    assert inst["environment"]["DB_NAME"] == "db_instituciones"
+    assert inst["environment"]["DB_USER"] == "usr_instituciones"
+    assert inst["environment"]["JWT_PUBLIC_KEY_PATH"] == "/run/secrets/jwt_public_key"
+    assert inst["environment"]["MS_AUTH_URL"] == "http://ms-auth:8000"
+    assert inst["environment"]["INTERNAL_SERVICE_TOKEN"]
+    assert [s["source"] for s in inst["secrets"]] == ["jwt_public_key"]
+    assert "http://localhost:8000/health" in " ".join(inst["healthcheck"]["test"])
+    assert inst["depends_on"]["sql-init"]["condition"] == "service_completed_successfully"
+
+    est = services["ms-estudiantes"]
+    assert set(est["networks"].keys()) == {"backend_internal"}
+    assert not est.get("ports")
+    assert est["environment"]["SERVICE_NAME"] == "ms-estudiantes"
+    assert est["environment"]["DB_NAME"] == "db_estudiantes"
+    assert est["environment"]["DB_USER"] == "usr_estudiantes"
+    assert est["environment"]["JWT_PUBLIC_KEY_PATH"] == "/run/secrets/jwt_public_key"
+    assert est["environment"]["FERNET_KEY_PATH"] == "/run/secrets/fernet_key"
+    assert est["environment"]["MINIO_ENDPOINT_URL"] == "http://minio:9000"
+    assert est["environment"]["MS_INSTITUCIONES_URL"] == "http://ms-instituciones:8000"
+    assert est["environment"]["MS_IDENTIDADES_URL"] == "http://ms-identidades:8000"
+    assert [s["source"] for s in est["secrets"]] == ["jwt_public_key", "fernet_key"]
+    assert "http://localhost:8000/health" in " ".join(est["healthcheck"]["test"])
+    assert est["depends_on"]["sql-init"]["condition"] == "service_completed_successfully"
+    assert est["depends_on"]["redis"]["condition"] == "service_healthy"
+    assert est["depends_on"]["rabbitmq"]["condition"] == "service_healthy"
