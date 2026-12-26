@@ -91,8 +91,18 @@ def _alertar_si_es_sospechoso(institucion_id, actor_id, fecha) -> None:
 
 def _registrar(mensaje: dict) -> None:
     institucion_id = mensaje.get("institucion_id", GLOBAL)
+    event_id = mensaje.get("event_id")
 
     with transaction.atomic():
+        # BE-4.7: un reintento/reentrega de RabbitMQ no debe auditar el mismo hecho
+        # dos veces (ni disparar una alerta de actividad sospechosa falsa por un
+        # EXITO/FALLO duplicado). Sin event_id (mensaje antiguo o publicado sin el
+        # helper versionado) no hay forma de saber que es repetido, así que se
+        # registra igual.
+        if event_id and EventoAuditoria.objects.filter(event_id=event_id).exists():
+            logger.info("Evento %s ya auditado antes; se descarta el duplicado.", event_id)
+            return
+
         # select_for_update bloquea la fila del último evento de esta institución,
         # así dos mensajes simultáneos no pueden bifurcar la cadena (ver RS-20).
         ultimo = (
@@ -140,6 +150,7 @@ def _registrar(mensaje: dict) -> None:
             fecha=fecha,
             hash_anterior=hash_anterior,
             hash_propio=hash_propio,
+            event_id=event_id,
         )
 
     # Fuera de la transacción: HU-36, no debe hacer fallar el registro del evento

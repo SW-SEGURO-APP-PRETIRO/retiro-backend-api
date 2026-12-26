@@ -56,6 +56,9 @@ class EventoAuditoria(models.Model):
     fecha = models.DateTimeField(default=timezone.now)
     hash_anterior = models.CharField(max_length=64)
     hash_propio = models.CharField(max_length=64, unique=True)
+    # BE-4.7: no entra en la preimagen del hash (ver _calcular_hash) -- solo sirve
+    # para que un reintento de RabbitMQ no audite el mismo hecho dos veces.
+    event_id = models.CharField(max_length=36, null=True, blank=True, db_index=True)
 
     objects = EventoQuerySet.as_manager()
 

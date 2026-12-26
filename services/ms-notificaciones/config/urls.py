@@ -1,6 +1,7 @@
 from django.urls import include, path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
+import shared.openapi_extensions  # noqa: F401 - registra el esquema de seguridad JWT (BE-4.7)
 from core.views import health
 
 urlpatterns = [
