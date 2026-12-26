@@ -22,7 +22,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from core.models import GLOBAL, HASH_INICIAL, EventoAuditoria
-from shared.event_bus import consumir, publicar
+from shared.event_bus import _sanitizar_detalle, consumir, publicar
 
 logger = logging.getLogger(__name__)
 
@@ -105,7 +105,10 @@ def _registrar(mensaje: dict) -> None:
         hash_anterior = ultimo.hash_propio if ultimo else HASH_INICIAL
 
         fecha = timezone.now()
-        detalle_json = json.dumps(mensaje.get("detalle", {}))
+        # Defensa en profundidad (BE-4.2): aunque el publicador ya debería sanitizar
+        # (ver shared/event_bus.publicar_evento_auditoria), ms-auditoria nunca debe
+        # persistir una clave sensible, venga de donde venga el mensaje.
+        detalle_json = json.dumps(_sanitizar_detalle(mensaje.get("detalle", {})))
         actor_id = mensaje.get("actor_id")
         tipo = mensaje["tipo"]
         categoria = mensaje.get("categoria", EventoAuditoria.Categoria.OPERATIVA)
