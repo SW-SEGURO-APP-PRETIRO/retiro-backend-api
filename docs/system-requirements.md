@@ -34,7 +34,7 @@ Desarrollar un ecosistema web y móvil distribuido en microservicios que permita
 
 ## 2. Evolución de la Arquitectura del Sistema (2do Bimestre)
 
-El sistema evoluciona de un monolito modular a una arquitectura distribuida de **9 microservicios autónomos** y **23 tablas** en **9 bases de datos lógicas aisladas** (*Database-per-Service*):
+El sistema evoluciona de un monolito modular a una arquitectura distribuida de **9 microservicios autónomos** y **24 tablas** en **9 bases de datos lógicas aisladas** (*Database-per-Service*):
 
 * **Aplicativo Móvil Nativo (`retiro-mobile-app` - Flutter / Dart):** Para Padres, Guardias y Cuidadores Fijos. Implementa bloqueo físico de capturas de pantalla (`FLAG_SECURE` / `flutter_windowmanager`), escaneo instantáneo de códigos QR (`mobile_scanner`), notificaciones push (FCM) y comunicación en tiempo real (`web_socket_channel` sobre `wss://`).
 * **Aplicativo Web Administrativo (`retiro-admin-web` - Vue.js 3 + Vite + Pinia):** Single Page Application (SPA) desacoplada para el **Administrador del Sistema** y el **Administrador Escolar**, enfocada en gestión institucional, asignaciones, aprobación de cuidadores, chat y revisión de bitácoras inmutables.
@@ -51,7 +51,7 @@ El sistema evoluciona de un monolito modular a una arquitectura distribuida de *
 1. **Gestión y segregación de cuentas (RBAC):** El sistema soporta cinco roles operativos (**Administrador del Sistema**, **Administrador Escolar**, **Padre**, **Guardia** y **Cuidador Fijo**) más la figura de **Cuidador Temporal** (sin cuenta ni perfil de acceso), asegurando que cada usuario gestione únicamente la información permitida a su rol e institución (`MembresiaInstitucion`).
 2. **Autenticación, 2FA y reautenticación:** Todos los usuarios con cuenta inician sesión mediante credenciales derivadas con **Argon2id** y un segundo factor obligatorio (**2FA TOTP**), recibiendo un **JWT firmado asimétricamente con RS256** validado de forma *stateless* en los microservicios. Acciones críticas (como autorizar o revocar cuidadores) exigen reautenticación temporal.
 3. **Gestión de cuidadores fijos y temporales:**
-   * **Cuidador Fijo:** El padre lo registra con nombres, apellidos, número de documento, foto del documento en PNG y correo. No lo aprueba. El Administrador Escolar aprueba o rechaza. Tras la aprobación, el sistema crea su cuenta en `ms-auth` y su perfil en `ms-identidades`, y envía una contraseña temporal al correo. El fijo genera sus propios pases QR dinámicos. No tiene rango de fechas: puede ir cualquier día de clase hasta que el padre o el Administrador Escolar lo revoque.
+   * **Cuidador Fijo:** El padre lo registra con nombres, apellidos, número de documento, foto del documento en PNG y correo. No lo aprueba. El Administrador Escolar aprueba o rechaza. Tras la aprobación, el sistema crea su cuenta en `ms-auth` y su perfil en `ms-identidades`, y envía una contraseña temporal al correo. El fijo genera sus propios pases QR dinámicos. No tiene rango de fechas: puede ir cualquier día de clase hasta que el padre o el Administrador Escolar lo revoque. Si dos padres registran la misma cédula con nombre o correo distintos, el colegio verifica a la persona y resuelve el conflicto antes de aprobar; al padre no se le informa. En toda primera aprobación el colegio verifica la identidad y el correo.
    * **Cuidador Temporal:** No posee cuenta, perfil, correo ni teléfono. El padre lo registra con los mismos datos civiles y la foto del documento en PNG, sin correo, elige un rango de 1 a 7 días y la autorización queda activa sin aprobación del colegio. La responsabilidad es del padre. El padre comparte un QR estático por el mecanismo de compartir del teléfono.
    * **Padre que retira:** No es un cuidador y no ocupa cupo. Con el vínculo vigente que creó el colegio puede emitir un QR dinámico para sí mismo. La cédula y la foto de su documento las entrega en el colegio y las carga el Administrador Escolar. La foto del documento del estudiante también la entrega el padre y la sube el colegio.
    * **Límite de autorizaciones:** Cada estudiante puede tener como máximo **5 autorizaciones delegadas aprobadas y vigentes** (fijos y temporales). El pase del propio padre no cuenta. Las solicitudes pendientes, rechazadas, revocadas o vencidas no ocupan cupo (`RS-26`). Revocar o llegar al fin del rango libera el cupo en ese momento.
@@ -124,7 +124,7 @@ El sistema evoluciona de un monolito modular a una arquitectura distribuida de *
 
 ---
 
-## 5. Microservicios del Sistema (9 Servicios y 23 Tablas)
+## 5. Microservicios del Sistema (9 Servicios y 24 Tablas)
 
 | Microservicio | Base de Datos | Tablas | Responsabilidad Principal |
 | :--- | :--- | :--- | :--- |
@@ -132,7 +132,7 @@ El sistema evoluciona de un monolito modular a una arquitectura distribuida de *
 | **`ms-instituciones`** | `db_instituciones` | `Institucion`, `Curso`, `Puerta` (3) | Gestión del catálogo multi-tenant de colegios, horarios de salida por curso y puertas físicas de evacuación. |
 | **`ms-identidades`** | `db_identidades` | `PerfilPersona`, `MembresiaInstitucion` (2) | Identidad civil única de usuarios con cuenta y asignación de roles institucionales RBAC. |
 | **`ms-estudiantes`** | `db_estudiantes` | `Estudiante`, `RelacionPadreEstudiante` (2) | Padrón estudiantil, fotografías en MinIO/S3 (`foto_key`) y vínculos legales de patria potestad/custodia. |
-| **`ms-cuidadores`** | `db_cuidadores` | `Cuidador`, `AutorizacionCuidador`, `PersonaBloqueada` (3) | Registro de cuidadores fijos y temporales (sin duplicar perfil ni correo), firmas HMAC-SHA256, límite de 5 autorizaciones vigentes por estudiante y listas de bloqueo. |
+| **`ms-cuidadores`** | `db_cuidadores` | `Cuidador`, `AutorizacionCuidador`, `PropuestaFijo`, `PersonaBloqueada` (4) | Registro de cuidadores fijos y temporales (sin duplicar perfil ni correo), firmas HMAC-SHA256, límite de 5 autorizaciones vigentes por estudiante y listas de bloqueo. |
 | **`ms-retiros`** | `db_retiros` | `SesionSalida`, `PaseQR`, `PaseEstudiante`, `Retiro` (4) | Emisión/validación de pases QR (30s en Redis), retiros grupales de hermanos, captura de evidencia cifrada con Fernet y registro atómico ACID. |
 | **`ms-notificaciones`** | `db_notificaciones` | `Notificacion`, `DispositivoFCM` (2) | Consumidor RabbitMQ de eventos de dominio, historial de alertas, registro de tokens FCM y despacho Push sanitizado (`FDP_ETC.2`). |
 | **`ms-chat`** | `db_chat` | `SalaChat`, `SalaParticipante`, `MensajeChat`, `LecturaMensajeChat` (4) | Mensajería institucional en tiempo real full-duplex sobre WebSockets (`WSS` / Django Channels / Redis Pub/Sub) y estado de lectura por participante. |

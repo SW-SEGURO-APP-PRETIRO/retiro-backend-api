@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from cuidadores import autorizaciones as a
 from cuidadores.firma import firma_valida
-from cuidadores.models import AutorizacionCuidador, CorreoPendiente, Cuidador
+from cuidadores.models import AutorizacionCuidador, Cuidador, PropuestaFijo
 from cuidadores.services import PermisoDenegado, ReautenticacionRequerida
 from tests.conftest import OTRO_PLANTEL, PLANTEL, actor, cedula, subida
 
@@ -246,7 +246,7 @@ def test_aprobar_crea_la_cuenta_una_sola_vez(solicitar, almacen):
     assert (fila.estado, fila.cuidador.perfil_id, fila.acceso_emitido_por_id) == ("APROBADA", 77, 10)
     assert fila.acceso_emitido_en
     assert [datos["correo"] for datos, _ in cuentas.llamadas] == ["rosa1@example.com"]
-    assert not CorreoPendiente.objects.exists()
+    assert not PropuestaFijo.objects.exclude(correo_cifrado="").exists()
 
     class Todos:
         def es_representante(self, **datos):
@@ -254,10 +254,10 @@ def test_aprobar_crea_la_cuenta_una_sola_vez(solicitar, almacen):
 
     otra = a.solicitar_fijo(
         PADRE, estudiante_id=6, cedula=cedula(1), nombres="Rosa", apellidos="Mena",
-        correo="otro@example.com", foto=subida(), almacen=almacen, vinculos=Todos(),
+        correo="rosa1@example.com", foto=subida(), almacen=almacen, vinculos=Todos(),
     )
     a.aprobar(ADMIN, otra.pk, cuentas=SinCuenta())
-    assert not CorreoPendiente.objects.exists()
+    assert not PropuestaFijo.objects.exclude(correo_cifrado="").exists()
 
 
 def test_si_falla_la_cuenta_queda_aprobada_y_se_reintenta(solicitar):
@@ -266,7 +266,7 @@ def test_si_falla_la_cuenta_queda_aprobada_y_se_reintenta(solicitar):
         a.aprobar(ADMIN, pendiente.pk, cuentas=Cuentas(falla=True))
     fila = guardada(pendiente)
     assert (fila.estado, fila.cuidador.perfil_id) == ("APROBADA", None)
-    assert CorreoPendiente.objects.filter(cuidador=fila.cuidador).exists()
+    assert PropuestaFijo.objects.filter(cuidador=fila.cuidador).exclude(correo_cifrado="").exists()
     # Repetir la aprobación solo reintenta la cuenta.
     fila = guardada(aprobar(pendiente))
     assert (fila.estado, fila.cuidador.perfil_id) == ("APROBADA", 77)

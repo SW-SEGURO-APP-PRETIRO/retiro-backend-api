@@ -5,7 +5,8 @@ from django.core.exceptions import ValidationError
 
 
 def es_cedula_ec(valor: str) -> bool:
-    if not valor or not (valor.isdigit() and len(valor) == 10):
+    # isascii: isdigit() también acepta dígitos como "²", que int() no convierte.
+    if not (isinstance(valor, str) and valor.isascii() and valor.isdigit() and len(valor) == 10):
         return False
     provincia = int(valor[:2])
     if not (1 <= provincia <= 24 or provincia == 30):
@@ -21,7 +22,7 @@ def es_cedula_ec(valor: str) -> bool:
 
 
 def validar_cedula_ec(valor: str) -> None:
-    if not es_cedula_ec(valor or ""):
+    if not es_cedula_ec(valor):
         raise ValidationError("Cédula ecuatoriana inválida.", code="cedula_invalida")
 
 

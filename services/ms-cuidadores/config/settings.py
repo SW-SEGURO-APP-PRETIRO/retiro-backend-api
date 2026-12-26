@@ -58,6 +58,11 @@ SPECTACULAR_SETTINGS = {
     "DESCRIPTION": "Cuidadores fijos y temporales, autorizaciones y personas bloqueadas.",
     "VERSION": "0.1.0",
     "SERVE_INCLUDE_SCHEMA": False,
+    # Dos campos se llaman `estado`: sin nombre propio, el contrato recibe uno generado.
+    "ENUM_NAME_OVERRIDES": {
+        "EstadoEnum": "cuidadores.models.AutorizacionCuidador.Estado",
+        "EstadoPropuestaEnum": "cuidadores.models.PropuestaFijo.Estado",
+    },
 }
 
 with open(env("JWT_PUBLIC_KEY_PATH")) as _f:

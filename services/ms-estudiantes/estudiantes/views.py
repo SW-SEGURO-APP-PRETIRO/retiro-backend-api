@@ -106,7 +106,7 @@ class EstudianteListCreateView(GenericAPIView):
             ).distinct()
 
         curso_param = request.query_params.get("curso_id")
-        if curso_param is not None and not str(curso_param).isdigit():
+        if curso_param is not None and not (str(curso_param).isascii() and str(curso_param).isdigit()):
             return Response({"detalle": "curso_id debe ser un entero positivo."}, status=status.HTTP_400_BAD_REQUEST)
 
         queryset = filtrar_estudiantes(queryset, request.query_params).order_by("apellidos", "nombres", "id")
@@ -438,13 +438,13 @@ class RelacionListCreateView(APIView):
 
             padre_param = request.query_params.get("padre_perfil_id")
             if padre_param is not None:
-                if not str(padre_param).isdigit():
+                if not (str(padre_param).isascii() and str(padre_param).isdigit()):
                     return Response({"detalle": "padre_perfil_id debe ser entero."}, status=status.HTTP_400_BAD_REQUEST)
                 queryset = queryset.filter(padre_perfil_id=int(padre_param))
 
         est_param = request.query_params.get("estudiante_id")
         if est_param is not None:
-            if not str(est_param).isdigit():
+            if not (str(est_param).isascii() and str(est_param).isdigit()):
                 return Response({"detalle": "estudiante_id debe ser entero."}, status=status.HTTP_400_BAD_REQUEST)
             queryset = queryset.filter(estudiante_id=int(est_param))
 

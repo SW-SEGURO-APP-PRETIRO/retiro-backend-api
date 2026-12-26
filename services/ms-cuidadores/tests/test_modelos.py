@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 from django.db import IntegrityError, transaction
 
-from cuidadores.models import AutorizacionCuidador, CorreoPendiente, Cuidador, PersonaBloqueada
+from cuidadores.models import AutorizacionCuidador, Cuidador, PersonaBloqueada, PropuestaFijo
 from tests.conftest import OTRO_PLANTEL, PLANTEL, cedula
 
 pytestmark = pytest.mark.django_db
@@ -114,7 +114,18 @@ def test_estados_con_los_nombres_de_la_documentacion(estado):
     rechaza(autorizacion, cuidador(), estado=estado)
 
 
-def test_un_correo_pendiente_por_cuidador():
+def propuesta(quien, **extra):
+    datos = {"solicitada_por_perfil_id": 10, "nombres": "Rosa", "apellidos": "Mena", "correo_huella": "x"}
+    return PropuestaFijo.objects.create(cuidador=quien, **{**datos, **extra})
+
+
+@pytest.mark.parametrize("estado", ["VALIDA", "CONFLICTO"])
+def test_una_propuesta_abierta_por_padre_y_estado(estado):
     quien = cuidador()
-    CorreoPendiente.objects.create(cuidador=quien, correo_cifrado="x")
-    rechaza(CorreoPendiente.objects.create, cuidador=quien, correo_cifrado="y")
+    propuesta(quien, estado=estado)
+    propuesta(quien, estado=estado, solicitada_por_perfil_id=20)
+    rechaza(propuesta, quien, estado=estado)
+
+
+def test_propuesta_con_estado_desconocido_se_rechaza():
+    rechaza(propuesta, cuidador(), estado="OTRO")

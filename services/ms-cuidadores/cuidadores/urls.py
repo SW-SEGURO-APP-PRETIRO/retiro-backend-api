@@ -6,6 +6,9 @@ from cuidadores.views import (
     AutorizacionListView,
     AutorizacionRechazarView,
     AutorizacionRevocarView,
+    ConflictoDetailView,
+    ConflictoListView,
+    ConflictoResolverView,
     SolicitudFijoView,
     TemporalView,
     TitularInternoView,
@@ -22,4 +25,7 @@ urlpatterns = [
     path(f"{RUTA}<int:pk>/rechazar/", AutorizacionRechazarView.as_view(), name="autorizacion-rechazar"),
     path(f"{RUTA}<int:pk>/revocar/", AutorizacionRevocarView.as_view(), name="autorizacion-revocar"),
     path("api/v1/cuidadores/internos/titulares/", TitularInternoView.as_view(), name="titular-interno"),
+    path("api/v1/cuidadores/conflictos/", ConflictoListView.as_view(), name="conflicto-list"),
+    path("api/v1/cuidadores/conflictos/<int:pk>/", ConflictoDetailView.as_view(), name="conflicto-detail"),
+    path("api/v1/cuidadores/conflictos/<int:pk>/resolver/", ConflictoResolverView.as_view(), name="conflicto-resolver"),
 ]
