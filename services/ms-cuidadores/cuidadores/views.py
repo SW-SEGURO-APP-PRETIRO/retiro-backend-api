@@ -10,16 +10,19 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from cuidadores import autorizaciones, conflictos, puertos, services
+from cuidadores import autorizaciones, bloqueos, conflictos, puertos, services
 from cuidadores.authentication import TokenServicioInterno
-from cuidadores.models import AutorizacionCuidador, PropuestaFijo
+from cuidadores.models import AutorizacionCuidador, PersonaBloqueada, PropuestaFijo
 from cuidadores.serializers import (
     AutorizacionDetalleSerializer,
     AutorizacionSerializer,
+    BloqueoSerializer,
     ConflictoDetalleSerializer,
     ConflictoResueltoSerializer,
     ConflictoSerializer,
+    ConsultaVerificacionSerializer,
     DetalleErrorSerializer,
+    FiltrosBloqueoSerializer,
     FiltrosSerializer,
     HealthSerializer,
     RechazoSerializer,
@@ -27,6 +30,7 @@ from cuidadores.serializers import (
     SolicitudFijoSerializer,
     TemporalSerializer,
     TitularSerializer,
+    VerificacionSerializer,
 )
 from shared.event_bus import ip_cliente
 
@@ -108,7 +112,10 @@ class SolicitudFijoView(APIView):
             400: DATOS_INVALIDOS,
             401: NO_AUTENTICADO,
             403: PADRE_SIN_PERMISO,
-            409: OpenApiResponse(DetalleErrorSerializer, "Ya tiene una solicitud o autorización para el estudiante."),
+            409: OpenApiResponse(
+                DetalleErrorSerializer,
+                "Ya tiene una solicitud o autorización para el estudiante, o la persona está bloqueada.",
+            ),
             503: NO_DISPONIBLE,
         },
     )
@@ -143,7 +150,9 @@ class TemporalView(APIView):
             400: DATOS_INVALIDOS,
             401: NO_AUTENTICADO,
             403: PADRE_SIN_PERMISO,
-            409: OpenApiResponse(DetalleErrorSerializer, "El estudiante ya tiene 5 autorizaciones vigentes."),
+            409: OpenApiResponse(
+                DetalleErrorSerializer, "Ya hay 5 autorizaciones vigentes, o la persona está bloqueada."
+            ),
             503: NO_DISPONIBLE,
         },
     )
@@ -195,7 +204,8 @@ class AutorizacionAprobarView(APIView):
             404: NO_ENCONTRADA,
             409: OpenApiResponse(
                 DetalleErrorSerializer,
-                "Ya fue resuelta, no hay cupo, sus datos están en conflicto o la firma no es válida.",
+                "Ya fue resuelta, no hay cupo, la persona está bloqueada, sus datos están en conflicto o la firma no "
+                "es válida.",
             ),
             503: OpenApiResponse(DetalleErrorSerializer, "Quedó aprobada, pero no se pudo crear la cuenta del fijo."),
         },
@@ -273,12 +283,121 @@ class TitularInternoView(APIView):
             200: AutorizacionDetalleSerializer,
             400: DATOS_INVALIDOS,
             401: OpenApiResponse(DetalleErrorSerializer, "Falta el token de servicio o no es válido."),
+            409: OpenApiResponse(DetalleErrorSerializer, "El padre está bloqueado para ese estudiante."),
         },
     )
     def post(self, request):
         datos = TitularSerializer(data=request.data)
         datos.is_valid(raise_exception=True)
         return _responder(request, autorizaciones.autorizar_titular(**datos.validated_data))
+
+
+class VerificacionInternaView(APIView):
+    authentication_classes = [TokenServicioInterno]
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        operation_id="verificar_autorizacion",
+        tags=["Internos"],
+        summary="Comprobar si una autorización permite retirar hoy",
+        description=(
+            "Para ms-retiros, antes de emitir o validar un pase, con `X-Internal-Service-Token`. "
+            "`puede_retirar` solo es verdadero si está aprobada, sin vencer, con la firma correcta y la "
+            "persona no está bloqueada para ese estudiante. Ante cualquier error, ms-retiros debe denegar."
+        ),
+        parameters=[ConsultaVerificacionSerializer],
+        responses={
+            200: VerificacionSerializer,
+            400: DATOS_INVALIDOS,
+            401: OpenApiResponse(DetalleErrorSerializer, "Falta el token de servicio o no es válido."),
+            404: OpenApiResponse(DetalleErrorSerializer, "No existe en ese plantel."),
+        },
+    )
+    def get(self, request, pk: int):
+        consulta = ConsultaVerificacionSerializer(data=request.query_params)
+        consulta.is_valid(raise_exception=True)
+        institucion_id = consulta.validated_data["institucion_id"]
+        resultado = autorizaciones.verificar(institucion_id=institucion_id, autorizacion_id=pk)
+        return Response(VerificacionSerializer(resultado).data)
+
+
+BLOQUEO_NO_ENCONTRADO = OpenApiResponse(DetalleErrorSerializer, "No existe en el plantel.")
+SOLO_COLEGIO = OpenApiResponse(DetalleErrorSerializer, "Solo `ADMIN_ESCOLAR`; al modificar, con `step_up: true`.")
+
+
+class BloqueoListView(GenericAPIView):
+    serializer_class = BloqueoSerializer
+    pagination_class = PaginacionAutorizaciones
+    queryset = PersonaBloqueada.objects.none()
+
+    @extend_schema(
+        operation_id="listar_bloqueos",
+        tags=["Personas bloqueadas"],
+        summary="Listar personas bloqueadas del plantel, de la más reciente a la más antigua",
+        parameters=[FiltrosBloqueoSerializer],
+        responses={200: BloqueoSerializer(many=True), 400: DATOS_INVALIDOS, 401: NO_AUTENTICADO, 403: SOLO_COLEGIO},
+    )
+    def get(self, request):
+        filtros = FiltrosBloqueoSerializer(data=request.query_params)
+        filtros.is_valid(raise_exception=True)
+        condiciones = {k: v for k, v in filtros.validated_data.items() if v is not None}
+        consulta = bloqueos.visibles(request.user).filter(**condiciones).order_by("-pk")
+        return self.get_paginated_response(BloqueoSerializer(self.paginate_queryset(consulta), many=True).data)
+
+    @extend_schema(
+        operation_id="bloquear_persona",
+        tags=["Personas bloqueadas"],
+        summary="Impedir que una persona retire a un estudiante",
+        description=(
+            "Solo `ADMIN_ESCOLAR`, con `step_up: true`. Desde ese momento no se puede autorizar a esa cédula "
+            "para ese estudiante, y la verificación de ms-retiros la deniega aunque tenga una autorización "
+            "aprobada. Las autorizaciones no cambian de estado."
+        ),
+        request=BloqueoSerializer,
+        responses={
+            201: BloqueoSerializer,
+            400: DATOS_INVALIDOS,
+            401: NO_AUTENTICADO,
+            403: SOLO_COLEGIO,
+            409: OpenApiResponse(DetalleErrorSerializer, "Ya está bloqueada para ese estudiante."),
+        },
+    )
+    def post(self, request):
+        datos = BloqueoSerializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        bloqueo = bloqueos.bloquear(request.user, ip_origen=ip_cliente(request), **datos.validated_data)
+        return Response(BloqueoSerializer(bloqueo).data, status=status.HTTP_201_CREATED)
+
+
+class BloqueoDetailView(APIView):
+    @extend_schema(
+        operation_id="ver_bloqueo",
+        tags=["Personas bloqueadas"],
+        summary="Ver una persona bloqueada",
+        responses={200: BloqueoSerializer, 401: NO_AUTENTICADO, 403: SOLO_COLEGIO, 404: BLOQUEO_NO_ENCONTRADO},
+    )
+    def get(self, request, pk: int):
+        return Response(BloqueoSerializer(bloqueos.obtener(request.user, pk)).data)
+
+
+class BloqueoLevantarView(APIView):
+    @extend_schema(
+        operation_id="levantar_bloqueo",
+        tags=["Personas bloqueadas"],
+        summary="Levantar el bloqueo",
+        description="Solo `ADMIN_ESCOLAR`, con `step_up: true`. La fila queda como historial, inactiva.",
+        request=None,
+        responses={
+            200: BloqueoSerializer,
+            401: NO_AUTENTICADO,
+            403: SOLO_COLEGIO,
+            404: BLOQUEO_NO_ENCONTRADO,
+            409: OpenApiResponse(DetalleErrorSerializer, "Ya estaba levantado."),
+        },
+    )
+    def post(self, request, pk: int):
+        bloqueo = bloqueos.levantar(request.user, pk, ip_origen=ip_cliente(request))
+        return Response(BloqueoSerializer(bloqueo).data)
 
 
 CONFLICTO_NO_ENCONTRADO = OpenApiResponse(

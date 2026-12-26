@@ -117,7 +117,7 @@ def exigir_sin_conflicto(cuidador: Cuidador, perfil_id: int) -> None:
     sin efecto las autorizaciones de otro.
     """
     ultima = cuidador.propuestas.filter(solicitada_por_perfil_id=perfil_id).order_by("-pk").first()
-    if ultima is None or ultima.estado != Estado.VALIDA or (cuidador.perfil_id is None and _en_conflicto(cuidador)):
+    if ultima is None or ultima.estado != Estado.VALIDA or (cuidador.perfil_id is None and en_conflicto(cuidador)):
         raise ConflictoDatos("Los datos del cuidador fijo están en conflicto.")
 
 
@@ -134,7 +134,7 @@ def activar_fijo(cuidador_id: int, *, cuentas: Cuentas) -> Cuidador:
         raise CuentaNoCreada("Solo un cuidador fijo recibe una cuenta.")
     if cuidador.perfil_id is not None:
         return cuidador
-    if _en_conflicto(cuidador):
+    if en_conflicto(cuidador):
         raise ConflictoDatos("Los datos del cuidador fijo están en conflicto.")
     # Todas las válidas tienen el mismo correo.
     propuesta = cuidador.propuestas.filter(estado=Estado.VALIDA).exclude(correo_cifrado="").order_by("pk").first()
@@ -359,7 +359,7 @@ def _guardar_propuesta(actor, cuidador: Cuidador, datos: dict, correo: str, cifr
     _auditar_al_confirmar(actor, "cuidador.conflicto_datos", propuesta)
 
 
-def _en_conflicto(cuidador: Cuidador) -> bool:
+def en_conflicto(cuidador: Cuidador) -> bool:
     return cuidador.propuestas.filter(estado=Estado.CONFLICTO).exists()
 
 

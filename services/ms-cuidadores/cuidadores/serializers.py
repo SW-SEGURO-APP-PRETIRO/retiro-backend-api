@@ -1,8 +1,9 @@
 from rest_framework import serializers
 
 from cuidadores.autorizaciones import esta_vigente
+from cuidadores.bloqueos import esta_bloqueada
 from cuidadores.conflictos import correo_registrado
-from cuidadores.models import AutorizacionCuidador, Cuidador, PropuestaFijo
+from cuidadores.models import AutorizacionCuidador, Cuidador, PersonaBloqueada, PropuestaFijo
 from cuidadores.services import descifrar_correo
 
 
@@ -71,18 +72,27 @@ class AutorizacionSerializer(serializers.ModelSerializer):
     vigente = serializers.SerializerMethodField(
         help_text="Aprobada, sin vencer y con la firma correcta. Un temporal vencido sigue en APROBADA."
     )
+    bloqueada = serializers.SerializerMethodField(
+        help_text="La persona tiene un impedimento activo para este estudiante: no puede retirar."
+    )
 
     class Meta:
         model = AutorizacionCuidador
         fields = [
             "id", "estudiante_id", "cuidador", "estado", "vigente", "fecha_inicio", "fecha_fin",
             "solicitada_por_perfil_id", "solicitada_en", "acceso_emitido_en", "rechazada_en", "motivo_rechazo",
-            "revocada_en",
+            "revocada_en", "bloqueada",
         ]
         read_only_fields = fields
 
     def get_vigente(self, autorizacion) -> bool:
         return esta_vigente(autorizacion)
+
+    def get_bloqueada(self, autorizacion) -> bool:
+        # El listado lo trae anotado; tras aprobar, rechazar o revocar se consulta.
+        if hasattr(autorizacion, "bloqueada"):
+            return autorizacion.bloqueada
+        return esta_bloqueada(autorizacion.institucion_id, autorizacion.estudiante_id, autorizacion.cuidador.cedula)
 
     def to_representation(self, autorizacion):
         datos = super().to_representation(autorizacion)
@@ -179,3 +189,36 @@ class ConflictoResueltoSerializer(serializers.ModelSerializer):
         model = PropuestaFijo
         fields = ["id", "estado", "resuelta_en"]
         read_only_fields = fields
+
+
+class BloqueoSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PersonaBloqueada
+        fields = ["id", "estudiante_id", "cedula", "motivo", "activa", "registrada_por_id", "registrada_en"]
+        read_only_fields = ["id", "activa", "registrada_por_id", "registrada_en"]
+        extra_kwargs = {"estudiante_id": {"min_value": 1, "max_value": 2**63 - 1}}
+
+
+class FiltrosBloqueoSerializer(serializers.Serializer):
+    estudiante_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1, required=False)
+    cedula = serializers.CharField(max_length=10, required=False)
+    activa = serializers.BooleanField(required=False, allow_null=True, default=None)
+
+
+class VerificacionSerializer(serializers.Serializer):
+    autorizacion_id = serializers.IntegerField()
+    institucion_id = serializers.IntegerField()
+    estudiante_id = serializers.IntegerField()
+    cuidador_id = serializers.IntegerField()
+    tipo = serializers.ChoiceField(choices=Cuidador.Tipo.choices)
+    es_titular = serializers.BooleanField()
+    perfil_id = serializers.IntegerField(allow_null=True)
+    estado = serializers.ChoiceField(choices=AutorizacionCuidador.Estado.choices)
+    fecha_inicio = serializers.DateField(allow_null=True)
+    fecha_fin = serializers.DateField(allow_null=True)
+    puede_retirar = serializers.BooleanField(help_text="Solo es verdadero si motivo es VIGENTE.")
+    motivo = serializers.ChoiceField(choices=["VIGENTE", "NO_VIGENTE", "FIRMA_INVALIDA", "PERSONA_BLOQUEADA"])
+
+
+class ConsultaVerificacionSerializer(serializers.Serializer):
+    institucion_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1)
