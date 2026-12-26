@@ -120,6 +120,19 @@ def crear_y_emitir_notificacion(
     return creadas
 
 
+_TEXTOS_PUSH_GENERICOS = {
+    "retiro.confirmado": ("Retiro Escolar Seguro", "Retiro registrado"),
+}
+_TEXTO_PUSH_POR_DEFECTO = ("Retiro Escolar Seguro", "Tienes una notificación nueva.")
+
+
+def _texto_push(tipo: str) -> tuple[str, str]:
+    """El push de la pantalla bloqueada NUNCA lleva nombre del menor, quién lo
+    retiró ni la hora (FDP_ETC.2, BE-4.3) -- a diferencia de `Notificacion.mensaje`,
+    que sí guarda ese detalle para quien abre la app."""
+    return _TEXTOS_PUSH_GENERICOS.get(tipo, _TEXTO_PUSH_POR_DEFECTO)
+
+
 def _enviar_push_fcm(creadas: list[Notificacion]) -> None:
     """Además del WebSocket, intenta un push de FCM a los dispositivos registrados
     de cada destinatario (HU-25, ver documento de arquitectura: "push FCM" si no
@@ -141,10 +154,11 @@ def _enviar_push_fcm(creadas: list[Notificacion]) -> None:
 
     def _enviar_a(dispositivo: DispositivoFCM) -> None:
         notificacion = por_destinatario[dispositivo.usuario_id]
+        titulo_push, cuerpo_push = _texto_push(notificacion.tipo)
         enviar_push(
             dispositivo.token,
-            notificacion.titulo,
-            notificacion.mensaje,
+            titulo_push,
+            cuerpo_push,
             data={
                 "tipo": notificacion.tipo,
                 "referencia": notificacion.referencia,

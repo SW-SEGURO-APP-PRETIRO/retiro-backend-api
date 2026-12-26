@@ -59,8 +59,49 @@ def test_crear_notificacion_con_dispositivo_registrado_llama_a_enviar_push(monke
     assert len(llamadas) == 1
     token, titulo, cuerpo, data = llamadas[0]
     assert token == "token-a"
-    assert titulo == "Retiro confirmado"
     assert data["tipo"] == "retiro.confirmado"
+    # BE-4.3: el push de la pantalla bloqueada dice "Retiro registrado", genérico.
+    assert cuerpo == "Retiro registrado"
+
+
+def test_push_nunca_lleva_nombre_del_menor_ni_quien_lo_retiro(monkeypatch):
+    """BE-4.3/FDP_ETC.2: aunque el mensaje "rico" (para dentro de la app) traiga
+    nombre del hijo, quién lo retiró y la hora, el push a la pantalla bloqueada
+    nunca debe llevar ese texto."""
+    registrar_dispositivo_fcm(1, "token-a")
+    llamadas = []
+    monkeypatch.setattr("core.fcm.enviar_push", lambda token, titulo, cuerpo, data=None: llamadas.append((titulo, cuerpo)))
+
+    creadas = crear_y_emitir_notificacion(
+        destinatario_ids=1,
+        institucion_id=0,
+        tipo="retiro.confirmado",
+        titulo="Retiro confirmado",
+        mensaje="Tu hijo Juan Pérez fue retirado por María Pérez a las 14:05.",
+    )
+
+    # El mensaje rico SÍ queda guardado para verlo dentro de la app.
+    assert "Juan Pérez" in creadas[0].mensaje
+
+    # Pero nunca llega al push.
+    titulo_push, cuerpo_push = llamadas[0]
+    assert "Juan Pérez" not in titulo_push
+    assert "Juan Pérez" not in cuerpo_push
+    assert "María Pérez" not in cuerpo_push
+    assert "14:05" not in cuerpo_push
+
+
+def test_push_de_un_tipo_desconocido_usa_un_texto_generico_por_defecto(monkeypatch):
+    registrar_dispositivo_fcm(1, "token-a")
+    llamadas = []
+    monkeypatch.setattr("core.fcm.enviar_push", lambda token, titulo, cuerpo, data=None: llamadas.append((titulo, cuerpo)))
+
+    crear_y_emitir_notificacion(
+        destinatario_ids=1, institucion_id=0, tipo="cuidador.solicitado", titulo="Nuevo cuidador", mensaje="Pedro Gómez te agregó como cuidador.",
+    )
+
+    titulo_push, cuerpo_push = llamadas[0]
+    assert "Pedro Gómez" not in cuerpo_push
 
 
 def test_sin_fcm_credentials_path_no_rompe_la_notificacion():
