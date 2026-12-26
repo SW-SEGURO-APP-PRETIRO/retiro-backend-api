@@ -4,8 +4,13 @@ Recalcula el hash de cada evento y lo compara contra el guardado; si no coincide
 o si el hash_anterior no coincide con el hash_propio del evento previo, la cadena
 está rota (alguien alteró un registro, probablemente sin pasar por Django).
 """
-from core.management.commands.consumir_auditoria import _calcular_hash
+import logging
+
+from core.management.commands.consumir_auditoria import COLA_ALERTAS, _calcular_hash
 from core.models import HASH_INICIAL, EventoAuditoria
+from shared.event_bus import publicar
+
+logger = logging.getLogger(__name__)
 
 
 def verificar_cadena(institucion_id: int) -> tuple[bool, str | None]:
@@ -22,7 +27,10 @@ def verificar_cadena(institucion_id: int) -> tuple[bool, str | None]:
             evento.secuencia,
             evento.fecha,
             evento.actor_id,
+            evento.categoria,
             evento.tipo,
+            evento.resultado,
+            evento.ip_origen,
             evento.detalle,
             evento.hash_anterior,
         )
@@ -32,3 +40,23 @@ def verificar_cadena(institucion_id: int) -> tuple[bool, str | None]:
         hash_previo_esperado = evento.hash_propio
 
     return True, None
+
+
+def verificar_cadena_y_alertar(institucion_id: int) -> tuple[bool, str | None]:
+    """Como verificar_cadena, pero si la cadena no verifica publica una alerta
+    (consumida luego por ms-notificaciones) para que el equipo de seguridad
+    reaccione a una posible alteración de la bitácora."""
+    valida, motivo = verificar_cadena(institucion_id)
+    if not valida:
+        try:
+            publicar(
+                COLA_ALERTAS,
+                {
+                    "institucion_id": institucion_id,
+                    "actor_id": None,
+                    "motivo": f"Integridad de la bitácora comprometida: {motivo}",
+                },
+            )
+        except Exception:  # noqa: BLE001 - la verificación ya detectó el problema; solo falla el aviso
+            logger.exception("No se pudo publicar la alerta de integridad de la bitácora")
+    return valida, motivo

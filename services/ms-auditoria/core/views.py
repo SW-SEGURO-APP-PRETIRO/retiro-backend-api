@@ -5,9 +5,11 @@ from rest_framework.generics import ListAPIView
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from core.models import EventoAuditoria
 from core.serializers import EventoAuditoriaSerializer
+from core.verificacion import verificar_cadena_y_alertar
 from shared.jwt_auth import RolePermission
 
 
@@ -42,3 +44,23 @@ class AuditoriaListView(ListAPIView):
         if usuario.rol == "ADMIN_ESCOLAR":
             qs = qs.filter(institucion_id=usuario.institucion_id)
         return qs
+
+
+class VerificarCadenaView(APIView):
+    """GET /api/v1/auditoria/verificar/?institucion_id=4 — recalcula la cadena de hash
+    de esa institución (BE-4.1). Si está rota, además de reportarlo aquí, publica una
+    alerta de actividad sospechosa (ver core/verificacion.py)."""
+
+    permission_classes = [IsAuthenticated, RolePermission("ADMIN_SISTEMA")]
+
+    def get(self, request):
+        crudo = request.query_params.get("institucion_id")
+        if crudo is None:
+            return Response({"detalle": "institucion_id es requerido."}, status=400)
+        try:
+            institucion_id = int(crudo)
+        except ValueError:
+            return Response({"detalle": "institucion_id debe ser un entero."}, status=400)
+
+        valida, motivo = verificar_cadena_y_alertar(institucion_id)
+        return Response({"institucion_id": institucion_id, "valida": valida, "motivo": motivo})

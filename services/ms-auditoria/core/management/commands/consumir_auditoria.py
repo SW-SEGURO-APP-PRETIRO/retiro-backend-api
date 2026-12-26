@@ -36,11 +36,18 @@ UMBRAL_FALLOS_SOSPECHOSOS = 3
 VENTANA_SOSPECHOSA = timedelta(minutes=5)
 
 
-def _calcular_hash(institucion_id, secuencia, fecha, actor_id, tipo, detalle_json, hash_anterior) -> str:
+def _calcular_hash(
+    institucion_id, secuencia, fecha, actor_id, categoria, tipo, resultado, ip_origen, detalle_json, hash_anterior
+) -> str:
     # Se usa (institucion_id, secuencia) en vez del id autogenerado: así el hash se
     # calcula ANTES de guardar, y el modelo nunca necesita un update() posterior
     # (el manager de EventoAuditoria bloquea update()/bulk_update() a propósito).
-    base = f"{institucion_id}{secuencia}{fecha.isoformat()}{actor_id}{tipo}{detalle_json}{hash_anterior}"
+    # Preimagen según BE-4.1: institucion_id, secuencia, fecha, actor, categoría,
+    # tipo, resultado, IP, detalle y hash_anterior (en ese orden).
+    base = (
+        f"{institucion_id}{secuencia}{fecha.isoformat()}{actor_id}{categoria}{tipo}"
+        f"{resultado}{ip_origen}{detalle_json}{hash_anterior}"
+    )
     return hashlib.sha256(base.encode("utf-8")).hexdigest()
 
 
@@ -101,19 +108,30 @@ def _registrar(mensaje: dict) -> None:
         detalle_json = json.dumps(mensaje.get("detalle", {}))
         actor_id = mensaje.get("actor_id")
         tipo = mensaje["tipo"]
+        categoria = mensaje.get("categoria", EventoAuditoria.Categoria.OPERATIVA)
         resultado = mensaje.get("resultado", EventoAuditoria.Resultado.EXITO)
+        ip_origen = mensaje.get("ip_origen")
 
         hash_propio = _calcular_hash(
-            institucion_id, siguiente_secuencia, fecha, actor_id, tipo, detalle_json, hash_anterior
+            institucion_id,
+            siguiente_secuencia,
+            fecha,
+            actor_id,
+            categoria,
+            tipo,
+            resultado,
+            ip_origen,
+            detalle_json,
+            hash_anterior,
         )
 
         EventoAuditoria.objects.create(
             institucion_id=institucion_id,
             secuencia=siguiente_secuencia,
-            categoria=mensaje.get("categoria", EventoAuditoria.Categoria.OPERATIVA),
+            categoria=categoria,
             tipo=tipo,
             actor_id=actor_id,
-            ip_origen=mensaje.get("ip_origen"),
+            ip_origen=ip_origen,
             resultado=resultado,
             detalle=detalle_json,
             fecha=fecha,
