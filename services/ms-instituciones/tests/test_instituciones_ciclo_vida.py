@@ -682,11 +682,13 @@ def test_crud_cursos_y_puertas_con_aislamiento_multitenant():
 
 
 def test_rechaza_jti_revocado_refresh_token_y_rol_fuera_de_lista(fake_redis):
+    from shared.jwt_auth import clave_jti_revocado
+
     client = APIClient()
 
     # Token revocado en Redis -> 401
     jti = _auth(client, rol="ADMIN_SISTEMA")
-    fake_redis.sadd("jti_revocados", jti)
+    fake_redis.set(clave_jti_revocado(jti), "1")
     assert client.get("/api/v1/instituciones/").status_code == 401
 
     # Refresh token enviado como Bearer -> 401
@@ -1116,4 +1118,85 @@ def test_http_provisionador_reutiliza_instancia_y_env_example_alineado(monkeypat
     assert "guest:guest" not in content
     assert "redis://redis:" not in content
     assert "DB_TRUST_SERVER_CERTIFICATE=false" in content
+
+
+@pytest.mark.parametrize(
+    "valor",
+    ["179000000000²", "²²²²²²²²²²²²²", "179001234500¹", "١٧٩٠٠١٢٣٤٥٠٠١", "", None, 1790012345001],
+)
+def test_validador_ruc_rechaza_digitos_no_ascii_y_valores_invalidos(valor):
+    from django.core.exceptions import ValidationError
+
+    from instituciones.validadores import es_ruc_ec, validar_ruc_ec
+
+    assert es_ruc_ec(valor) is False
+    with pytest.raises(ValidationError) as exc_info:
+        validar_ruc_ec(valor)
+    assert exc_info.value.code == "ruc_invalido"
+
+
+@pytest.mark.parametrize(
+    "valor",
+    ["170000000²", "²²²²²²²²²²", "171003406¹", "١٧١٠٠٣٤٠٦٥", "", None, 1710034065],
+)
+def test_validador_cedula_rechaza_digitos_no_ascii_y_valores_invalidos(valor):
+    from django.core.exceptions import ValidationError
+
+    from instituciones.validadores import es_cedula_ec, validar_cedula_ec
+
+    assert es_cedula_ec(valor) is False
+    with pytest.raises(ValidationError) as exc_info:
+        validar_cedula_ec(valor)
+    assert exc_info.value.code == "cedula_invalida"
+
+
+def test_validadores_instituciones_aceptan_ruc_y_cedula_validos():
+    from instituciones.validadores import es_cedula_ec, es_ruc_ec, validar_cedula_ec, validar_ruc_ec
+
+    assert es_ruc_ec("1790012345001") is True
+    validar_ruc_ec("1790012345001")
+    assert es_cedula_ec("1710034065") is True
+    validar_cedula_ec("1710034065")
+
+
+def test_api_rechaza_con_400_ruc_y_cedula_con_digitos_no_ascii():
+    client = APIClient()
+
+    # POST postulación con RUC «179000000000²» -> 400 (issue #65), nunca 500.
+    resp_ruc = client.post(
+        "/api/v1/instituciones/",
+        _payload_postulacion(ruc="179000000000²"),
+        format="json",
+    )
+    assert resp_ruc.status_code == 400
+    assert "ruc" in resp_ruc.json()
+
+    # POST postulación con cédula «170000000²» -> 400 (issue #65), nunca 500.
+    resp_ced = client.post(
+        "/api/v1/instituciones/",
+        _payload_postulacion(admin_escolar={"cedula": "170000000²"}),
+        format="json",
+    )
+    assert resp_ced.status_code == 400
+    assert "cedula" in resp_ced.json()["admin_escolar"]
+
+    # PATCH mi-institucion con RUC «179000000000²» -> 400, nunca 500.
+    inst = Institucion.objects.create(
+        nombre="Colegio Prueba ASCII",
+        ruc="1790012345001",
+        direccion="Av. Patria 100",
+        telefono="022000111",
+        correo="ascii@colegio.ec",
+        responsable="Ana Torres",
+        estado=Institucion.Estado.ACTIVA,
+    )
+    _auth(client, sub="20", rol="ADMIN_ESCOLAR", institucion_id=inst.pk)
+    resp_patch = client.patch(
+        "/api/v1/instituciones/mi-institucion/",
+        {"ruc": "179000000000²"},
+        format="json",
+    )
+    assert resp_patch.status_code == 400
+    assert "ruc" in resp_patch.json()
+
 

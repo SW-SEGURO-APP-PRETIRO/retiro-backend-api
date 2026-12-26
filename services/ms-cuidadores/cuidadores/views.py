@@ -10,19 +10,23 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from cuidadores import autorizaciones, bloqueos, puertos
+from cuidadores import autorizaciones, bloqueos, conflictos, puertos, services
 from cuidadores.authentication import TokenServicioInterno
-from cuidadores.models import AutorizacionCuidador, PersonaBloqueada
+from cuidadores.models import AutorizacionCuidador, PersonaBloqueada, PropuestaFijo
 from cuidadores.serializers import (
     AutorizacionDetalleSerializer,
     AutorizacionSerializer,
     BloqueoSerializer,
+    ConflictoDetalleSerializer,
+    ConflictoResueltoSerializer,
+    ConflictoSerializer,
     ConsultaVerificacionSerializer,
     DetalleErrorSerializer,
     FiltrosBloqueoSerializer,
     FiltrosSerializer,
     HealthSerializer,
     RechazoSerializer,
+    ResolverConflictoSerializer,
     SolicitudFijoSerializer,
     TemporalSerializer,
     TitularSerializer,
@@ -85,7 +89,10 @@ class AutorizacionListView(GenericAPIView):
         filtros = FiltrosSerializer(data=request.query_params)
         filtros.is_valid(raise_exception=True)
         consulta = autorizaciones.visibles(request.user).filter(**filtros.validated_data).order_by("-pk")
-        return self.get_paginated_response(AutorizacionSerializer(self.paginate_queryset(consulta), many=True).data)
+        datos = AutorizacionSerializer(
+            self.paginate_queryset(consulta), many=True, context={"actor": request.user}
+        ).data
+        return self.get_paginated_response(datos)
 
 
 class SolicitudFijoView(APIView):
@@ -97,8 +104,7 @@ class SolicitudFijoView(APIView):
         summary="Solicitar la autorización de un cuidador fijo",
         description=(
             "Solo `PADRE`, con `step_up: true`, representante vigente del estudiante según ms-estudiantes. "
-            "Queda `PENDIENTE` y no ocupa cupo. Si otro padre ya registró a esa persona, se reutiliza sin "
-            "cambiar sus datos, su foto ni su correo."
+            "Queda `PENDIENTE` y no ocupa cupo. Los datos los revisa el colegio."
         ),
         request={"multipart/form-data": SolicitudFijoSerializer},
         responses={
@@ -124,7 +130,7 @@ class SolicitudFijoView(APIView):
             almacen=puertos.almacen(),
             **datos,
         )
-        return _responder(autorizacion, status.HTTP_201_CREATED)
+        return _responder(request, autorizacion, status.HTTP_201_CREATED)
 
 
 class TemporalView(APIView):
@@ -161,7 +167,7 @@ class TemporalView(APIView):
             almacen=puertos.almacen(),
             **datos,
         )
-        return _responder(autorizacion, status.HTTP_201_CREATED)
+        return _responder(request, autorizacion, status.HTTP_201_CREATED)
 
 
 class AutorizacionDetailView(APIView):
@@ -177,7 +183,7 @@ class AutorizacionDetailView(APIView):
         },
     )
     def get(self, request, pk: int):
-        return _responder(autorizaciones.obtener(request.user, pk))
+        return _responder(request, autorizaciones.obtener(request.user, pk))
 
 
 class AutorizacionAprobarView(APIView):
@@ -198,13 +204,14 @@ class AutorizacionAprobarView(APIView):
             404: NO_ENCONTRADA,
             409: OpenApiResponse(
                 DetalleErrorSerializer,
-                "Ya fue resuelta, no hay cupo, la persona está bloqueada o la firma no es válida.",
+                "Ya fue resuelta, no hay cupo, la persona está bloqueada, sus datos están en conflicto o la firma no "
+                "es válida.",
             ),
             503: OpenApiResponse(DetalleErrorSerializer, "Quedó aprobada, pero no se pudo crear la cuenta del fijo."),
         },
     )
     def post(self, request, pk: int):
-        return _responder(autorizaciones.aprobar(request.user, pk, cuentas=puertos.cuentas()))
+        return _responder(request, autorizaciones.aprobar(request.user, pk, cuentas=puertos.cuentas()))
 
 
 class AutorizacionRechazarView(APIView):
@@ -227,7 +234,7 @@ class AutorizacionRechazarView(APIView):
         datos = RechazoSerializer(data=request.data)
         datos.is_valid(raise_exception=True)
         return _responder(
-            autorizaciones.rechazar(request.user, pk, motivo=datos.validated_data["motivo_rechazo"])
+            request, autorizaciones.rechazar(request.user, pk, motivo=datos.validated_data["motivo_rechazo"])
         )
 
 
@@ -256,7 +263,7 @@ class AutorizacionRevocarView(APIView):
         },
     )
     def post(self, request, pk: int):
-        return _responder(autorizaciones.revocar(request.user, pk, vinculos=puertos.vinculos(request.auth)))
+        return _responder(request, autorizaciones.revocar(request.user, pk, vinculos=puertos.vinculos(request.auth)))
 
 
 class TitularInternoView(APIView):
@@ -282,7 +289,7 @@ class TitularInternoView(APIView):
     def post(self, request):
         datos = TitularSerializer(data=request.data)
         datos.is_valid(raise_exception=True)
-        return _responder(autorizaciones.autorizar_titular(**datos.validated_data))
+        return _responder(request, autorizaciones.autorizar_titular(**datos.validated_data))
 
 
 class VerificacionInternaView(APIView):
@@ -393,5 +400,68 @@ class BloqueoLevantarView(APIView):
         return Response(BloqueoSerializer(bloqueo).data)
 
 
-def _responder(autorizacion: AutorizacionCuidador, codigo: int = status.HTTP_200_OK) -> Response:
-    return Response(AutorizacionDetalleSerializer(autorizacion).data, status=codigo)
+CONFLICTO_NO_ENCONTRADO = OpenApiResponse(
+    DetalleErrorSerializer, "No hay un conflicto abierto con ese id en el plantel."
+)
+RUTAS_CONFLICTO = {401: NO_AUTENTICADO, 403: SIN_STEP_UP}
+
+
+class ConflictoListView(GenericAPIView):
+    serializer_class = ConflictoSerializer
+    pagination_class = PaginacionAutorizaciones
+    queryset = PropuestaFijo.objects.none()
+
+    @extend_schema(
+        operation_id="listar_conflictos",
+        tags=["Conflictos"],
+        summary="Listar los fijos registrados con datos distintos, del más reciente al más antiguo",
+        description="Solo `ADMIN_ESCOLAR`. Un padre pudo registrar la cédula de otra persona con un correo propio.",
+        responses={200: ConflictoSerializer(many=True), **RUTAS_CONFLICTO},
+    )
+    def get(self, request):
+        consulta = conflictos.visibles(request.user).order_by("-pk")
+        return self.get_paginated_response(ConflictoSerializer(self.paginate_queryset(consulta), many=True).data)
+
+
+class ConflictoDetailView(APIView):
+    @extend_schema(
+        operation_id="ver_conflicto",
+        tags=["Conflictos"],
+        summary="Ver un conflicto, con los dos correos",
+        responses={200: ConflictoDetalleSerializer, 404: CONFLICTO_NO_ENCONTRADO, **RUTAS_CONFLICTO},
+    )
+    def get(self, request, pk: int):
+        return Response(ConflictoDetalleSerializer(conflictos.obtener(request.user, pk)).data)
+
+
+class ConflictoResolverView(APIView):
+    @extend_schema(
+        operation_id="resolver_conflicto",
+        tags=["Conflictos"],
+        summary="Decidir qué datos del fijo son los correctos",
+        description=(
+            "Solo `ADMIN_ESCOLAR`, con `step_up: true`, después de verificar la identidad y el correo con la "
+            "persona. No use un contacto que solo aparezca en las solicitudes en duda. Al aceptar, los datos "
+            "propuestos reemplazan a los registrados y las solicitudes que usaban los anteriores no se "
+            "pueden aprobar. Queda en auditoría."
+        ),
+        request=ResolverConflictoSerializer,
+        responses={
+            200: ConflictoResueltoSerializer,
+            400: DATOS_INVALIDOS,
+            404: CONFLICTO_NO_ENCONTRADO,
+            409: OpenApiResponse(DetalleErrorSerializer, "El fijo ya tiene cuenta y no se pueden aceptar otros datos."),
+            **RUTAS_CONFLICTO,
+        },
+    )
+    def post(self, request, pk: int):
+        datos = ResolverConflictoSerializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        propuesta = services.resolver_conflicto(
+            request.user, pk, almacen=puertos.almacen(), ip_origen=ip_cliente(request), **datos.validated_data
+        )
+        return Response(ConflictoResueltoSerializer(propuesta).data)
+
+
+def _responder(request, autorizacion: AutorizacionCuidador, codigo: int = status.HTTP_200_OK) -> Response:
+    return Response(AutorizacionDetalleSerializer(autorizacion, context={"actor": request.user}).data, status=codigo)

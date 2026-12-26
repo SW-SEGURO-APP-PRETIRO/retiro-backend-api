@@ -107,7 +107,8 @@ def _es_contrasena_comun(clave_norm: str) -> bool:
 
 def es_ruc_ec(valor: str) -> bool:
     """Valida la estructura del RUC ecuatoriano (13 dígitos, provincia y establecimiento)."""
-    if not valor or not (valor.isdigit() and len(valor) == 13):
+    # isascii: isdigit() también acepta dígitos como "²", que int() no convierte.
+    if not (isinstance(valor, str) and valor.isascii() and valor.isdigit() and len(valor) == 13):
         return False
     provincia = int(valor[:2])
     if not (1 <= provincia <= 24 or provincia == 30):
@@ -119,7 +120,8 @@ def es_ruc_ec(valor: str) -> bool:
 
 def es_cedula_ec(valor: str) -> bool:
     """Valida una cédula ecuatoriana de 10 dígitos mediante algoritmo módulo 10."""
-    if not valor or not (valor.isdigit() and len(valor) == 10):
+    # isascii: isdigit() también acepta dígitos como "²", que int() no convierte.
+    if not (isinstance(valor, str) and valor.isascii() and valor.isdigit() and len(valor) == 10):
         return False
     provincia = int(valor[:2])
     if not (1 <= provincia <= 24 or provincia == 30):
@@ -135,7 +137,7 @@ def es_cedula_ec(valor: str) -> bool:
 
 
 def validar_ruc_ec(valor: str) -> None:
-    if not es_ruc_ec(valor or ""):
+    if not es_ruc_ec(valor):
         raise ValidationError(
             "RUC inválido: deben ser 13 dígitos, iniciar con código de provincia válido (01-24 o 30) "
             "y finalizar con un número de establecimiento distinto de 000.",
@@ -144,7 +146,7 @@ def validar_ruc_ec(valor: str) -> None:
 
 
 def validar_cedula_ec(valor: str) -> None:
-    if not es_cedula_ec(valor or ""):
+    if not es_cedula_ec(valor):
         raise ValidationError("Cédula ecuatoriana inválida.", code="cedula_invalida")
 
 

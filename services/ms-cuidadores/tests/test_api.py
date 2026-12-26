@@ -5,13 +5,14 @@ from datetime import timedelta
 
 import jwt
 import pytest
+from cryptography.fernet import Fernet
 from django.conf import settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from cuidadores import autorizaciones, puertos
 from cuidadores.autorizaciones import _crear, autorizar_titular
-from cuidadores.models import AutorizacionCuidador, Cuidador
+from cuidadores.models import AutorizacionCuidador, Cuidador, PropuestaFijo
 from shared import jwt_auth
 from shared.jwt_plazos import VIDA_ACCESS_SEGUNDOS, VIDA_STEP_UP_SEGUNDOS
 from tests.conftest import OTRO_PLANTEL, PLANTEL, AlmacenEnMemoria, cedula, imagen
@@ -69,6 +70,11 @@ def fila(numero=1, estado="APROBADA", tipo="FIJO", por=PADRE, estudiante_id=5, i
         institucion_id=institucion_id, tipo=tipo, perfil_id=perfil, cedula=cedula(numero),
         nombres="Rosa", apellidos="Mena", foto_documento_key="clave-secreta",
     )
+    if tipo == "FIJO":
+        PropuestaFijo.objects.create(
+            cuidador=cuidador, solicitada_por_perfil_id=por, nombres="Rosa", apellidos="Mena", estado="VALIDA",
+            correo_huella="x", correo_cifrado="" if perfil else Fernet(settings.FERNET_KEY).encrypt(b"rosa@example.com").decode(),
+        )
     return _crear(cuidador, estudiante_id, por, estado, **rango)
 
 
@@ -337,7 +343,8 @@ def test_el_padre_solicita_un_fijo_y_el_colegio_lo_aprueba(vinculados, almacen, 
     assert respuesta.status_code == 201, respuesta.json()
     cuerpo = respuesta.json()
     assert (cuerpo["estado"], cuerpo["vigente"], cuerpo["cuidador"]["tipo"]) == ("PENDIENTE", False, "FIJO")
-    assert "correo" not in str(cuerpo) and "rosa@example.com" not in str(cuerpo)
+    assert "rosa@example.com" not in str(cuerpo)
+    assert cuerpo["correo_registrado"] is None and cuerpo["datos_en_conflicto"] is None
     assert len(almacen.objetos) == 1 and len(vinculados) == 1  # con el JWT del padre
 
     monkeypatch.setattr(puertos, "cuentas", lambda: Cuentas())

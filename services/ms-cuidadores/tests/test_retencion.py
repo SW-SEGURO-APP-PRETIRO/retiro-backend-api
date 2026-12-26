@@ -7,7 +7,7 @@ from django.utils import timezone
 from cuidadores import autorizaciones as a
 from cuidadores import puertos, retencion
 from cuidadores.firma import firma_valida
-from cuidadores.models import AutorizacionCuidador, CorreoPendiente, Cuidador
+from cuidadores.models import AutorizacionCuidador, Cuidador, PropuestaFijo
 from tests.conftest import VINCULOS, actor, cedula, subida
 from tests.test_autorizaciones import ADMIN, PADRE, Vinculos6, aprobar, titular
 
@@ -40,13 +40,14 @@ def test_se_borra_al_revocar_o_rechazar_todas(solicitar, temporal, almacen):
     rechazada = a.rechazar(ADMIN, solicitar(1).pk)
     revocada = temporal(2)
     a.revocar(PADRE, revocada.pk, vinculos=VINCULOS)
-    assert CorreoPendiente.objects.filter(cuidador=rechazada.cuidador_id).exists()
+    assert PropuestaFijo.objects.exclude(correo_cifrado="").exists()
     resultado = aplicar(almacen)
     assert resultado.fotos_borradas == 2
     assert not almacen.objetos
     assert foto(rechazada.cuidador_id) == foto(revocada.cuidador_id) == ""
     # El correo del fijo que nunca recibió cuenta también se borra.
-    assert not CorreoPendiente.objects.exists()
+    assert not PropuestaFijo.objects.exclude(correo_cifrado="").exists()
+    assert PropuestaFijo.objects.get().correo_huella
 
 
 def test_el_temporal_vencido_se_completa_y_pierde_la_foto(temporal, almacen, monkeypatch):
@@ -150,3 +151,34 @@ def test_comando(solicitar, almacen, monkeypatch, capsys):
     monkeypatch.setattr(puertos, "almacen", lambda: almacen)
     call_command("aplicar_retencion")
     assert "Fotos borradas: 1" in capsys.readouterr().out
+
+
+def test_borra_las_fotos_y_correos_de_un_conflicto_y_conserva_la_huella(solicitar, almacen):
+    from cuidadores.services import registrar_fijo
+
+    primera = solicitar(1)
+    otro = actor(perfil_id=20)
+    datos = {"cedula": cedula(1), "nombres": "Rosa", "apellidos": "Mena", "almacen": almacen}
+    registrar_fijo(otro, **datos, correo="falso@example.com", foto=subida())
+    assert aplicar(almacen).fotos_borradas == 0 and len(almacen.objetos) == 2
+    a.rechazar(ADMIN, primera.pk)
+    assert aplicar(almacen).fotos_borradas == 1
+    assert not almacen.objetos
+    assert not PropuestaFijo.objects.exclude(correo_cifrado="", foto_documento_key="").exists()
+    assert sorted(PropuestaFijo.objects.values_list("estado", flat=True)) == ["DESCARTADA", "VALIDA"]
+    assert aplicar(almacen).fotos_borradas == 0
+    # Vuelve a intentarlo con el correo falso: se detecta aunque el verdadero ya se borró.
+    registrar_fijo(otro, **datos, correo="falso@example.com", foto=subida())
+    assert PropuestaFijo.objects.filter(estado="CONFLICTO").count() == 1
+
+
+def test_un_conflicto_sin_foto_registrada_no_se_delata(solicitar, almacen):
+    """Tras la retención la foto registrada está vacía; pedir reenviarla revelaría el conflicto."""
+    a.rechazar(ADMIN, solicitar(1).pk)
+    aplicar(almacen)
+    otra = a.solicitar_fijo(
+        PADRE, estudiante_id=6, cedula=cedula(1), nombres="Rosa", apellidos="Mena",
+        correo="falso@example.com", foto=subida(), almacen=almacen, vinculos=Vinculos6(),
+    )
+    assert otra.estado == "PENDIENTE"
+    assert PropuestaFijo.objects.get(estado="CONFLICTO").foto_documento_key in almacen.objetos

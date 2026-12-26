@@ -12,15 +12,15 @@ from cuidadores.autorizaciones import (
 )
 from cuidadores.bloqueos import BloqueoDuplicado, BloqueoInactivo, BloqueoNoEncontrado
 from cuidadores.puertos import ServicioNoDisponible
-from cuidadores.services import PermisoDenegado
+from cuidadores.services import ConflictoDatos, PermisoDenegado, PropuestaNoEncontrada
 
 
 def manejar_error(exc, context):
     if isinstance(exc, PermisoDenegado):
         exc = exceptions.PermissionDenied(str(exc))
-    elif isinstance(exc, (AutorizacionNoEncontrada, BloqueoNoEncontrado)):
+    elif isinstance(exc, (AutorizacionNoEncontrada, BloqueoNoEncontrado, PropuestaNoEncontrada)):
         exc = exceptions.NotFound(str(exc))
-    elif isinstance(exc, (ConflictoAutorizacion, FirmaInvalida, BloqueoDuplicado, BloqueoInactivo)):
+    elif isinstance(exc, (ConflictoAutorizacion, ConflictoDatos, FirmaInvalida, BloqueoDuplicado, BloqueoInactivo)):
         return Response({"detalle": str(exc)}, status=status.HTTP_409_CONFLICT)
     elif isinstance(exc, (ServicioNoDisponible, CuentaPendiente)):
         return Response({"detalle": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)

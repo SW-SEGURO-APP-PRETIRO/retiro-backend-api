@@ -11,19 +11,21 @@ from typing import Protocol
 
 from django.core.exceptions import ValidationError
 from django.db import connection, transaction
-from django.db.models import Q, QuerySet
+from django.db.models import OuterRef, Q, QuerySet, Subquery
 from django.utils import timezone
 
 from cuidadores.bloqueos import bloqueo_activo, esta_bloqueada
 from cuidadores.firma import firma_valida, firmar
-from cuidadores.models import AutorizacionCuidador, Cuidador
+from cuidadores.models import AutorizacionCuidador, Cuidador, PropuestaFijo
 from cuidadores.services import (
     Almacen,
     Cuentas,
     PermisoDenegado,
     activar_fijo,
     asegurar_titular,
+    en_conflicto,
     exigir,
+    exigir_sin_conflicto,
     registrar_fijo,
     registrar_temporal,
 )
@@ -104,7 +106,14 @@ def visibles(actor) -> QuerySet[AutorizacionCuidador]:
         if actor.rol == "ADMIN_ESCOLAR":
             return consulta
         if actor.rol == "PADRE":
-            return consulta.filter(solicitada_por_perfil_id=_perfil(actor))
+            # Ve el nombre que él escribió: el de `Cuidador` puede venir de otro padre.
+            propia = PropuestaFijo.objects.filter(
+                cuidador=OuterRef("cuidador"), solicitada_por_perfil_id=OuterRef("solicitada_por_perfil_id")
+            ).order_by("-pk")
+            return consulta.filter(solicitada_por_perfil_id=_perfil(actor)).annotate(
+                nombres_propuestos=Subquery(propia.values("nombres")[:1]),
+                apellidos_propuestos=Subquery(propia.values("apellidos")[:1]),
+            )
         if actor.rol == "CUIDADOR_FIJO":
             # No ve solicitudes pendientes ni rechazadas: serían de estudiantes que no le confiaron.
             return consulta.filter(
@@ -138,8 +147,8 @@ def solicitar_fijo(
         # Se vuelve a leer bloqueado: si mientras tanto recibió su cuenta, se firma con ese perfil.
         cuidador = Cuidador.objects.select_for_update().get(pk=cuidador.pk)
         _exigir_sin_bloqueo(actor.institucion_id, estudiante_id, cuidador.cedula)
-        if not cuidador.foto_documento_key:
-            # La retención borró la foto entre el registro y este paso: el padre la vuelve a enviar.
+        if not cuidador.foto_documento_key and not en_conflicto(cuidador):
+            # Con un conflicto abierto la foto está en la propuesta. En otro caso, la retención borró la foto entre el registro y este paso: el padre la vuelve a enviar.
             raise ConflictoAutorizacion("La foto del cuidador ya no está disponible. Envíe de nuevo la solicitud.")
         if cuidador.autorizaciones.filter(
             estudiante_id=estudiante_id, estado__in=[Estado.PENDIENTE, Estado.APROBADA]
@@ -204,7 +213,7 @@ def autorizar_titular(
 
 
 def aprobar(actor, autorizacion_id: int, *, cuentas: Cuentas) -> AutorizacionCuidador:
-    """El colegio aprueba a un fijo.
+    """El colegio aprueba a un fijo. Si sus datos están en conflicto, primero debe resolverlo.
 
     Primero aprueba bajo el turno del estudiante, lo que reserva el cupo. Después, ya sin el
     turno, crea la cuenta del fijo si aún no la tiene. Si la cuenta falla, la autorización
@@ -214,8 +223,11 @@ def aprobar(actor, autorizacion_id: int, *, cuentas: Cuentas) -> AutorizacionCui
     with transaction.atomic():
         autorizacion = _tomar(actor, autorizacion_id)
         cuidador = autorizacion.cuidador
-        if not (autorizacion.estado == Estado.APROBADA and _sin_cuenta(cuidador)):
+        reintento = autorizacion.estado == Estado.APROBADA and _sin_cuenta(cuidador)
+        if not reintento:
             _exigir_pendiente(autorizacion)
+        exigir_sin_conflicto(cuidador, autorizacion.solicitada_por_perfil_id)
+        if not reintento:
             _exigir_sin_bloqueo(actor.institucion_id, autorizacion.estudiante_id, cuidador.cedula)
             _exigir_cupo(actor.institucion_id, autorizacion.estudiante_id)
             autorizacion.acceso_emitido_por_id = actor.id
