@@ -19,8 +19,41 @@ from django.conf import settings
 
 logger = logging.getLogger(__name__)
 
+# Las colas del contrato de eventos (BE-4.4). Cada consumidor sigue declarando su
+# propia constante local con el mismo literal (consumir_auditoria.py, autorizaciones.py
+# en ms-cuidadores, eventos.py en ms-instituciones, etc.); estas existen para que el
+# contrato tenga un solo lugar canónico donde leerse.
 COLA_AUDITORIA = "audit.events"
+COLA_NOTIFICACIONES = "notificaciones.eventos"
+COLA_ALERTAS = "alertas.actividad_sospechosa"
+# `membresia.desactivada` y `autorizacion.revocada` viajan por estas dos (acordado en
+# el hilo del #41 entre @EveRocha11, @Claudio-Oumar y @alison2704): una copia por
+# servicio receptor, no la misma cola para ambos.
+COLA_REVOCACIONES_RETIROS = "retiros.revocaciones"  # la consume ms-retiros (BE-3.3)
+COLA_REVOCACIONES_AUTH = "auth.revocaciones"  # la consume ms-auth
+
 VERSION_EVENTO = "1.0"
+MAX_REINTENTOS = 3
+
+# Catálogo mínimo de `tipo` de evento que el ecosistema debe poder emitir/consumir
+# (BE-4.4). No es exhaustivo ni cerrado: un servicio puede emitir otros tipos propios;
+# esta lista es el mínimo que el contrato garantiza entre servicios.
+CATALOGO_EVENTOS_MINIMO = frozenset(
+    {
+        "auth.login",
+        "auth.bloqueo",
+        "auth.totp_invalido",
+        "auth.recuperacion",
+        "institucion.estado",
+        "autorizacion.revocada",
+        "cuenta.bloqueada",
+        "membresia.desactivada",
+        "retiro.confirmado",
+        "pase.emitido",
+        "qr.firma_invalida",
+    }
+)
+
 _CLAVES_SENSIBLES = frozenset(
     {"contrasena", "password", "token", "secret", "totp_secret", "fernet_key"}
 )
@@ -54,7 +87,16 @@ def _conexion() -> pika.BlockingConnection:
     return pika.BlockingConnection(pika.URLParameters(settings.RABBITMQ_URL))
 
 
-def publicar(cola: str, evento: dict) -> None:
+def publicar(cola: str, evento: dict) -> dict:
+    """Publica `evento` en `cola`. Si el dict no trae ya `event_id`/`version` (algunos
+    publicadores arman los suyos propios), se los agrega aquí para que TODO evento
+    publicado por el ecosistema quede versionado e identificado de forma única
+    (BE-4.4), sin obligar a cada publicador a hacerlo a mano. Devuelve el evento tal
+    como se publicó (con esos campos ya puestos), por si el llamador quiere loguearlo.
+    """
+    if "event_id" not in evento:
+        evento = {"event_id": str(uuid.uuid4()), "version": VERSION_EVENTO, **evento}
+
     conexion = _conexion()
     try:
         canal = conexion.channel()
@@ -67,6 +109,7 @@ def publicar(cola: str, evento: dict) -> None:
         )
     finally:
         conexion.close()
+    return evento
 
 
 def publicar_evento_auditoria(
@@ -122,13 +165,49 @@ def publicar_evento_auditoria(
     return event_id
 
 
-def consumir(cola: str, callback) -> None:
+def consumir(cola: str, callback, *, cola_dlq: str | None = None, max_reintentos: int = MAX_REINTENTOS) -> None:
+    """Consume `cola` y llama `callback(evento)` por cada mensaje (BE-4.4).
+
+    Si `callback` lanza una excepción, el evento se reintenta republicándolo en la
+    misma cola con un contador (`_reintentos`) incrementado, hasta `max_reintentos`
+    veces; al agotarlos, se envía a la cola de dead-letter (`<cola>.dlq` por defecto,
+    o `cola_dlq`) en vez de perderse o bloquear el consumidor para siempre.
+    """
+    cola_dlq = cola_dlq or f"{cola}.dlq"
     conexion = _conexion()
     canal = conexion.channel()
     canal.queue_declare(queue=cola, durable=True)
+    canal.queue_declare(queue=cola_dlq, durable=True)
 
     def _envoltorio(ch, method, properties, body):
-        callback(json.loads(body))
+        evento = json.loads(body)
+        try:
+            callback(evento)
+        except Exception:  # noqa: BLE001 - un evento malo no debe tumbar el consumidor
+            reintentos = evento.get("_reintentos", 0) + 1
+            evento["_reintentos"] = reintentos
+            if reintentos > max_reintentos:
+                logger.exception(
+                    "Evento %s agotó %s reintentos en '%s'; se envía a '%s'.",
+                    evento.get("event_id"), max_reintentos, cola, cola_dlq,
+                )
+                ch.basic_publish(
+                    exchange="",
+                    routing_key=cola_dlq,
+                    body=json.dumps(evento),
+                    properties=pika.BasicProperties(delivery_mode=2),
+                )
+            else:
+                logger.warning(
+                    "Reintento %s/%s para el evento %s en '%s'.",
+                    reintentos, max_reintentos, evento.get("event_id"), cola, exc_info=True,
+                )
+                ch.basic_publish(
+                    exchange="",
+                    routing_key=cola,
+                    body=json.dumps(evento),
+                    properties=pika.BasicProperties(delivery_mode=2),
+                )
         ch.basic_ack(delivery_tag=method.delivery_tag)
 
     canal.basic_qos(prefetch_count=1)
