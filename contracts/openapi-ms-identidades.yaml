@@ -1,0 +1,570 @@
+openapi: 3.0.3
+info:
+  title: Retiro Escolar Seguro · ms-identidades
+  version: 0.1.0
+  description: Perfiles civiles y membresías por plantel.
+paths:
+  /api/v1/identidades/membresias/:
+    get:
+      operationId: listar_membresias
+      summary: Listar las membresías del plantel
+      parameters:
+      - in: query
+        name: estado
+        schema:
+          type: string
+          enum:
+          - ACTIVA
+          - INACTIVA
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
+        schema:
+          type: integer
+      - in: query
+        name: rol
+        schema:
+          type: string
+          enum:
+          - ADMIN_ESCOLAR
+          - CUIDADOR_FIJO
+          - GUARDIA
+          - PADRE
+      tags:
+      - Membresías
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMembresiaList'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No es un administrador escolar activo del plantel.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: La página pedida no existe.
+    post:
+      operationId: alta_membresia
+      description: 'Exige `step_up: true`. El plantel sale del token: un `institucion_id`
+        en el cuerpo se ignora. La cuenta ya debe tener perfil y, para PADRE, la foto
+        del documento. La jornada solo se envía para GUARDIA. Todavía no se comprueba
+        que la puerta pertenezca al plantel.'
+      summary: Dar de alta una membresía
+      tags:
+      - Membresías
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AltaMembresia'
+        required: true
+      security:
+      - BearerJWT: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Membresia'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: 'No es un administrador escolar activo del plantel, o falta
+            `step_up: true`.'
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: La cuenta ya tiene ese rol, activo o inactivo.
+  /api/v1/identidades/membresias/{id}/:
+    get:
+      operationId: ver_membresia
+      summary: Ver una membresía del plantel
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Membresías
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Membresia'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No es un administrador escolar activo del plantel.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No existe en el plantel del token.
+  /api/v1/identidades/membresias/{id}/desactivar/:
+    post:
+      operationId: desactivar_membresia
+      description: 'Exige `step_up: true`. Al confirmar la baja publica `membresia.desactivada`
+        en `audit.events`, con la membresía, la cuenta y el rol.'
+      summary: Desactivar una membresía
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Membresías
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Membresia'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: 'No es un administrador escolar activo del plantel, o falta
+            `step_up: true`.'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No existe en el plantel del token.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Ya está inactiva, o es el último administrador escolar activo.
+  /api/v1/identidades/membresias/{id}/reactivar/:
+    post:
+      operationId: reactivar_membresia
+      description: 'Exige `step_up: true`. Conserva la puerta y la jornada que tenía.'
+      summary: Reactivar una membresía
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Membresías
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Membresia'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: 'No es un administrador escolar activo del plantel, o falta
+            `step_up: true`.'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No existe en el plantel del token.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Ya está activa.
+  /api/v1/identidades/mi-perfil/:
+    get:
+      operationId: mi_perfil
+      description: Para cualquier rol. El guardia obtiene aquí su puerta y su jornada.
+      summary: Ver mi perfil y mi membresía
+      tags:
+      - Perfil
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MiPerfil'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: La cuenta no tiene perfil registrado.
+  /health:
+    get:
+      operationId: health_retrieve
+      tags:
+      - Infraestructura
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+          description: ''
+components:
+  schemas:
+    AltaMembresia:
+      type: object
+      properties:
+        usuario_id:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        rol:
+          $ref: '#/components/schemas/RolEnum'
+        puerta_id:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+          nullable: true
+          description: Obligatorio para GUARDIA.
+        hora_inicio:
+          type: string
+          format: time
+          nullable: true
+          description: Obligatorio para GUARDIA.
+        hora_fin:
+          type: string
+          format: time
+          nullable: true
+          description: Obligatorio para GUARDIA. Posterior a hora_inicio.
+        dias_semana:
+          type: array
+          items:
+            type: integer
+            maximum: 7
+            minimum: 1
+          description: Obligatorio para GUARDIA. 1 es lunes y 7 es domingo, sin repetir.
+          maxItems: 7
+      required:
+      - rol
+      - usuario_id
+    DetalleError:
+      type: object
+      properties:
+        detalle:
+          type: string
+      required:
+      - detalle
+    EstadoEnum:
+      enum:
+      - ACTIVA
+      - INACTIVA
+      type: string
+      description: |-
+        * `ACTIVA` - Activa
+        * `INACTIVA` - Inactiva
+    Health:
+      type: object
+      properties:
+        estado:
+          type: string
+        servicio:
+          type: string
+      required:
+      - estado
+      - servicio
+    Jornada:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        institucion_id:
+          type: integer
+          readOnly: true
+        rol:
+          allOf:
+          - $ref: '#/components/schemas/RolEnum'
+          readOnly: true
+        puerta_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        hora_inicio:
+          type: string
+          format: time
+          readOnly: true
+          nullable: true
+        hora_fin:
+          type: string
+          format: time
+          readOnly: true
+          nullable: true
+        dias_semana:
+          type: array
+          items:
+            type: integer
+            maximum: 7
+            minimum: 1
+          readOnly: true
+        estado:
+          allOf:
+          - $ref: '#/components/schemas/EstadoEnum'
+          readOnly: true
+        asignada_en:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - asignada_en
+      - dias_semana
+      - estado
+      - hora_fin
+      - hora_inicio
+      - id
+      - institucion_id
+      - puerta_id
+      - rol
+    Membresia:
+      type: object
+      properties:
+        usuario_id:
+          type: integer
+          readOnly: true
+        nombres:
+          type: string
+          readOnly: true
+          default: ''
+        apellidos:
+          type: string
+          readOnly: true
+          default: ''
+        id:
+          type: integer
+          readOnly: true
+        institucion_id:
+          type: integer
+          readOnly: true
+        rol:
+          allOf:
+          - $ref: '#/components/schemas/RolEnum'
+          readOnly: true
+        puerta_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        hora_inicio:
+          type: string
+          format: time
+          readOnly: true
+          nullable: true
+        hora_fin:
+          type: string
+          format: time
+          readOnly: true
+          nullable: true
+        dias_semana:
+          type: array
+          items:
+            type: integer
+            maximum: 7
+            minimum: 1
+          readOnly: true
+        estado:
+          allOf:
+          - $ref: '#/components/schemas/EstadoEnum'
+          readOnly: true
+        asignada_en:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - apellidos
+      - asignada_en
+      - dias_semana
+      - estado
+      - hora_fin
+      - hora_inicio
+      - id
+      - institucion_id
+      - nombres
+      - puerta_id
+      - rol
+      - usuario_id
+    MiPerfil:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        usuario_id:
+          type: integer
+          readOnly: true
+        cedula:
+          type: string
+          readOnly: true
+        nombres:
+          type: string
+          readOnly: true
+        apellidos:
+          type: string
+          readOnly: true
+        telefono:
+          type: string
+          readOnly: true
+        actualizado_en:
+          type: string
+          format: date-time
+          readOnly: true
+        membresia:
+          allOf:
+          - $ref: '#/components/schemas/Jornada'
+          readOnly: true
+          nullable: true
+          description: La del rol y plantel del token. Null para ADMIN_SISTEMA.
+      required:
+      - actualizado_en
+      - apellidos
+      - cedula
+      - id
+      - membresia
+      - nombres
+      - telefono
+      - usuario_id
+    PaginatedMembresiaList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Membresia'
+    RolEnum:
+      enum:
+      - ADMIN_ESCOLAR
+      - PADRE
+      - GUARDIA
+      - CUIDADOR_FIJO
+      type: string
+      description: |-
+        * `ADMIN_ESCOLAR` - Administrador Escolar
+        * `PADRE` - Padre
+        * `GUARDIA` - Guardia
+        * `CUIDADOR_FIJO` - Cuidador Fijo
+  securitySchemes:
+    BearerJWT:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access RS256 emitido por ms-auth (ver contracts/jwt.md).
