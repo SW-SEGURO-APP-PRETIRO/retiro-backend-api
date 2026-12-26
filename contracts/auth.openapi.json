@@ -383,7 +383,7 @@
         "content": {
           "application/json": {
             "schema": {
-              "$ref": "#/components/schemas/Error"
+              "$ref": "#/components/schemas/ErrorServicio"
             },
             "example": {
               "error": {
@@ -520,6 +520,38 @@
       }
     },
     "schemas": {
+      "ErrorServicio": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "codigo",
+              "mensaje",
+              "detalles"
+            ],
+            "properties": {
+              "codigo": {
+                "type": "string",
+                "enum": [
+                  "SERVICIO_NO_DISPONIBLE"
+                ]
+              },
+              "mensaje": {
+                "type": "string"
+              },
+              "detalles": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      },
       "Error": {
         "type": "object",
         "additionalProperties": false,
@@ -540,8 +572,7 @@
                   "CONTRASENA_ACTUAL_INVALIDA",
                   "TICKET_INVALIDO",
                   "CODIGO_TOTP_INVALIDO",
-                  "TOKEN_INVALIDO",
-                  "SERVICIO_NO_DISPONIBLE"
+                  "TOKEN_INVALIDO"
                 ]
               },
               "mensaje": {
