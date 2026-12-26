@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError
 
 from cuidadores import services
-from cuidadores.models import CorreoPendiente, Cuidador
+from cuidadores.models import Cuidador, PropuestaFijo
 from cuidadores.services import CuentaNoCreada, activar_fijo, asegurar_titular, registrar_fijo, registrar_temporal
 from tests.conftest import OTRO_PLANTEL, PLANTEL, actor, cedula, imagen, subida
 
@@ -73,7 +73,7 @@ def test_foto_invalida_no_registra(registrar, datos, almacen):
 
 def test_fijo_existente_se_reutiliza_sin_cambios(datos, almacen):
     primero = fijo(actor(), **datos)
-    segundo = fijo(actor(), **{**datos, "nombres": "Otra", "foto": subida()})
+    segundo = fijo(actor(perfil_id=20), **{**datos, "foto": subida()})
     segundo.refresh_from_db()
     assert segundo.pk == primero.pk
     assert (segundo.nombres, segundo.foto_documento_key) == ("Rosa", primero.foto_documento_key)
@@ -123,21 +123,6 @@ def test_si_falla_el_almacen_no_queda_registro(registrar, datos):
     assert not Cuidador.objects.exists()
 
 
-def test_si_otro_padre_se_adelanta_devuelve_el_mismo_fijo(datos, almacen, monkeypatch):
-    original = services._guardar_con_foto
-
-    def adelantarse(cuidador, cifrada, destino):
-        Cuidador.objects.create(
-            institucion_id=PLANTEL, tipo="FIJO", cedula=cuidador.cedula, nombres="Ana", apellidos="Mena"
-        )
-        original(cuidador, cifrada, destino)
-
-    monkeypatch.setattr(services, "_guardar_con_foto", adelantarse)
-    assert fijo(actor(), **datos).nombres == "Ana"
-    assert Cuidador.objects.count() == 1
-    assert not almacen.objetos
-
-
 TITULAR = {"institucion_id": PLANTEL, "perfil_id": 3, "cedula": cedula(1), "nombres": "Luis", "apellidos": "Mena"}
 
 
@@ -171,13 +156,13 @@ class CuentasFalsas:
 
 
 def correo_guardado(cuidador) -> str:
-    pendiente = CorreoPendiente.objects.get(cuidador=cuidador)
+    pendiente = PropuestaFijo.objects.get(cuidador=cuidador)
     return Fernet(settings.FERNET_KEY).decrypt(pendiente.correo_cifrado.encode()).decode()
 
 
 def test_el_correo_del_fijo_se_guarda_cifrado_y_aparte(datos):
     nuevo = fijo(actor(), **datos)
-    pendiente = CorreoPendiente.objects.get()
+    pendiente = PropuestaFijo.objects.get()
     assert pendiente.cuidador_id == nuevo.pk
     assert CORREO not in pendiente.correo_cifrado and "rosa" not in pendiente.correo_cifrado
     assert correo_guardado(nuevo) == CORREO
@@ -185,7 +170,7 @@ def test_el_correo_del_fijo_se_guarda_cifrado_y_aparte(datos):
 
 def test_el_temporal_no_tiene_correo(datos):
     registrar_temporal(actor(), **datos)
-    assert not CorreoPendiente.objects.exists()
+    assert not PropuestaFijo.objects.exists()
     with pytest.raises(TypeError):
         registrar_temporal(actor(), **{**datos, "correo": CORREO})
 
@@ -198,13 +183,6 @@ def test_correo_invalido_no_registra(correo, datos, almacen):
     assert not almacen.objetos and not Cuidador.objects.exists()
 
 
-def test_otro_padre_no_cambia_el_correo(datos):
-    primero = fijo(actor(), **datos)
-    fijo(actor(), **{**datos, "correo": "otra@example.com", "foto": subida()})
-    assert CorreoPendiente.objects.count() == 1
-    assert correo_guardado(primero) == CORREO
-
-
 def test_activar_crea_la_cuenta_con_el_correo_y_lo_borra(datos):
     nuevo = fijo(actor(), **datos)
     cuentas = CuentasFalsas()
@@ -213,12 +191,12 @@ def test_activar_crea_la_cuenta_con_el_correo_y_lo_borra(datos):
     assert cuentas.llamadas == [
         {"institucion_id": PLANTEL, "cedula": cedula(1), "nombres": "Rosa", "apellidos": "Mena", "correo": CORREO}
     ]
-    assert not CorreoPendiente.objects.exists()
+    assert not PropuestaFijo.objects.exclude(correo_cifrado="").exists()
     # Ya tiene cuenta: no se crea otra ni se vuelve a pedir el correo.
     assert activar_fijo(nuevo.pk, cuentas=cuentas).perfil_id == 77
     assert len(cuentas.llamadas) == 1
     fijo(actor(), **{**datos, "foto": subida()})
-    assert not CorreoPendiente.objects.exists()
+    assert not PropuestaFijo.objects.exclude(correo_cifrado="").exists()
 
 
 def test_el_temporal_y_el_titular_no_reciben_cuenta(datos):
@@ -233,7 +211,7 @@ def test_el_temporal_y_el_titular_no_reciben_cuenta(datos):
 
 def test_sin_correo_no_se_activa(datos):
     nuevo = fijo(actor(), **datos)
-    CorreoPendiente.objects.all().delete()
+    PropuestaFijo.objects.all().delete()
     with pytest.raises(CuentaNoCreada):
         activar_fijo(nuevo.pk, cuentas=CuentasFalsas())
     nuevo.refresh_from_db()

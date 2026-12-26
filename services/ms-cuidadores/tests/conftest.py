@@ -29,9 +29,9 @@ def subida(contenido=None, nombre="cedula.png", tipo="image/png") -> SimpleUploa
     return SimpleUploadedFile(nombre, imagen() if contenido is None else contenido, tipo)
 
 
-def actor(rol="PADRE", institucion_id=PLANTEL, step_up=True):
+def actor(rol="PADRE", institucion_id=PLANTEL, step_up=True, perfil_id=10):
     """Mismos atributos que shared.jwt_auth.Usuario."""
-    return SimpleNamespace(id="10", perfil_id=10, rol=rol, institucion_id=institucion_id, step_up=step_up)
+    return SimpleNamespace(id=str(perfil_id), perfil_id=perfil_id, rol=rol, institucion_id=institucion_id, step_up=step_up)
 
 
 class AlmacenEnMemoria:
