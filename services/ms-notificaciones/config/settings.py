@@ -30,6 +30,16 @@ ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
 ASGI_APPLICATION = "config.asgi.application"
 
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        # APP_DIRS busca en <app>/templates/, que es donde drf-spectacular trae su
+        # propio swagger_ui.html (BE-4.7): sin esto, /docs/ no puede renderizarlo.
+        "APP_DIRS": True,
+        "OPTIONS": {},
+    },
+]
+
 DATABASES = {
     "default": {
         "ENGINE": "mssql",
