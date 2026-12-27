@@ -4,6 +4,73 @@ info:
   version: 0.1.0
   description: Perfiles civiles y membresías por plantel.
 paths:
+  /api/v1/identidades/administradores/:
+    post:
+      operationId: alta_administrador
+      description: 'Exige `step_up: true`. Crea la cuenta en `ms-auth`, guarda perfil
+        y membresía en el plantel del token y pide a `ms-auth` que envíe la clave
+        temporal por correo. En el primer ingreso la cuenta debe cambiarla y enrolar
+        TOTP. El plantel es el del token: no se abre una postulación nueva. Sin foto
+        ni jornada.'
+      summary: Dar de alta a otro administrador escolar del plantel
+      tags:
+      - Altas
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DatosPersona'
+        required: true
+      security:
+      - BearerJWT: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AltaConCuenta'
+          description: Cuenta, perfil y membresía creados; la clave salió por correo.
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AltaConCuenta'
+          description: 'La misma alta ya estaba guardada con la cuenta pendiente:
+            se reenvió la clave.'
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: 'No es un administrador escolar activo del plantel, o falta
+            `step_up: true`.'
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El correo ya tiene una cuenta, la cédula ya está registrada
+            o la cuenta ya tiene un rol activo.
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta ms-auth, MinIO o la llave de cifrado. Si el alta quedó
+            guardada sin enviar la clave, repetir la misma alta la envía.
   /api/v1/identidades/guardias/:
     post:
       operationId: alta_guardia
@@ -815,6 +882,34 @@ components:
       - nombres
       - rol
       - usuario_id
+    DatosPersona:
+      type: object
+      description: El plantel sale del token. `institucion_id`, `rol` o `usuario_id`
+        en el cuerpo se ignoran.
+      properties:
+        correo:
+          type: string
+          format: email
+          description: Ahí llega la clave temporal. No se guarda aquí.
+          maxLength: 254
+        cedula:
+          type: string
+          maxLength: 10
+        nombres:
+          type: string
+          maxLength: 100
+        apellidos:
+          type: string
+          maxLength: 100
+        telefono:
+          type: string
+          default: ''
+          maxLength: 15
+      required:
+      - apellidos
+      - cedula
+      - correo
+      - nombres
     DetalleError:
       type: object
       properties:

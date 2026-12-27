@@ -1,4 +1,4 @@
-"""Alta de padre y de guardia por el administrador escolar (BE-1.8)."""
+"""Alta de padre, guardia y administrador adicional por el administrador escolar (BE-1.8 y BE-1.9)."""
 from drf_spectacular.utils import OpenApiResponse, OpenApiTypes, extend_schema, extend_schema_field
 from rest_framework import serializers, status
 from rest_framework.parsers import MultiPartParser
@@ -118,6 +118,26 @@ class AltaGuardiaView(APIView):
         datos = AltaGuardiaSerializer(data=request.data)
         datos.is_valid(raise_exception=True)
         membresia, creada = altas.alta_guardia(request.user, ip_origen=ip_cliente(request), **datos.validated_data)
+        return _responder(membresia, creada)
+
+
+class AltaAdministradorView(APIView):
+    @extend_schema(
+        operation_id="alta_administrador",
+        tags=["Altas"],
+        summary="Dar de alta a otro administrador escolar del plantel",
+        description=DESCRIPCION + (
+            "El plantel es el del token: no se abre una postulación nueva. Sin foto ni jornada."
+        ),
+        request=DatosPersonaSerializer,
+        responses=RESPUESTAS,
+    )
+    def post(self, request):
+        datos = DatosPersonaSerializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        membresia, creada = altas.alta_administrador(
+            request.user, ip_origen=ip_cliente(request), **datos.validated_data
+        )
         return _responder(membresia, creada)
 
 

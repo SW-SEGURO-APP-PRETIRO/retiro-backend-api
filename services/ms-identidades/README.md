@@ -27,6 +27,7 @@ Contrato: [`contracts/openapi-ms-identidades.yaml`](../../contracts/openapi-ms-i
 | `POST /api/v1/identidades/membresias/` | `ADMIN_ESCOLAR` + `step_up` | Alta |
 | `POST /api/v1/identidades/padres/` | `ADMIN_ESCOLAR` + `step_up` | Alta de un padre con cuenta: `multipart/form-data` con la foto del documento. Ver [Alta de padre y guardia](#alta-de-padre-y-guardia) |
 | `POST /api/v1/identidades/guardias/` | `ADMIN_ESCOLAR` + `step_up` | Alta de un guardia con cuenta, puerta y jornada |
+| `POST /api/v1/identidades/administradores/` | `ADMIN_ESCOLAR` + `step_up` | Alta de otro administrador escolar del mismo plantel, con cuenta. No abre una postulación |
 | `GET /api/v1/identidades/membresias/<id>/` | `ADMIN_ESCOLAR` | Ver una |
 | `POST /api/v1/identidades/membresias/<id>/desactivar/` | `ADMIN_ESCOLAR` + `step_up` | Baja. Publica `membresia.desactivada` |
 | `POST /api/v1/identidades/membresias/<id>/reactivar/` | `ADMIN_ESCOLAR` + `step_up` | Reactivación |
@@ -63,7 +64,8 @@ Si RabbitMQ no responde, la baja se mantiene y el fallo queda en el log.
 
 ## Alta de padre y guardia
 
-BE-1.8. El administrador escolar crea la cuenta, el perfil y la membresía en una sola petición:
+BE-1.8 y BE-1.9. El administrador escolar crea la cuenta, el perfil y la membresía en una sola petición. Lo mismo
+vale para otro administrador del plantel (`/administradores/`), sin foto ni jornada:
 
 1. Se valida todo antes de llamar a otro servicio: `step_up`, cédula, jornada y foto.
 2. `ms-auth` crea la cuenta `PENDIENTE` (`POST /api/v1/auth/internos/cuentas/`). Con ella nadie puede ingresar.
