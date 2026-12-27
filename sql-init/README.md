@@ -14,11 +14,13 @@ Este directorio aprovisiona de forma idempotente las **9 bases de datos lógicas
 | `ms-retiros` | `db_retiros` | `usr_retiros` | `DB_RETIROS_PASSWORD` |
 | `ms-notificaciones` | `db_notificaciones` | `usr_notificaciones` | `DB_NOTIFICACIONES_PASSWORD` |
 | `ms-chat` | `db_chat` | `usr_chat` | `DB_CHAT_PASSWORD` |
-| `ms-auditoria` | `db_auditoria` | `usr_auditoria` | `DB_AUDITORIA_PASSWORD` |
+| `ms-auditoria` (runtime y worker) | `db_auditoria` | `usr_auditoria` *(mínimos privilegios, sin `db_owner`)* | `DB_AUDITORIA_PASSWORD` |
+| `ms-auditoria-migrate` (solo migraciones) | `db_auditoria` | `usr_auditoria_migrator` (`db_owner` confinado) | `DB_AUDITORIA_MIGRATOR_PASSWORD` |
 
 Cada login:
 - Tiene `DEFAULT_DATABASE` apuntando únicamente a su propia base.
-- Tiene usuario confinado (`db_owner`) exclusivamente en su base lógica, sin roles a nivel de servidor.
+- En las 8 bases operativas tiene `db_owner` confinado exclusivamente en su base lógica, sin roles a nivel de servidor.
+- En `db_auditoria` (`#38`), `usr_auditoria` **no** pertenece a `db_owner`: solo recibe `SELECT`/`INSERT` (más `UPDATE` únicamente sobre `core_ultimoeventoconocido`) y `DENY UPDATE, DELETE, ALTER` sobre `core_eventoauditoria`, impidiendo `TRUNCATE TABLE` y la alteración/borrado del trigger de inmutabilidad; las migraciones se ejecutan aparte con `usr_auditoria_migrator` en el servicio one-shot `ms-auditoria-migrate`.
 - Bloquea conexiones por `guest` en la base (`REVOKE CONNECT FROM [guest]`).
 
 ## Aislamiento de red y montaje de secretos (`BE-5.2`)

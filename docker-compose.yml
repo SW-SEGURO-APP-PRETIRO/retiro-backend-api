@@ -95,6 +95,7 @@ services:
       DB_NOTIFICACIONES_PASSWORD: ${DB_NOTIFICACIONES_PASSWORD:?Set DB_NOTIFICACIONES_PASSWORD in .env}
       DB_CHAT_PASSWORD: ${DB_CHAT_PASSWORD:?Set DB_CHAT_PASSWORD in .env}
       DB_AUDITORIA_PASSWORD: ${DB_AUDITORIA_PASSWORD:?Set DB_AUDITORIA_PASSWORD in .env}
+      DB_AUDITORIA_MIGRATOR_PASSWORD: ${DB_AUDITORIA_MIGRATOR_PASSWORD:?Set DB_AUDITORIA_MIGRATOR_PASSWORD in .env}
     volumes:
       - ./sql-init:/sql-init:ro
     depends_on:
@@ -421,14 +422,38 @@ services:
       - fernet_key
       - hmac_autorizaciones_key
 
+  ms-auditoria-migrate:
+    <<: *django-worker-base
+    build:
+      context: .
+      dockerfile: services/ms-auditoria/Dockerfile
+    command: ["python", "manage.py", "migrate", "--noinput"]
+    restart: "no"
+    environment:
+      <<: *django-env-base
+      SERVICE_NAME: ms-auditoria
+      DJANGO_SECRET_KEY: ${MS_AUDITORIA_SECRET_KEY:?Set MS_AUDITORIA_SECRET_KEY in .env}
+      DB_HOST: sqlserver
+      DB_PORT: "1433"
+      DB_NAME: db_auditoria
+      DB_USER: usr_auditoria_migrator
+      DB_PASSWORD: ${DB_AUDITORIA_MIGRATOR_PASSWORD:?Set DB_AUDITORIA_MIGRATOR_PASSWORD in .env}
+
   ms-auditoria:
     <<: *django-service-base
     build:
       context: .
       dockerfile: services/ms-auditoria/Dockerfile
-    command: >
-      sh -c "python manage.py migrate --noinput &&
-             python manage.py runserver 0.0.0.0:8000"
+    command: ["python", "manage.py", "runserver", "0.0.0.0:8000", "--noreload"]
+    depends_on:
+      sql-init:
+        condition: service_completed_successfully
+      ms-auditoria-migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     environment:
       <<: *django-env-base
       SERVICE_NAME: ms-auditoria
@@ -445,6 +470,15 @@ services:
       context: .
       dockerfile: services/ms-auditoria/Dockerfile
     command: ["python", "manage.py", "consumir_auditoria"]
+    depends_on:
+      sql-init:
+        condition: service_completed_successfully
+      ms-auditoria-migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     environment:
       <<: *django-env-base
       SERVICE_NAME: ms-auditoria
