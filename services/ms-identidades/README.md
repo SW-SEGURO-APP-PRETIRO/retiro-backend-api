@@ -41,6 +41,8 @@ Con `X-Internal-Service-Token` y sin pasar por el gateway. El JWT de una persona
 | `GET usuarios/<usuario_id>/contexto/` | `perfil_id` y membresías activas. `ms-auth` lo consulta antes de emitir un token. |
 | `POST perfiles/` | Perfil y membresía del primer `ADMIN_ESCOLAR`, o solo el perfil de un `ADMIN_SISTEMA`. Repetirla no duplica. |
 | `DELETE perfiles/<usuario_id>/` | Deshace esa alta y libera la cédula. No borra a padres, guardias ni cuidadores. |
+| `GET membresias/?rol=&institucion_id=&estado=&usuario_id=3,8,15` | Para el `ADMIN_SISTEMA` (BE-1.10): `usuario_id`, `rol`, `institucion_id` y `estado`, con páginas. Filtros opcionales y combinables; hasta 100 ids. Sin datos personales. |
+| `POST administradores/sustituir/` | BE-1.10: en una transacción activa al nuevo `ADMIN_ESCOLAR` (crea o reactiva su membresía) y da de baja al anterior, con los avisos de `desactivar/`. El nuevo debe tener perfil y rol de plantel (lo crea `perfiles/`, que ya lo deja activo; o tuvo el rol y se reactiva). 409 si el anterior no es administrador activo del plantel, si el nuevo tiene otro rol activo o ninguna membresía (es `ADMIN_SISTEMA`), o si son la misma cuenta. 404 si el nuevo no tiene perfil. |
 
 Errores: `{"detalle": "..."}`, salvo los de datos, que van por campo: `{"rol": ["..."]}`.
 

@@ -95,6 +95,57 @@ class RolDePlantelSerializer(serializers.Serializer):
     institucion_id = serializers.IntegerField()
 
 
+class MembresiaInternaSerializer(serializers.ModelSerializer):
+    """Sin nombres ni cédula: `ms-auth` solo cruza ids con sus cuentas."""
+
+    class Meta:
+        model = MembresiaInstitucion
+        fields = ["usuario_id", "rol", "institucion_id", "estado"]
+
+
+class BuscarMembresiasSerializer(serializers.Serializer):
+    rol = serializers.ChoiceField(choices=MembresiaInstitucion.Rol.choices, required=False)
+    estado = serializers.ChoiceField(choices=MembresiaInstitucion.Estado.choices, required=False)
+    institucion_id = serializers.IntegerField(min_value=1, max_value=ID_MAXIMO, required=False)
+    usuario_id = serializers.CharField(
+        required=False, help_text="Lista separada por comas, hasta 100 ids. Ejemplo: `3,8,15`."
+    )
+
+    MAXIMO_IDS = 100
+
+    def validate(self, datos):
+        # DRF trata `usuario_id=` como ausente, y sin filtro saldrían todas las membresías.
+        if "usuario_id" in self.initial_data and "usuario_id" not in datos:
+            raise serializers.ValidationError({"usuario_id": ["Use ids positivos separados por comas."]})
+        return datos
+
+    def validate_usuario_id(self, valor: str) -> list[int]:
+        partes = [parte.strip() for parte in valor.split(",")]
+        # isascii: isdigit() también acepta dígitos como "²".
+        # El largo va antes de int(): con miles de dígitos, int() lanza ValueError (500).
+        largo = len(str(ID_MAXIMO))
+        if not all(p.isascii() and p.isdigit() and len(p) <= largo and 0 < int(p) <= ID_MAXIMO for p in partes):
+            raise serializers.ValidationError("Use ids positivos separados por comas.")
+        if len(partes) > self.MAXIMO_IDS:
+            raise serializers.ValidationError(f"Hasta {self.MAXIMO_IDS} ids por consulta.")
+        return sorted({int(p) for p in partes})
+
+
+class SustituirAdministradorSerializer(serializers.Serializer):
+    institucion_id = serializers.IntegerField(min_value=1, max_value=ID_MAXIMO)
+    anterior_usuario_id = serializers.IntegerField(min_value=1, max_value=ID_MAXIMO)
+    nuevo_usuario_id = serializers.IntegerField(min_value=1, max_value=ID_MAXIMO)
+    actor_id = serializers.IntegerField(
+        min_value=1, max_value=ID_MAXIMO, help_text="El `ADMIN_SISTEMA` que la pide, para la auditoría."
+    )
+    ip_origen = serializers.IPAddressField(required=False, allow_null=True, default=None)
+
+
+class SustitucionSerializer(serializers.Serializer):
+    nueva = MembresiaInternaSerializer()
+    anterior = MembresiaInternaSerializer()
+
+
 class ContextoSerializer(serializers.Serializer):
     perfil_id = serializers.IntegerField()
     membresias = RolDePlantelSerializer(many=True)

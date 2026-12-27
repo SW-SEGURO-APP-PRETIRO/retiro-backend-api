@@ -8,7 +8,13 @@ from identidades.views import (
     MiPerfilView,
     PerfilEnPlantelView,
 )
-from identidades.views_internas import ContextoView, PerfilesView, PerfilView
+from identidades.views_internas import (
+    ContextoView,
+    MembresiasInternasView,
+    PerfilesView,
+    PerfilView,
+    SustituirAdministradorView,
+)
 
 INTERNOS = "api/v1/identidades/internos/"
 
@@ -30,4 +36,10 @@ urlpatterns = [
     path(f"{INTERNOS}usuarios/<int:usuario_id>/contexto/", ContextoView.as_view(), name="contexto-interno"),
     path(f"{INTERNOS}perfiles/", PerfilesView.as_view(), name="perfiles-internos"),
     path(f"{INTERNOS}perfiles/<int:usuario_id>/", PerfilView.as_view(), name="perfil-interno"),
+    path(f"{INTERNOS}membresias/", MembresiasInternasView.as_view(), name="membresias-internas"),
+    path(
+        f"{INTERNOS}administradores/sustituir/",
+        SustituirAdministradorView.as_view(),
+        name="sustituir-administrador",
+    ),
 ]

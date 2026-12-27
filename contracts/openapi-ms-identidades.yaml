@@ -4,6 +4,140 @@ info:
   version: 0.1.0
   description: Perfiles civiles y membresías por plantel.
 paths:
+  /api/v1/identidades/internos/administradores/sustituir/:
+    post:
+      operationId: sustituir_administrador_interno
+      description: 'En una sola transacción activa al nuevo (crea o reactiva su membresía)
+        y da de baja al anterior, con los mismos avisos que `desactivar/`: `ms-auth`
+        cierra sus sesiones. Lo pide `ms-auth` para el `ADMIN_SISTEMA`, que ya exigió
+        `step_up`.'
+      summary: Sustituir a un administrador escolar
+      tags:
+      - Internos
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SustituirAdministrador'
+        required: true
+      security:
+      - TokenServicioInterno: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sustitucion'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta `X-Internal-Service-Token` o no es válido.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: La cuenta nueva no tiene perfil.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El anterior no es administrador activo del plantel, el nuevo
+            tiene otro rol activo o es un `ADMIN_SISTEMA`, o son la misma cuenta.
+  /api/v1/identidades/internos/membresias/:
+    get:
+      operationId: buscar_membresias_interno
+      description: Todos los filtros son opcionales y se combinan. Sin datos personales.
+      summary: Buscar membresías por rol, plantel, estado o cuentas
+      parameters:
+      - in: query
+        name: estado
+        schema:
+          enum:
+          - ACTIVA
+          - INACTIVA
+          type: string
+          minLength: 1
+        description: |-
+          * `ACTIVA` - Activa
+          * `INACTIVA` - Inactiva
+      - in: query
+        name: institucion_id
+        schema:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+      - in: query
+        name: page
+        schema:
+          type: integer
+      - in: query
+        name: page_size
+        schema:
+          type: integer
+      - in: query
+        name: rol
+        schema:
+          enum:
+          - ADMIN_ESCOLAR
+          - PADRE
+          - GUARDIA
+          - CUIDADOR_FIJO
+          type: string
+          minLength: 1
+        description: |-
+          * `ADMIN_ESCOLAR` - Administrador Escolar
+          * `PADRE` - Padre
+          * `GUARDIA` - Guardia
+          * `CUIDADOR_FIJO` - Cuidador Fijo
+      - in: query
+        name: usuario_id
+        schema:
+          type: string
+          minLength: 1
+        description: 'Lista separada por comas, hasta 100 ids. Ejemplo: `3,8,15`.'
+      tags:
+      - Internos
+      security:
+      - TokenServicioInterno: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMembresiaInternaList'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta `X-Internal-Service-Token` o no es válido.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: La página pedida no existe.
   /api/v1/identidades/internos/perfiles/:
     post:
       operationId: crear_perfil_interno
@@ -718,6 +852,28 @@ components:
       - id
       - institucion_id
       - rol
+    MembresiaInterna:
+      type: object
+      description: 'Sin nombres ni cédula: `ms-auth` solo cruza ids con sus cuentas.'
+      properties:
+        usuario_id:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+        rol:
+          $ref: '#/components/schemas/RolEnum'
+        institucion_id:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+        estado:
+          $ref: '#/components/schemas/EstadoEnum'
+      required:
+      - institucion_id
+      - rol
+      - usuario_id
     MiPerfil:
       type: object
       properties:
@@ -758,6 +914,29 @@ components:
       - nombres
       - telefono
       - usuario_id
+    PaginatedMembresiaInternaList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/MembresiaInterna'
     PaginatedMembresiaList:
       type: object
       required:
@@ -844,6 +1023,48 @@ components:
         * `PADRE` - Padre
         * `GUARDIA` - Guardia
         * `CUIDADOR_FIJO` - Cuidador Fijo
+    Sustitucion:
+      type: object
+      properties:
+        nueva:
+          $ref: '#/components/schemas/MembresiaInterna'
+        anterior:
+          $ref: '#/components/schemas/MembresiaInterna'
+      required:
+      - anterior
+      - nueva
+    SustituirAdministrador:
+      type: object
+      properties:
+        institucion_id:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        anterior_usuario_id:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        nuevo_usuario_id:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        actor_id:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+          description: El `ADMIN_SISTEMA` que la pide, para la auditoría.
+        ip_origen:
+          type: string
+          nullable: true
+      required:
+      - actor_id
+      - anterior_usuario_id
+      - institucion_id
+      - nuevo_usuario_id
   securitySchemes:
     BearerJWT:
       type: http

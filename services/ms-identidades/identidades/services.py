@@ -152,6 +152,15 @@ def desactivar_membresia(actor, membresia_id: int, *, ip_origen: str | None = No
         raise ConflictoMembresia("La membresía ya está inactiva.")
     if membresia.rol == Rol.ADMIN_ESCOLAR and len(administradores) == 1:
         raise ConflictoMembresia("El plantel no puede quedarse sin un administrador escolar activo.")
+    dar_de_baja(membresia, actor_id=int(actor.id), ip_origen=ip_origen)
+    return membresia
+
+
+def dar_de_baja(membresia: MembresiaInstitucion, *, actor_id: int, ip_origen: str | None = None) -> None:
+    """Desactiva una membresía ya bloqueada y deja los avisos. Quien llama abre la transacción.
+
+    También la usa la sustitución de administradores que pide `ms-auth` (`internos.py`).
+    """
     membresia.estado = Estado.INACTIVA
     membresia.save(update_fields=["estado"])
     perfil_id = PerfilPersona.objects.filter(usuario_id=membresia.usuario_id).values_list("pk", flat=True).first()
@@ -162,7 +171,7 @@ def desactivar_membresia(actor, membresia_id: int, *, ip_origen: str | None = No
             "tipo": EVENTO_DESACTIVADA,
             "ocurrido_en": timezone.now().isoformat(),
             "institucion_id": int(membresia.institucion_id),
-            "actor_id": int(actor.id),
+            "actor_id": actor_id,
             "membresia_id": membresia.pk,
             "usuario_id": int(membresia.usuario_id),
             "perfil_id": perfil_id,
@@ -171,7 +180,7 @@ def desactivar_membresia(actor, membresia_id: int, *, ip_origen: str | None = No
     )
     evento = {
         "institucion_id": membresia.institucion_id,
-        "actor_id": int(actor.id),
+        "actor_id": actor_id,
         "ip_origen": ip_origen,
         "detalle": {"membresia_id": membresia.pk, "usuario_id": membresia.usuario_id, "rol": membresia.rol},
     }
@@ -180,7 +189,6 @@ def desactivar_membresia(actor, membresia_id: int, *, ip_origen: str | None = No
     transaction.on_commit(
         lambda: publicar_evento_auditoria(categoria="OPERATIVA", tipo=EVENTO_DESACTIVADA, **evento)
     )
-    return membresia
 
 
 @transaction.atomic
