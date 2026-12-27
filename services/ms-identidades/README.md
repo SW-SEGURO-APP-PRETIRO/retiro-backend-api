@@ -25,6 +25,8 @@ Contrato: [`contracts/openapi-ms-identidades.yaml`](../../contracts/openapi-ms-i
 |---|---|---|
 | `GET /api/v1/identidades/membresias/` | `ADMIN_ESCOLAR` | Listar su plantel. Filtros `rol` y `estado`; 20 por página y máximo 100 (`PAGINACION_TAMANO`, `PAGINACION_MAXIMO`). |
 | `POST /api/v1/identidades/membresias/` | `ADMIN_ESCOLAR` + `step_up` | Alta |
+| `POST /api/v1/identidades/padres/` | `ADMIN_ESCOLAR` + `step_up` | Alta de un padre con cuenta: `multipart/form-data` con la foto del documento. Ver [Alta de padre y guardia](#alta-de-padre-y-guardia) |
+| `POST /api/v1/identidades/guardias/` | `ADMIN_ESCOLAR` + `step_up` | Alta de un guardia con cuenta, puerta y jornada |
 | `GET /api/v1/identidades/membresias/<id>/` | `ADMIN_ESCOLAR` | Ver una |
 | `POST /api/v1/identidades/membresias/<id>/desactivar/` | `ADMIN_ESCOLAR` + `step_up` | Baja. Publica `membresia.desactivada` |
 | `POST /api/v1/identidades/membresias/<id>/reactivar/` | `ADMIN_ESCOLAR` + `step_up` | Reactivación |
@@ -78,6 +80,32 @@ Si RabbitMQ no responde, la baja se mantiene y el fallo de la auditoría queda e
 
 - Comprobar que la puerta pertenece al plantel (necesita `ms-instituciones`).
 - Registrar el servicio en el gateway.
+
+## Alta de padre y guardia
+
+BE-1.8. El administrador escolar crea la cuenta, el perfil y la membresía en una sola petición:
+
+1. Se valida todo antes de llamar a otro servicio: `step_up`, cédula, jornada y foto.
+2. `ms-auth` crea la cuenta `PENDIENTE` (`POST /api/v1/auth/internos/cuentas/`). Con ella nadie puede ingresar.
+3. Aquí se guardan juntos el perfil y la membresía. La foto del padre se limpia de metadatos, se cifra con
+   Fernet (`FERNET_KEY`) y va a MinIO; la base solo guarda la clave del objeto. Publica `membresia.creada`.
+4. `ms-auth` activa la cuenta y envía la clave temporal por correo (`.../cuentas/<id>/activar/`). La clave
+   nunca pasa por este servicio: la respuesta solo dice `"clave_temporal": "ENVIADA"`. En el primer ingreso
+   hay que cambiarla y enrolar TOTP.
+
+| Respuesta | Cuándo |
+|---|---|
+| 201 | Alta completa. |
+| 200 | La misma alta, con los mismos datos, ya estaba guardada con la cuenta pendiente: solo se reenvió la clave. Repetirla no cambia la foto. |
+| 409 | El correo ya tiene una cuenta, la cédula ya es de otra persona, la cuenta ya tiene un rol activo, o se repite un alta pendiente con otros datos. |
+| 503 | Falta `ms-auth`, MinIO o la llave Fernet. Si el alta quedó guardada sin enviar la clave, el detalle lo dice: repetir la misma alta la envía. |
+
+Límite conocido: si se repite un alta ya guardada con la misma cédula pero con **otro correo**, responde 409, pero
+`ms-auth` ya creó una cuenta `PENDIENTE` para ese correo. Nadie puede ingresar con ella: no tiene clave ni perfil.
+Evitarlo exigiría saber el correo antes de llamar a `ms-auth`, y este servicio no lo guarda.
+
+Variables: `MS_AUTH_URL`, `MS_AUTH_TIMEOUT_SECONDS`, `FERNET_KEY` o `FERNET_KEY_PATH`, y `MINIO_*` (ver
+[`.env.example`](.env.example)). Sin ellas, estas dos rutas responden 503 y el resto del servicio funciona igual.
 
 ## Pruebas
 

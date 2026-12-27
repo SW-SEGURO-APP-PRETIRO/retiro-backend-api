@@ -843,7 +843,19 @@ def test_compose_registra_ms_auth_y_ms_identidades():
     assert set(ids["networks"].keys()) == {"backend_internal"}
     assert ids["environment"]["DB_NAME"] == "db_identidades"
     assert ids["environment"]["DB_USER"] == "usr_identidades"
-    assert [s["source"] for s in ids["secrets"]] == ["jwt_public_key"]
+    assert [s["source"] for s in ids["secrets"]] == ["jwt_public_key", "fernet_key"]
+    assert ids["environment"]["MS_AUTH_URL"] == "http://ms-auth:8000"
+    assert ids["environment"]["FERNET_KEY_PATH"] == "/run/secrets/fernet_key"
+    assert ids["environment"]["MINIO_ENDPOINT_URL"] == "http://minio:9000"
+    # El alta de padre guarda la foto en el bucket que crea minio-init. El depends_on propio reemplaza
+    # al de la base, así que debe repetir sus tres dependencias.
+    esperadas = {
+        "minio-init": "service_completed_successfully",
+        "sql-init": "service_completed_successfully",
+        "redis": "service_healthy",
+        "rabbitmq": "service_healthy",
+    }
+    assert {nombre: dep["condition"] for nombre, dep in ids["depends_on"].items()} == esperadas
 
     auth = services["ms-auth"]
     assert set(auth["networks"].keys()) == {"backend_internal", "edge"}
