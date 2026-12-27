@@ -159,6 +159,8 @@ De igual manera se registran `ms-notificaciones-worker` (`python manage.py consu
 
 `ms-auth-worker` (`python manage.py consumir_revocaciones`) usa `services/ms-auth/Dockerfile` y `db_auth`. No recibe la llave privada, la Fernet ni el token interno: en su lugar lleva valores que no sirven, porque `settings.py` los exige para arrancar.
 
+`ms-identidades-worker` (`python manage.py enviar_avisos`) usa `services/ms-identidades/Dockerfile` y `db_identidades`. No consume colas: reenvía a `auth.revocaciones` y `retiros.revocaciones` los avisos `membresia.desactivada` que no salieron al dar la baja. Espera a que `ms-identidades` esté sano, porque sus migraciones crean la tabla de avisos. No recibe el token interno, y sí las variables `DB_ENCRYPT`, `DB_TRUST_SERVER_CERTIFICATE` y `DB_SERVER_CERTIFICATE`.
+
 ## Pruebas locales de validación
 
 Las pruebas automatizadas verifican el script SQL, el wrapper POSIX `run-init.sh` (escape de comillas, ausencia de secretos en `argv`/logs y modo fail-closed), `.env.example`, la generación de llaves locales y la configuración de `docker compose`:
