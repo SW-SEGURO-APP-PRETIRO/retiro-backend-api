@@ -4,9 +4,9 @@ from rest_framework.decorators import api_view, authentication_classes, permissi
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from cuentas import services
+from cuentas import administracion, services
 from cuentas import serializers as s
-from cuentas.autenticacion import AccessVigente
+from cuentas.autenticacion import AccessVigente, EsAdminSistema
 from cuentas.errores import AutenticacionFallida, ReautenticacionFallida, SesionInvalida
 
 
@@ -114,3 +114,37 @@ class ConfirmarRecuperacionView(_Publica):
 
     def ejecutar(self, **datos):
         return services.confirmar_recuperacion(**datos)
+
+
+class _DeAdminSistema(APIView):
+    authentication_classes = [AccessVigente]
+    permission_classes = [EsAdminSistema]
+
+    def leer(self, serializer, datos) -> dict:
+        leido = serializer(data=datos)
+        leido.is_valid(raise_exception=True)
+        return leido.validated_data
+
+    def responder(self, datos: dict, mensaje: str) -> Response:
+        # Lleva correos: ningún intermediario debe guardarla.
+        return Response({"datos": datos, "mensaje": mensaje}, headers={"Cache-Control": "no-store"})
+
+
+class CuentasView(_DeAdminSistema):
+    def get(self, request):
+        filtros = self.leer(s.FiltroCuentasSerializer, request.query_params)
+        return self.responder(administracion.listar(**filtros), "Cuentas encontradas.")
+
+
+class BloquearCuentaView(_DeAdminSistema):
+    def post(self, request, usuario_id):
+        self.leer(s.VacioSerializer, request.data)
+        administracion.bloquear(request.user, usuario_id)
+        return self.responder({}, "Cuenta bloqueada.")
+
+
+class DesbloquearCuentaView(_DeAdminSistema):
+    def post(self, request, usuario_id):
+        self.leer(s.VacioSerializer, request.data)
+        administracion.desbloquear(request.user, usuario_id)
+        return self.responder({}, "Cuenta desbloqueada.")

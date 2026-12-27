@@ -1,0 +1,107 @@
+"""Consulta, bloqueo y desbloqueo de cuentas por un `ADMIN_SISTEMA` (BE-1.10).
+
+El rol y el plantel de cada cuenta viven en `ms-identidades`: aquí solo se filtra por estado.
+"""
+from django.core.paginator import Paginator
+from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
+
+from cuentas import services, sesiones
+from cuentas.auditoria import anotar
+from cuentas.errores import (
+    Conflicto,
+    CuentaNoEncontrada,
+    PermisoDenegado,
+    ReautenticacionRequerida,
+    SesionInvalida,
+)
+from cuentas.models import Usuario
+
+Estado = Usuario.Estado
+POR_PAGINA = 20
+
+
+def autorizar(access: dict, *, step_up: bool) -> None:
+    """La firma no basta: la sesión sigue abierta y la cuenta sigue activa y es `ADMIN_SISTEMA`."""
+    _exigir_admin(access, Usuario.objects.filter(pk=access["sub"]).first())
+    if step_up and access["step_up"] is not True:
+        anotar("auth.permiso_denegado", int(access["sub"]), fallo=True, motivo="sin_step_up")
+        raise ReautenticacionRequerida
+
+
+def listar(*, estado: str | None = None, pagina: int = 1) -> dict:
+    cuentas = Usuario.objects.order_by("pk")
+    if estado:
+        cuentas = cuentas.filter(estado_cuenta=estado)
+    paginas = Paginator(cuentas, POR_PAGINA)
+    actual = paginas.get_page(pagina)
+    return {
+        "cuentas": [_resumen(usuario) for usuario in actual],
+        "total": paginas.count,
+        "pagina": actual.number,
+        "paginas": paginas.num_pages,
+    }
+
+
+def bloquear(access: dict, usuario_id: int) -> None:
+    actor_id = int(access["sub"])
+    if usuario_id == actor_id:
+        anotar("cuenta.bloqueada", usuario_id, fallo=True, motivo="cuenta_propia", actor_id=actor_id)
+        raise Conflicto
+    services.bloquear_cuenta(usuario_id, actor_id=actor_id, comprobar=lambda: _bloquear_filas(access, usuario_id))
+
+
+def desbloquear(access: dict, usuario_id: int) -> None:
+    """Devuelve la cuenta al estado que tenía: una `PENDIENTE` no se activa por esta vía."""
+    with transaction.atomic():
+        usuario = _bloquear_filas(access, usuario_id).get(usuario_id)
+        if usuario is None:
+            raise CuentaNoEncontrada
+        if usuario.estado_cuenta != Estado.BLOQUEADA:
+            raise Conflicto
+        # Si Redis falló al bloquear, quedaron tokens sin revocar: no deben volver a servir.
+        sesiones.revocar(usuario_id, sesiones.vigentes(usuario_id))
+        usuario.estado_cuenta = usuario.estado_previo or Estado.PENDIENTE
+        usuario.estado_previo = ""
+        usuario.save(update_fields=["estado_cuenta", "estado_previo"])
+        anotar("cuenta.desbloqueada", usuario_id, actor_id=int(access["sub"]))
+
+
+def _bloquear_filas(access: dict, usuario_id: int) -> dict[int, Usuario]:
+    """Bloquea en la base la fila de quien actúa y la otra, y comprueba otra vez al administrador.
+
+    Como quien actúa sigue activo y no puede bloquearse a sí mismo, siempre queda un `ADMIN_SISTEMA`:
+    si dos se bloquean a la vez, el segundo ya está bloqueado cuando le toca. El orden por `pk`
+    evita que cada uno espere la fila que tiene el otro.
+    """
+    actor_id = int(access["sub"])
+    # Sin `pk__in`: con un id que no cabe en la columna daría 500 en vez de 404.
+    filas = Usuario.objects.select_for_update().filter(Q(pk=actor_id) | Q(pk=usuario_id)).order_by("pk")
+    por_id = {usuario.pk: usuario for usuario in filas}
+    _exigir_admin(access, por_id.get(actor_id))
+    return por_id
+
+
+def _exigir_admin(access: dict, actor: Usuario | None) -> None:
+    if actor is None or actor.estado_cuenta != Estado.ACTIVA or sesiones.revocada(access["jti"]):
+        raise SesionInvalida
+    if not actor.es_admin_sistema:
+        anotar("auth.permiso_denegado", actor.pk, fallo=True, motivo="no_es_admin_sistema")
+        raise PermisoDenegado
+
+
+def _resumen(usuario: Usuario) -> dict:
+    # Una cuenta PENDIENTE todavía no recibió su clave: se genera y se envía al activarla.
+    enviada = usuario.contrasena_temporal and Estado.PENDIENTE not in (usuario.estado_cuenta, usuario.estado_previo)
+    return {
+        "usuario_id": usuario.pk,
+        "correo": usuario.correo,
+        "estado": usuario.estado_cuenta,
+        "es_admin_sistema": usuario.es_admin_sistema,
+        "creado_en": timezone.localtime(usuario.creado_en).isoformat(),
+        "clave_temporal": {
+            "expira_en": timezone.localtime(usuario.expira_temporal).isoformat(),
+            "vencida": usuario.expira_temporal <= timezone.now(),
+        } if enviada else None,
+    }

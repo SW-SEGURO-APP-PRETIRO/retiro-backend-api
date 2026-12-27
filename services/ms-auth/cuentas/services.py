@@ -1,6 +1,7 @@
 """Ingreso, sesiones, bloqueo, clave temporal, enrolamiento y recuperación (BE-1.2 y BE-1.3)."""
 import hashlib
 import secrets
+from collections.abc import Callable
 from datetime import timedelta
 from functools import lru_cache
 
@@ -169,18 +170,24 @@ def reautenticar(access: dict, *, contrasena: str, codigo_totp: str) -> dict:
     return datos
 
 
-def bloquear_cuenta(usuario_id: int, *, actor_id: int) -> None:
+def bloquear_cuenta(usuario_id: int, *, actor_id: int, comprobar: Callable[[], object] | None = None) -> None:
     """Corta el acceso de una cuenta y avisa a `ms-retiros` para que invalide sus pases.
 
     El bloqueo se confirma primero y no se deshace si Redis o RabbitMQ fallan: se responde 503 y
-    repetir la llamada completa lo que faltó. La ruta que la usa es de BE-1.10.
+    repetir la llamada completa lo que faltó. `comprobar` corre dentro de la transacción, antes del
+    cambio: si lanza un error, no se bloquea nada.
     """
     with transaction.atomic():
+        if comprobar:
+            comprobar()
         usuario = Usuario.objects.select_for_update().filter(pk=usuario_id).first()
         if usuario is None:
             raise CuentaNoEncontrada
-        usuario.estado_cuenta = Usuario.Estado.BLOQUEADA
-        usuario.save(update_fields=["estado_cuenta"])
+        # Repetir el bloqueo no pierde el estado que hay que devolver.
+        if usuario.estado_cuenta != Usuario.Estado.BLOQUEADA:
+            usuario.estado_previo = usuario.estado_cuenta
+            usuario.estado_cuenta = Usuario.Estado.BLOQUEADA
+            usuario.save(update_fields=["estado_cuenta", "estado_previo"])
         anotar("cuenta.bloqueada", usuario.pk, actor_id=actor_id)
     sesiones.revocar(usuario_id, sesiones.vigentes(usuario_id))
     evento = {
