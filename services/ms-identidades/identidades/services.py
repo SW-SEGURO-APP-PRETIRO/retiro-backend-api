@@ -7,7 +7,7 @@ from datetime import time
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import QuerySet
+from django.db.models import Case, IntegerField, QuerySet, Value, When
 
 from identidades.models import MembresiaInstitucion, PerfilPersona
 from shared.event_bus import publicar_evento_auditoria
@@ -54,6 +54,31 @@ def con_perfiles(membresias: list[MembresiaInstitucion]) -> list[MembresiaInstit
     for membresia in membresias:
         membresia.perfil = perfiles.get(membresia.usuario_id)
     return membresias
+
+
+def perfil_en_plantel(actor, perfil_id: int) -> PerfilPersona:
+    """Un perfil y su membresía en el plantel del token. `ms-estudiantes` lo usa al vincular a un padre.
+
+    Solo para un administrador escolar activo. Si la cuenta no tiene membresía en ese plantel,
+    responde como si el perfil no existiera: no se revela que pertenece a otro colegio.
+    Si tuvo varias, trae la activa; si ninguna lo está, la más reciente.
+    """
+    _exigir_activo(actor, _administradores_activos(actor))
+    perfil = PerfilPersona.objects.filter(pk=perfil_id).first()
+    membresia = None
+    if perfil is not None:
+        membresia = (
+            MembresiaInstitucion.objects.filter(usuario_id=perfil.usuario_id, institucion_id=actor.institucion_id)
+            .order_by(
+                Case(When(estado=Estado.ACTIVA, then=Value(0)), default=Value(1), output_field=IntegerField()),
+                "-pk",
+            )
+            .first()
+        )
+    if membresia is None:
+        raise PerfilNoEncontrado("El perfil no existe en el plantel.")
+    perfil.membresia = membresia
+    return perfil
 
 
 def mi_perfil(actor) -> PerfilPersona | None:

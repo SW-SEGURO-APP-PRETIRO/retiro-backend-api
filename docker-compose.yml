@@ -95,6 +95,7 @@ services:
       DB_NOTIFICACIONES_PASSWORD: ${DB_NOTIFICACIONES_PASSWORD:?Set DB_NOTIFICACIONES_PASSWORD in .env}
       DB_CHAT_PASSWORD: ${DB_CHAT_PASSWORD:?Set DB_CHAT_PASSWORD in .env}
       DB_AUDITORIA_PASSWORD: ${DB_AUDITORIA_PASSWORD:?Set DB_AUDITORIA_PASSWORD in .env}
+      DB_AUDITORIA_MIGRATOR_PASSWORD: ${DB_AUDITORIA_MIGRATOR_PASSWORD:?Set DB_AUDITORIA_MIGRATOR_PASSWORD in .env}
     volumes:
       - ./sql-init:/sql-init:ro
     depends_on:
@@ -144,7 +145,8 @@ services:
     restart: unless-stopped
 
   minio:
-    image: minio/minio:latest
+    # Fork comunitario mantenido de MinIO (Docker Hub retiró minio/minio y minio/mc en sep. 2026).
+    image: pgsty/silo:RELEASE.2026-12-26T00-00-00Z
     networks:
       - backend_internal
     command: server /data --console-address ":9001"
@@ -154,10 +156,16 @@ services:
       MINIO_REGION_NAME: ${MINIO_REGION:-us-east-1}
     volumes:
       - minio_data:/data
+    healthcheck:
+      test: ["CMD", "silo", "healthcheck", "--quiet", "ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     restart: unless-stopped
 
   minio-init:
-    image: minio/mc:latest
+    image: pgsty/silo:RELEASE.2026-12-26T00-00-00Z
     networks:
       - backend_internal
     entrypoint:
@@ -182,19 +190,39 @@ services:
       MINIO_BUCKET_DOCUMENTOS: ${MINIO_BUCKET_DOCUMENTOS:?Set MINIO_BUCKET_DOCUMENTOS in .env}
       MINIO_BUCKET_EVIDENCIAS: ${MINIO_BUCKET_EVIDENCIAS:?Set MINIO_BUCKET_EVIDENCIAS in .env}
     depends_on:
-      - minio
+      minio:
+        condition: service_healthy
     restart: "no"
 
   gateway:
-    image: caddy:2-alpine
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
     networks:
       - edge
       - backend_internal
     ports:
       - "127.0.0.1:${GATEWAY_HOST_PORT:-8443}:443"
+    environment:
+      GATEWAY_SITE_ADDRESS: ${GATEWAY_SITE_ADDRESS:-localhost}
+      GATEWAY_TLS: ${GATEWAY_TLS:-internal}
+      CHAT_UPSTREAM: ${CHAT_UPSTREAM:-ms-chat:8000}
+      CHAT_WS_UPSTREAM: ${CHAT_WS_UPSTREAM:-ms-chat:8000}
+      GATEWAY_RATE_LIMIT_AUTH_EVENTS: ${GATEWAY_RATE_LIMIT_AUTH_EVENTS:-30}
+      GATEWAY_RATE_LIMIT_AUTH_WINDOW: ${GATEWAY_RATE_LIMIT_AUTH_WINDOW:-1m}
+      GATEWAY_RATE_LIMIT_API_EVENTS: ${GATEWAY_RATE_LIMIT_API_EVENTS:-120}
+      GATEWAY_RATE_LIMIT_API_WINDOW: ${GATEWAY_RATE_LIMIT_API_WINDOW:-1m}
+      GATEWAY_RATE_LIMIT_WS_EVENTS: ${GATEWAY_RATE_LIMIT_WS_EVENTS:-30}
+      GATEWAY_RATE_LIMIT_WS_WINDOW: ${GATEWAY_RATE_LIMIT_WS_WINDOW:-1m}
     volumes:
       - ./gateway/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-check-certificate -qO- https://localhost/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     restart: unless-stopped
 
   ms-instituciones:
@@ -258,6 +286,16 @@ services:
       MINIO_BUCKET_DOCUMENTOS: ${MINIO_BUCKET_DOCUMENTOS:?Set MINIO_BUCKET_DOCUMENTOS in .env}
       MINIO_REGION: ${MINIO_REGION:-us-east-1}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+    # Reemplaza el depends_on de la base: el alta de padre guarda la foto en el bucket que crea minio-init.
+    depends_on:
+      sql-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
 
   ms-auth:
     <<: *django-service-base
@@ -364,6 +402,15 @@ services:
     secrets:
       - jwt_public_key
       - fernet_key
+    depends_on:
+      sql-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
 
   ms-cuidadores:
     <<: *django-service-base
@@ -399,14 +446,38 @@ services:
       - fernet_key
       - hmac_autorizaciones_key
 
+  ms-auditoria-migrate:
+    <<: *django-worker-base
+    build:
+      context: .
+      dockerfile: services/ms-auditoria/Dockerfile
+    command: ["python", "manage.py", "migrate", "--noinput"]
+    restart: "no"
+    environment:
+      <<: *django-env-base
+      SERVICE_NAME: ms-auditoria
+      DJANGO_SECRET_KEY: ${MS_AUDITORIA_SECRET_KEY:?Set MS_AUDITORIA_SECRET_KEY in .env}
+      DB_HOST: sqlserver
+      DB_PORT: "1433"
+      DB_NAME: db_auditoria
+      DB_USER: usr_auditoria_migrator
+      DB_PASSWORD: ${DB_AUDITORIA_MIGRATOR_PASSWORD:?Set DB_AUDITORIA_MIGRATOR_PASSWORD in .env}
+
   ms-auditoria:
     <<: *django-service-base
     build:
       context: .
       dockerfile: services/ms-auditoria/Dockerfile
-    command: >
-      sh -c "python manage.py migrate --noinput &&
-             python manage.py runserver 0.0.0.0:8000"
+    command: ["python", "manage.py", "runserver", "0.0.0.0:8000", "--noreload"]
+    depends_on:
+      sql-init:
+        condition: service_completed_successfully
+      ms-auditoria-migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     environment:
       <<: *django-env-base
       SERVICE_NAME: ms-auditoria
@@ -423,6 +494,15 @@ services:
       context: .
       dockerfile: services/ms-auditoria/Dockerfile
     command: ["python", "manage.py", "consumir_auditoria"]
+    depends_on:
+      sql-init:
+        condition: service_completed_successfully
+      ms-auditoria-migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     environment:
       <<: *django-env-base
       SERVICE_NAME: ms-auditoria

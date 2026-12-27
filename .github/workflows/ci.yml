@@ -1,5 +1,5 @@
-# Revisa contratos, servicios, infraestructura local, secretos, dependencias e imágenes (BE-5.4, #48).
-# Los servicios se buscan en services/: uno nuevo entra solo. Falta /metrics, Prometheus y Grafana.
+# Revisa contratos, servicios, infraestructura local, observabilidad, secretos, dependencias e imágenes (BE-5.4, #48).
+# Los servicios se buscan en services/: uno nuevo entra solo.
 name: ci
 
 on:
@@ -146,7 +146,9 @@ jobs:
           python-version: "3.12"
 
       - name: docker compose config
-        run: docker compose --env-file .env.example config --quiet
+        run: |
+          docker compose --env-file .env.example config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.observability.yml --env-file .env.example config --quiet
 
       - name: pytest de sql-init y Compose
         run: |

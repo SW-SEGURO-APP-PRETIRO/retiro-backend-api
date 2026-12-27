@@ -1,11 +1,13 @@
 from django.urls import path
 
 from cuentas import views, views_internas as internas
+from shared.metricas import rutas_metricas
 
 RUTA = "api/v1/auth/"
 
 urlpatterns = [
     path("health", views.health),
+    *rutas_metricas(),
     path(f"{RUTA}ingresar/", views.IngresarView.as_view()),
     path(f"{RUTA}refresh/", views.RefrescarView.as_view()),
     path(f"{RUTA}cerrar-sesion/", views.CerrarSesionView.as_view()),
