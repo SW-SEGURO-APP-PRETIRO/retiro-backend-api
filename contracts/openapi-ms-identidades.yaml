@@ -538,6 +538,49 @@ paths:
                 $ref: '#/components/schemas/DetalleError'
           description: Falta ms-auth, MinIO o la llave de cifrado. Si el alta quedó
             guardada sin enviar la clave, repetir la misma alta la envía.
+  /api/v1/identidades/perfiles/{id}/:
+    get:
+      operationId: ver_perfil_en_plantel
+      description: Para un administrador escolar activo; no exige `step_up`. `ms-estudiantes`
+        la usa con el token de quien vincula a un padre, para comprobar que el perfil
+        es un PADRE activo del plantel. Trae la membresía activa del plantel del token
+        o, si no hay, la más reciente.
+      summary: Ver un perfil y su membresía en el plantel
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Perfil
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PerfilEnPlantel'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No es un administrador escolar activo del plantel.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No existe, o no tiene membresía en el plantel del token.
   /health:
     get:
       operationId: health_retrieve
@@ -965,6 +1008,28 @@ components:
       - puerta_id
       - rol
       - usuario_id
+    MembresiaEnPlantel:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        institucion_id:
+          type: integer
+          readOnly: true
+        rol:
+          allOf:
+          - $ref: '#/components/schemas/RolEnum'
+          readOnly: true
+        estado:
+          allOf:
+          - $ref: '#/components/schemas/EstadoEnum'
+          readOnly: true
+      required:
+      - estado
+      - id
+      - institucion_id
+      - rol
     MiPerfil:
       type: object
       properties:
@@ -1035,6 +1100,32 @@ components:
           type: integer
       required:
       - perfil_id
+    PerfilEnPlantel:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        usuario_id:
+          type: integer
+          readOnly: true
+        nombres:
+          type: string
+          readOnly: true
+        apellidos:
+          type: string
+          readOnly: true
+        membresia:
+          allOf:
+          - $ref: '#/components/schemas/MembresiaEnPlantel'
+          readOnly: true
+          description: La del plantel del token.
+      required:
+      - apellidos
+      - id
+      - membresia
+      - nombres
+      - usuario_id
     RolAdministradorEnum:
       enum:
       - ADMIN_ESCOLAR

@@ -75,4 +75,7 @@ with open(env("JWT_PUBLIC_KEY_PATH")) as _f:
 REDIS_URL = env("REDIS_URL")
 RABBITMQ_URL = env("RABBITMQ_URL")
 
+from shared.metricas import configurar_metricas
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+configurar_metricas(INSTALLED_APPS, MIDDLEWARE)
