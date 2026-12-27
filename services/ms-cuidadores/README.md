@@ -138,10 +138,21 @@ cifrado son los de `shared/fotos_documento.py`: cabecera, máximo 5 MB y 20 mega
 - Conectar el puerto `Cuentas` con `ms-auth`, `ms-identidades` y el correo SMTP.
 - Guardar las fotos en MinIO (BE-5.2). Mientras tanto, `aplicar_retencion` termina con error.
 - Que `ms-retiros` consulte la verificación antes de emitir y de validar un pase (BE-3.x).
-- Programar el cron de `aplicar_retencion` cuando el servicio esté en `docker-compose.yml`.
+- Programar el cron de `aplicar_retencion` (necesita MinIO, BE-5.2).
 - Que `ms-estudiantes` llame a la ruta interna al vincular a un padre, y retirar su pase al revocar el vínculo.
 - Bandeja de salida para no perder `autorizacion.revocada` si RabbitMQ no responde (#41).
-- Registrar el servicio en `docker-compose.yml` y en el gateway.
+- Registrar el servicio en el gateway (#47).
+
+## Configuración
+
+Las variables están en [`.env.example`](.env.example). En `docker-compose.yml` el servicio es `ms-cuidadores` y recibe
+`jwt_public_key`, `fernet_key` y `hmac_autorizaciones_key` como secretos.
+
+- **Base de datos:** TLS estricto por defecto (`DB_ENCRYPT=true`, `DB_TRUST_SERVER_CERTIFICATE=false`), con
+  `shared/django_settings.py`. El Compose local confía en el certificado autofirmado de SQL Server.
+- **Llaves:** cada una llega en su variable (`JWT_PUBLIC_KEY`, `FERNET_KEY`, `HMAC_AUTORIZACIONES_KEY`) o, si está
+  vacía, en el archivo de su ruta `*_PATH`. La clave HMAC debe ser texto, de al menos 32 caracteres; un archivo
+  binario no sirve. `scripts/generar_secretos_locales.py` la genera en hexadecimal.
 
 ## Pruebas
 
