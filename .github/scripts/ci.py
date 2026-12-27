@@ -13,7 +13,7 @@ from pathlib import Path
 PLANTILLA = "_plantilla"
 # Un cambio aquí puede afectar a cualquier servicio.
 DEL_CI = (".github/workflows/ci.yml", ".github/scripts/")
-OBLIGATORIOS = ("detectar", "contrato", "shared", "bandit", "secretos")
+OBLIGATORIOS = ("detectar", "contrato", "shared", "infra", "bandit", "secretos")
 
 
 def servicios_existentes(raiz: Path) -> list[str]:

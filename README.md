@@ -75,7 +75,7 @@ No ejecutar `docker compose up <servicio>` hasta que el servicio esté registrad
 
 ### Revisión automática (CI)
 
-`.github/workflows/ci.yml` corre en cada PR y prueba solo los servicios que cambian. Un cambio en `shared/` o en el propio CI los prueba todos, igual que cada fusión en `main`. Un servicio nuevo entra solo si tiene `manage.py`, y falla si no trae `tests/settings.py` y al menos un `tests/test_*.py`. Si publica `contracts/openapi-<servicio>.yaml`, ese archivo debe ser igual al que genera el código. El job `resultado` resume todos los demás.
+`.github/workflows/ci.yml` corre en cada PR y prueba solo los servicios que cambian. Un cambio en `shared/` o en el propio CI los prueba todos, igual que cada fusión en `main`. Un servicio nuevo entra solo si tiene `manage.py`, y falla si no trae `tests/settings.py` y al menos un `tests/test_*.py`. Si publica `contracts/openapi-<servicio>.yaml`, ese archivo debe ser igual al que genera el código. El job `infra` revisa `sql-init/`, el Compose y `.env.example`. El job `resultado` resume todos los demás.
 
 Las pruebas usan SQLite: no comprueban concurrencia ni migraciones en SQL Server.
 

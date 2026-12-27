@@ -1,4 +1,4 @@
-# Revisa contratos, servicios, secretos, dependencias e imágenes (BE-5.4, #48).
+# Revisa contratos, servicios, infraestructura local, secretos, dependencias e imágenes (BE-5.4, #48).
 # Los servicios se buscan en services/: uno nuevo entra solo. Falta /metrics, Prometheus y Grafana.
 name: ci
 
@@ -126,10 +126,32 @@ jobs:
         with:
           python-version: "3.12"
 
+      # La plantilla no trae las dos librerías que usa shared/fotos_documento.py.
       - name: pytest de shared
         run: |
-          python -m pip install --disable-pip-version-check -q -r services/_plantilla/requirements.txt
+          python -m pip install --disable-pip-version-check -q -r services/_plantilla/requirements.txt \
+            'cryptography>=42.0' 'Pillow>=10.3'
           python -m pytest -c shared/pytest.ini shared -q
+
+  # Creación de las bases, Compose, .env.example y scripts/. No levanta contenedores.
+  infra:
+    name: infra
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: docker compose config
+        run: docker compose --env-file .env.example config --quiet
+
+      - name: pytest de sql-init y Compose
+        run: |
+          python -m pip install --disable-pip-version-check -q pytest pyyaml 'PyJWT[crypto]>=2.8'
+          python -m pytest sql-init/tests -q
 
   servicio:
     name: servicio (${{ matrix.servicio }})
@@ -231,8 +253,11 @@ jobs:
         with:
           fetch-depth: 0
 
+      # En una PR, HEAD es la fusión de prueba; en un push pueden llegar varios commits.
       - name: gitleaks sobre los commits nuevos
         shell: bash
+        env:
+          RANGO: ${{ github.event_name == 'push' && format('{0}..{1}', github.event.before, github.sha) || 'HEAD^1..HEAD' }}
         run: |
           set -euo pipefail
           ver=8.30.1
@@ -242,7 +267,7 @@ jobs:
             "https://github.com/gitleaks/gitleaks/releases/download/v${ver}/${archivo}"
           echo "${suma}  /tmp/${archivo}" | sha256sum -c -
           tar -C /tmp -xzf "/tmp/${archivo}" gitleaks
-          /tmp/gitleaks git . --log-opts="HEAD^1..HEAD" --redact --no-banner --verbose
+          /tmp/gitleaks git . --log-opts="$RANGO" --redact --no-banner --verbose
 
   dependencias:
     name: dependencias
@@ -297,7 +322,7 @@ jobs:
   resultado:
     name: resultado
     if: always()
-    needs: [detectar, contrato, shared, servicio, bandit, secretos, dependencias, imagen]
+    needs: [detectar, contrato, shared, infra, servicio, bandit, secretos, dependencias, imagen]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
