@@ -64,6 +64,20 @@ class ReautenticacionFallida(ErrorAuth):
     http = status.HTTP_401_UNAUTHORIZED
 
 
+class PermisoDenegado(ErrorAuth):
+    codigo = "PERMISO_DENEGADO"
+    mensaje = "No tiene permiso para esta operación."
+    http = status.HTTP_403_FORBIDDEN
+
+
+class ReautenticacionRequerida(ErrorAuth):
+    """El access sirve, pero no trae `step_up`: hay que pasar por `reautenticar/`."""
+
+    codigo = "REAUTENTICACION_REQUERIDA"
+    mensaje = "Confirme su identidad para continuar."
+    http = status.HTTP_403_FORBIDDEN
+
+
 class Conflicto(ErrorAuth):
     codigo = "CONFLICTO"
     mensaje = "La operación choca con el estado actual de la cuenta."

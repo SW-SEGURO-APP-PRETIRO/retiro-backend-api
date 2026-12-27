@@ -28,6 +28,8 @@ class Usuario(models.Model):
     reautenticaciones_fallidas = models.PositiveSmallIntegerField(default=0)
     reautenticacion_bloqueada_hasta = models.DateTimeField(null=True, blank=True)
     estado_cuenta = models.CharField(max_length=9, choices=Estado.choices, default=Estado.PENDIENTE)
+    # Estado al que vuelve al desbloquearla. Sin él, un postulante sin aprobar quedaría ACTIVA.
+    estado_previo = models.CharField(max_length=9, blank=True, default="")
     # Rol global, sin plantel. Solo lo pone el comando `crear_admin_sistema`, nunca una ruta HTTP.
     es_admin_sistema = models.BooleanField(default=False)
     # Plantel que postuló esta cuenta. Sin él, `ms-instituciones` podría activar o borrar otra.
@@ -43,6 +45,10 @@ class Usuario(models.Model):
             ),
             models.CheckConstraint(
                 condition=Q(estado_cuenta__in=["PENDIENTE", "ACTIVA", "BLOQUEADA"]), name="ck_usuario_estado"
+            ),
+            models.CheckConstraint(
+                condition=Q(estado_previo="") | Q(estado_cuenta="BLOQUEADA", estado_previo__in=["PENDIENTE", "ACTIVA"]),
+                name="ck_usuario_estado_previo",
             ),
             models.CheckConstraint(
                 condition=Q(es_admin_sistema=False) | Q(institucion_postulada_id__isnull=True),

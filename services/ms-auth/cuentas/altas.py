@@ -60,6 +60,11 @@ def desactivar_postulante(institucion_id: int, usuario_id: int | None) -> None:
     if usuario.estado_cuenta == Estado.ACTIVA:
         _cambiar_estado(usuario, Estado.PENDIENTE)
         anotar("cuenta.desactivada", usuario.pk, motivo="aprobacion_deshecha")
+    elif usuario.estado_previo == Estado.ACTIVA:
+        # Si no, al desbloquearla quedaría activa con el plantel sin aprobar.
+        usuario.estado_previo = Estado.PENDIENTE
+        usuario.save(update_fields=["estado_previo"])
+        anotar("cuenta.desactivada", usuario.pk, motivo="aprobacion_deshecha")
 
 
 @transaction.atomic

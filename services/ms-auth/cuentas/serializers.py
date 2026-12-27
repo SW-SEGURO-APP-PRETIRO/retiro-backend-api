@@ -2,6 +2,8 @@ import re
 
 from rest_framework import serializers
 
+from cuentas.models import Usuario
+
 
 class Estricto(serializers.Serializer):
     """Rechaza campos desconocidos: el contrato usa `additionalProperties: false`."""
@@ -105,3 +107,10 @@ class CuentaSerializer(Estricto):
 
 class VacioSerializer(Estricto):
     pass
+
+
+class FiltroCuentasSerializer(Estricto):
+    """Pedir `rol` o `institucion_id` da 400: ignorarlos mostraría cuentas que no son del filtro."""
+
+    estado = serializers.ChoiceField(Usuario.Estado.choices, required=False)
+    pagina = serializers.IntegerField(min_value=1, required=False)

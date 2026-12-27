@@ -90,6 +90,7 @@ erDiagram
         int reautenticaciones_fallidas
         datetime reautenticacion_bloqueada_hasta
         string estado_cuenta
+        string estado_previo "solo BLOQUEADA; estado al que vuelve"
         bigint institucion_postulada_id
         bool es_admin_sistema
         datetime creado_en
