@@ -458,10 +458,17 @@ def test_compose_redes_internas_sin_puertos_redis_auth_y_secretos(tmp_path):
         assert not svc.get("ports"), f"{internal_svc} no debe publicar puertos en docker-compose.yml"
 
     minio_svc = services["minio"]
+    assert minio_svc["image"].startswith("pgsty/silo:RELEASE.")
+    assert not minio_svc["image"].endswith(":latest")
     assert minio_svc["environment"]["MINIO_REGION_NAME"] == "us-east-1"
+    minio_hc = " ".join(minio_svc["healthcheck"]["test"])
+    assert "silo healthcheck" in minio_hc
+    assert "ready" in minio_hc
 
     minio_init = services["minio-init"]
+    assert minio_init["image"] == minio_svc["image"]
     assert minio_init["restart"] == "no"
+    assert minio_init["depends_on"]["minio"]["condition"] == "service_healthy"
     assert "MC_HOST_local" in minio_init["environment"]
     assert "MINIO_REGION" in minio_init["environment"]
     assert "MINIO_BUCKET_DOCUMENTOS" in minio_init["environment"]
@@ -801,6 +808,7 @@ def test_compose_registra_ms_instituciones_y_ms_estudiantes():
     assert est["depends_on"]["sql-init"]["condition"] == "service_completed_successfully"
     assert est["depends_on"]["redis"]["condition"] == "service_healthy"
     assert est["depends_on"]["rabbitmq"]["condition"] == "service_healthy"
+    assert est["depends_on"]["minio-init"]["condition"] == "service_completed_successfully"
 
 
 def test_compose_registra_ms_auth_y_ms_identidades():
