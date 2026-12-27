@@ -119,11 +119,11 @@ Todos fallan cerrados: si no responden, no se concede nada y la respuesta es 503
   `perfil_id` entero positivo, con el rol y el plantel esperados. Si no responde, 503 y la autorización queda
   aprobada: repetir la aprobación reintenta solo la cuenta. Si el correo o la cédula ya son de otra cuenta, 409.
   Sin `MS_IDENTIDADES_URL`, 503.
-
-  Límite conocido: si la cuenta se creó y activó, pero la respuesta con el `perfil_id` no llegó, repetir la
-  aprobación responde 409 y el fijo se queda sin cuenta enlazada. Ver el límite del mismo nombre en el README
-  de `ms-identidades`; se resolverá cuando el 409 de `ms-auth` incluya el `usuario_id`.
-- **Almacén de fotos:** sin conectar; responde 503 hasta BE-5.2.
+  Si la cuenta se creó y activó pero la respuesta con el `perfil_id` no llegó, repetir la aprobación lo recupera:
+  `ms-identidades` reconoce la misma alta y devuelve el mismo `perfil_id` sin enviar otra clave.
+- **Almacén de fotos:** MinIO/S3 con `MINIO_ENDPOINT_URL`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`,
+  `MINIO_BUCKET_DOCUMENTOS` y `MINIO_REGION`; el bucket lo crea `minio-init` en Compose. Las fotos van cifradas con
+  Fernet y la clave del objeto no revela la cédula. Sin `MINIO_ENDPOINT_URL`, registrar un cuidador responde 503.
 - **Rutas internas:** exigen `INTERNAL_SERVICE_TOKEN`, de al menos 32 caracteres. Vacío: nadie entra.
 
 ## Eventos

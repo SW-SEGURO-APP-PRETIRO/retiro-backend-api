@@ -88,12 +88,12 @@ Límite conocido: si se repite un alta ya guardada con la misma cédula pero con
 `ms-auth` ya creó una cuenta `PENDIENTE` para ese correo. Nadie puede ingresar con ella: no tiene clave ni perfil.
 Evitarlo exigiría saber el correo antes de llamar a `ms-auth`, y este servicio no lo guarda.
 
-Límite conocido: una vez **activada** la cuenta, repetir la misma alta responde 409, porque `ms-auth` solo devuelve
-la misma cuenta mientras está `PENDIENTE`. Afecta sobre todo al cuidador fijo: si `ms-cuidadores` no recibió el
-`perfil_id` (respuesta perdida), no puede volver a obtenerlo. Responder con el perfil de la misma cédula no es
-seguro: si el colegio corrigió el correo, entregaría el cuidador a la cuenta del correo anterior. Se resolverá
-cuando el 409 de `internos/cuentas/` en `ms-auth` incluya el `usuario_id`: con él se comprueba que esa cuenta ya
-tiene este perfil y esta membresía, y se responde 200.
+Cuenta ya **activada**: `ms-auth` solo devuelve la misma cuenta mientras está `PENDIENTE`; después responde 409
+con su `usuario_id` en `error.detalles` (#105). Para el **cuidador fijo** (`ms-cuidadores` repite el alta si no
+recibió el `perfil_id`), si esa cuenta ya tiene el perfil con la misma cédula y los mismos datos, y la membresía
+`CUIDADOR_FIJO` activa en este plantel, se responde 200 con el mismo `perfil_id` y `clave_temporal: CUENTA_ACTIVA`:
+no se envía otra clave. Si algo no coincide, sigue el 409: el correo puede ser de otra persona. Para los demás roles,
+repetir un alta con la cuenta ya activa es 409.
 
 Variables: `MS_AUTH_URL`, `MS_AUTH_TIMEOUT_SECONDS`, `FERNET_KEY` o `FERNET_KEY_PATH`, y `MINIO_*` (ver
 [`.env.example`](.env.example)). Sin ellas, estas dos rutas responden 503 y el resto del servicio funciona igual.

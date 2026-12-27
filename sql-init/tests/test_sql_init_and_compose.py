@@ -893,6 +893,19 @@ def test_compose_registra_ms_cuidadores():
     assert cui["environment"]["MS_ESTUDIANTES_URL"] == "http://ms-estudiantes:8000"
     assert cui["environment"]["INTERNAL_SERVICE_TOKEN"] == services["ms-auth"]["environment"]["INTERNAL_SERVICE_TOKEN"]
 
+    # Las fotos van al mismo MinIO y bucket que las de ms-identidades, y ese bucket lo crea minio-init.
+    ids = services["ms-identidades"]["environment"]
+    for variable in (
+        "MINIO_ENDPOINT_URL", "MINIO_ACCESS_KEY", "MINIO_SECRET_KEY", "MINIO_BUCKET_DOCUMENTOS", "MINIO_REGION",
+    ):
+        assert cui["environment"][variable] == ids[variable], variable
+    assert {nombre: dep["condition"] for nombre, dep in cui["depends_on"].items()} == {
+        "sql-init": "service_completed_successfully",
+        "redis": "service_healthy",
+        "rabbitmq": "service_healthy",
+        "minio-init": "service_completed_successfully",
+    }
+
     for nombre in ("ms-identidades", "ms-cuidadores"):
         for variable in ("DB_ENCRYPT", "DB_TRUST_SERVER_CERTIFICATE"):
             assert variable in services[nombre]["environment"], f"{nombre} no recibe {variable}"

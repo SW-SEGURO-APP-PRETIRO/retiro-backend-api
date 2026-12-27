@@ -53,7 +53,12 @@ class AltaGuardiaSerializer(DatosPersonaSerializer):
 
 class AltaConCuentaSerializer(MembresiaSerializer):
     clave_temporal = serializers.ChoiceField(
-        choices=[ENVIADA], read_only=True, help_text="La clave sale solo por correo: nunca aparece en la respuesta."
+        choices=[ENVIADA, altas.CUENTA_ACTIVA],
+        read_only=True,
+        help_text=(
+            "La clave sale solo por correo: nunca aparece en la respuesta. `CUENTA_ACTIVA`: solo en el alta del "
+            "cuidador fijo repetida cuando su cuenta ya estaba activa; no se envió otra clave."
+        ),
     )
 
     class Meta(MembresiaSerializer.Meta):
@@ -64,7 +69,9 @@ class AltaConCuentaSerializer(MembresiaSerializer):
 RESPUESTAS = {
     201: OpenApiResponse(AltaConCuentaSerializer, "Cuenta, perfil y membresía creados; la clave salió por correo."),
     200: OpenApiResponse(
-        AltaConCuentaSerializer, "La misma alta ya estaba guardada con la cuenta pendiente: se reenvió la clave."
+        AltaConCuentaSerializer,
+        "La misma alta ya estaba guardada con la cuenta pendiente: se reenvió la clave. En el cuidador fijo, también "
+        "si la cuenta ya estaba activa: entonces no se envía clave (`clave_temporal: CUENTA_ACTIVA`).",
     ),
     400: DATOS_INVALIDOS,
     401: NO_AUTENTICADO,
@@ -166,7 +173,8 @@ class AltaCuidadorFijoView(APIView):
 
 
 def _responder(membresia, creada: bool) -> Response:
+    clave = getattr(membresia, "clave_temporal", ENVIADA)
     membresia = services.con_perfiles([membresia])[0]
-    membresia.clave_temporal = ENVIADA
+    membresia.clave_temporal = clave
     codigo = status.HTTP_201_CREATED if creada else status.HTTP_200_OK
     return Response(AltaConCuentaSerializer(membresia).data, status=codigo)
