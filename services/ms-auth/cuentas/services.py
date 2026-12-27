@@ -131,7 +131,13 @@ def refrescar(*, refresh: str) -> dict:
     claims = tokens.leer(refresh, "refresh")
     with transaction.atomic():
         usuario = _con_sesion(claims)
-        return tokens.emitir_access(usuario.pk, _contexto_vigente(usuario), sesion=claims["jti"])
+        # Sin plantel anotado, una suspensión anterior no la habría cerrado: hay que ingresar otra vez.
+        if not sesiones.tiene_plantel(usuario.pk, claims["jti"]):
+            raise SesionInvalida
+        contexto = _contexto_vigente(usuario)
+        # Si la persona cambió de plantel, su sesión pasa a cerrarse con el nuevo.
+        sesiones.anotar(usuario.pk, claims["jti"], claims["jti"], claims["exp"], contexto.institucion_id)
+        return tokens.emitir_access(usuario.pk, contexto, sesion=claims["jti"])
 
 
 @sensitive_variables("refresh")

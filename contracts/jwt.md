@@ -103,8 +103,11 @@ El JWT no se puede borrar antes de `exp`. Para cortar el acceso ya (cuenta bloqu
 
 1. `ms-auth` escribe una clave Redis `jti_revocado:<jti>` con `EX` igual al tiempo que le queda al token. Un set no sirve: Redis no pone un TTL distinto en cada miembro.
 2. `shared/jwt_auth.py` comprueba la firma, el `exp` y esa clave. Si existe, responde 401 aunque la firma sea válida. El header es `WWW-Authenticate: Bearer`; sin él, DRF devolvería 403.
-3. Bloquear una cuenta escribe la clave de cada `jti` de access y refresh emitido a ese `sub` que siga vigente (como máximo, los de los últimos 15 minutos para el access y los de los últimos 7 días para el refresh). `ms-auth` los tiene anotados en Redis, en `sesiones:<sub>`.
+3. Bloquear una cuenta escribe la clave de cada `jti` de access y refresh emitido a ese `sub` que siga vigente (como máximo, los de los últimos 15 minutos para el access y los de los últimos 7 días para el refresh). `ms-auth` los tiene anotados en Redis, en `sesiones:<sub>`, con el plantel de cada uno.
 4. Recuperar la contraseña revoca lo mismo. En cambio, el bloqueo de 15 minutos por fallar el ingreso no revoca nada: si lo hiciera, cualquiera que sepa el correo podría cerrarle la sesión a su dueño.
+5. Suspender un plantel y dar de baja una membresía llegan por la cola `auth.revocaciones`. El proceso `consumir_revocaciones` de `ms-auth` hace lo del punto 1 con los tokens de ese plantel, o de esa cuenta en ese plantel.
+6. Mientras el plantel esté en `instituciones_suspendidas` (Redis, lo escribe `ms-instituciones`), `ms-auth` no emite ningún token para él. El ingreso responde `AUTENTICACION_FALLIDA`; renovar y reautenticar, `TOKEN_INVALIDO`. Si Redis no responde, 503. `ADMIN_SISTEMA` no tiene plantel y no le afecta.
+7. Un refresh sin plantel anotado (emitido antes de este cambio) no se renueva: responde `TOKEN_INVALIDO` y hay que ingresar otra vez.
 
 ## Reautenticación
 

@@ -37,7 +37,7 @@ Envía una clave temporal al correo y no la muestra en pantalla. Si falla a medi
 ## Qué falta
 
 - **Ruta para bloquear cuentas (BE-1.10):** `services.bloquear_cuenta` ya existe; falta la ruta que la use.
-- **Leer `auth.revocaciones`:** al dar de baja una membresía o suspender un plantel, el access ya emitido sigue valiendo hasta 15 minutos. Con la baja de la membresía ya no se puede renovar; con la suspensión del plantel, todavía sí.
+- **Aviso de baja de membresía:** `ms-identidades` todavía no publica `membresia.desactivada` en `auth.revocaciones` (#15). Hasta entonces, quien pierde su membresía ya no renueva, pero su access vale hasta 15 minutos más.
 - **Gateway:** sus rutas no están publicadas (#47).
 
 ## Aviso `cuenta.bloqueada`
@@ -49,6 +49,27 @@ Lo recibe `ms-retiros` por la cola `retiros.revocaciones`, para invalidar los pa
 ```
 
 `institucion_id` va en `null` porque la cuenta es global. Puede llegar repetido. Si Redis o RabbitMQ fallan, la cuenta queda bloqueada, se responde 503 y repetir la operación envía el aviso que faltó.
+
+## Cierre de sesiones por `auth.revocaciones`
+
+Lo hace un proceso aparte, `ms-auth-worker` en `docker-compose.yml`:
+
+```bash
+python manage.py consumir_revocaciones
+```
+
+| Aviso | Lo publica | Qué cierra |
+|---|---|---|
+| `institucion.estado` con `revocar_tokens: true` | `ms-instituciones` | Los tokens de ese plantel. |
+| `membresia.desactivada` | `ms-identidades` (pendiente, #15) | Los tokens de esa cuenta en ese plantel. |
+
+- **Volver a entrar no depende del aviso.** Antes de entregar un token, `tokens.py` mira si el plantel está en `instituciones_suspendidas` (Redis). Así, un aviso atrasado no abre ni bloquea un plantel. Si Redis no responde, 503.
+- **Ingreso simultáneo:** el token se anota primero y después se mira la suspensión. O el ingreso ve la suspensión, o el proceso ve el token.
+- **Aviso repetido:** se descarta por `event_id`. **Atrasado:** puede cerrar también una sesión abierta tras reactivar ese mismo plantel; la persona ingresa otra vez.
+- **Mal formado:** termina en `auth.revocaciones.dlq` y el proceso sigue. Conviene revisar esa cola: un aviso ahí es una sesión que quizá no se cerró.
+- **Redis o la base caídos:** el proceso espera y repite cada 5 segundos, sin perder el aviso.
+- **Sesiones anteriores a este cambio:** no tienen plantel anotado y no se pueden renovar; hay que ingresar una vez más. Su access vence solo, en 15 minutos como máximo.
+- Cada cuenta cerrada deja `cuenta.sesiones_cerradas` en la bitácora, con motivo `plantel_suspendido` o `membresia_desactivada`.
 
 ## Logs y bitácora
 
