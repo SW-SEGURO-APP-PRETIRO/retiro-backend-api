@@ -82,3 +82,19 @@ class EventoAuditoria(models.Model):
 
     def __str__(self):
         return f"[{self.institucion_id}#{self.secuencia}] {self.tipo} {self.resultado}"
+
+
+class UltimoEventoConocido(models.Model):
+    """Guarda, en una tabla aparte, la última secuencia y hash conocidos de cada
+    institución (#38): ningún trigger de EventoAuditoria cubre `TRUNCATE`, así que
+    si alguien vacía la tabla por fuera de Django, verificar_cadena() vería una
+    bitácora vacía y la daría por válida. Al comparar contra este checkpoint
+    (en otra tabla, no afectada por ese TRUNCATE) se detecta el borrado.
+    """
+
+    institucion_id = models.PositiveBigIntegerField(primary_key=True)
+    ultima_secuencia = models.PositiveBigIntegerField()
+    ultimo_hash = models.CharField(max_length=64)
+
+    def __str__(self):
+        return f"[{self.institucion_id}] ultima secuencia {self.ultima_secuencia}"
