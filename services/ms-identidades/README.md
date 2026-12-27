@@ -32,6 +32,7 @@ Contrato: [`contracts/openapi-ms-identidades.yaml`](../../contracts/openapi-ms-i
 | `POST /api/v1/identidades/membresias/<id>/desactivar/` | `ADMIN_ESCOLAR` + `step_up` | Baja. Publica `membresia.desactivada` |
 | `POST /api/v1/identidades/membresias/<id>/reactivar/` | `ADMIN_ESCOLAR` + `step_up` | Reactivación |
 | `GET /api/v1/identidades/mi-perfil/` | Cualquier rol | Datos propios y, para el guardia, puerta y jornada |
+| `GET /api/v1/identidades/perfiles/<id>/` | `ADMIN_ESCOLAR` | Nombre y membresía de un perfil en su plantel, sin cédula. `ms-estudiantes` la usa al vincular a un padre. 404 si no tiene membresía en ese plantel. |
 
 ### Para otros servicios
 
