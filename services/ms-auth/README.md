@@ -19,7 +19,7 @@ Para otros servicios, con `X-Internal-Service-Token` y sin pasar por el gateway:
 |---|---|---|
 | `postulantes/` | Datos y `password_hash` | `ms-instituciones` registra al primer administrador. Devuelve `usuario_id`. |
 | `postulantes/<institucion_id>/activar/`, `desactivar/` y `compensar/` | `institucion_id`, `usuario_id` | Aprobar, deshacer la aprobación o borrar la cuenta. |
-| `cuentas/` | `correo` | Crea una cuenta `PENDIENTE`. Devuelve `usuario_id`; 409 si el correo ya se usa. |
+| `cuentas/` | `correo` | Crea una cuenta `PENDIENTE`. Devuelve `usuario_id`. Si el correo ya se usa, 409 con `error.detalles.usuario_id`: la cuenta que lo tiene, para comprobar si es la misma alta repetida. `detalles` va vacío si es de un administrador del sistema. |
 | `cuentas/<usuario_id>/activar/` | `{}` | Envía la clave temporal y activa. Si la clave venció, envía otra. |
 
 Orden para dar de alta a un padre, guardia o cuidador fijo: `cuentas/`, guardar perfil y membresía en `ms-identidades`, y al final `activar/`. Así nadie recibe una clave de una cuenta incompleta.

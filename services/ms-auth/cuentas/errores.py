@@ -14,6 +14,11 @@ class ErrorAuth(Exception):
     mensaje = "La solicitud no es válida."
     http = status.HTTP_400_BAD_REQUEST
 
+    def __init__(self, **detalles):
+        """`detalles` sale en la respuesta: solo datos que quien llama puede ver."""
+        super().__init__()
+        self.detalles = detalles
+
 
 class AutenticacionFallida(ErrorAuth):
     """Única respuesta de un ingreso fallido: no dice cuál fue la causa."""
@@ -103,7 +108,7 @@ def manejar_error(exc, context):
         exc = getattr(context.get("view"), "error_de_esquema", ErrorAuth)()
     if isinstance(exc, ErrorAuth):
         _registrar(exc, context.get("request"))
-        cuerpo = {"error": {"codigo": exc.codigo, "mensaje": exc.mensaje, "detalles": {}}}
+        cuerpo = {"error": {"codigo": exc.codigo, "mensaje": exc.mensaje, "detalles": exc.detalles}}
         cabeceras = {"WWW-Authenticate": "Bearer"} if isinstance(exc, SesionInvalida) else None
         return Response(cuerpo, status=exc.http, headers=cabeceras)
     return exception_handler(exc, context)
