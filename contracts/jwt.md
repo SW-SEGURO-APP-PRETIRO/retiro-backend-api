@@ -19,7 +19,7 @@ Ninguna llave se commitea. `.gitignore` cubre `.env`, `.env.*` (salvo `.env.exam
 | Privada | Solo el contenedor de `ms-auth`, por secreto o volumen de lectura | `JWT_PRIVATE_KEY_PATH` | Repo, imagen, base de datos, logs, clientes |
 | Pública | Cada servicio que valida, por secreto o volumen de solo lectura | `JWT_PUBLIC_KEY_PATH`. El proceso la carga en el setting `JWT_PUBLIC_KEY`. No hay un segundo origen. | Repo. No hace falta para firmar |
 
-`.env.example` solo trae la ruta, nunca el PEM. Un ejemplo de desarrollo se genera fuera del árbol y se monta en `shared/keys/`, que ya está ignorado. Hoy ningún servicio firma: `ms-auth` todavía no existe y será el único que lea `JWT_PRIVATE_KEY_PATH`.
+`.env.example` solo trae la ruta, nunca el PEM. Un ejemplo de desarrollo se genera fuera del árbol y se monta en `shared/keys/`, que ya está ignorado. Solo `ms-auth` firma y lee `JWT_PRIVATE_KEY_PATH`.
 
 ## Dos tokens, no uno
 
@@ -69,7 +69,7 @@ Un access de reautenticación, emitido en ese mismo `iat`, queda así:
 
 - `sub`: `usuario_id`, string, siempre.
 - `perfil_id`: id del perfil civil, string, siempre. Va también en el refresh.
-- `rol`: uno de `ADMIN_SISTEMA`, `ADMIN_ESCOLAR`, `PADRE`, `GUARDIA`, `CUIDADOR_FIJO`. Lista cerrada. Otro valor invalida el token.
+- `rol`: uno de `ADMIN_SISTEMA`, `ADMIN_ESCOLAR`, `PADRE`, `GUARDIA`, `CUIDADOR_FIJO`. Lista cerrada. Otro valor invalida el token. Cada cuenta tiene un solo rol: con dos membresías activas no recibe token. `ADMIN_SISTEMA` sale de `db_auth`; los demás, de la membresía en `ms-identidades`.
 - `institucion_id`: entero, o `null` solo si el rol es `ADMIN_SISTEMA`. Los otros cuatro roles traen el id del plantel. El cuerpo de una petición no puede sustituir este valor.
 - `token_type`: `access` o `refresh`.
 - `jti`: id único del token. Sirve para la clave Redis `jti_revocado:<jti>`.

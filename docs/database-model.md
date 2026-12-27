@@ -82,11 +82,14 @@ erDiagram
         string password_hash
         text totp_secreto_cifrado
         bool totp_activo
+        bigint totp_ultimo_paso
         bool contrasena_temporal
         datetime expira_temporal
         int intentos_fallidos
         datetime bloqueado_hasta
         string estado_cuenta
+        bigint institucion_postulada_id
+        bool es_admin_sistema
         datetime creado_en
     }
     TokenRecuperacion {
