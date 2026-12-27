@@ -1,7 +1,12 @@
 """Errores con el cuerpo de contracts/auth.openapi.json: `{"error": {codigo, mensaje, detalles}}`."""
+import logging
+
 from rest_framework import exceptions, status
 from rest_framework.response import Response
 from rest_framework.views import exception_handler
+
+
+logger = logging.getLogger(__name__)
 
 
 class ErrorAuth(Exception):
@@ -83,7 +88,19 @@ def manejar_error(exc, context):
     if isinstance(exc, (exceptions.ValidationError, exceptions.ParseError, exceptions.UnsupportedMediaType)):
         exc = getattr(context.get("view"), "error_de_esquema", ErrorAuth)()
     if isinstance(exc, ErrorAuth):
+        _registrar(exc, context.get("request"))
         cuerpo = {"error": {"codigo": exc.codigo, "mensaje": exc.mensaje, "detalles": {}}}
         cabeceras = {"WWW-Authenticate": "Bearer"} if isinstance(exc, SesionInvalida) else None
         return Response(cuerpo, status=exc.http, headers=cabeceras)
     return exception_handler(exc, context)
+
+
+def _registrar(exc: ErrorAuth, request) -> None:
+    """Ruta, código y tipo de la causa. Nunca su texto: puede citar datos de la persona."""
+    grave = exc.http >= 500
+    causa = type(exc.__cause__).__name__ if exc.__cause__ else "-"
+    logger.log(
+        logging.ERROR if grave else logging.WARNING,
+        "%s %s respondió %s %s causa=%s",
+        getattr(request, "method", "-"), getattr(request, "path", "-"), exc.http, exc.codigo, causa,
+    )

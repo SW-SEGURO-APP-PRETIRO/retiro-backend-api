@@ -38,7 +38,6 @@ Envía una clave temporal al correo y no la muestra en pantalla. Si falla a medi
 
 - **Ruta para bloquear cuentas (BE-1.10):** `services.bloquear_cuenta` ya existe; falta la ruta que la use.
 - **Leer `auth.revocaciones`:** al dar de baja una membresía o suspender un plantel, el access ya emitido sigue valiendo hasta 15 minutos. Con la baja de la membresía ya no se puede renovar; con la suspensión del plantel, todavía sí.
-- **Auditoría:** ingresos fallidos y bloqueos todavía no se publican.
 - **Gateway:** sus rutas no están publicadas (#47).
 
 ## Aviso `cuenta.bloqueada`
@@ -50,6 +49,31 @@ Lo recibe `ms-retiros` por la cola `retiros.revocaciones`, para invalidar los pa
 ```
 
 `institucion_id` va en `null` porque la cuenta es global. Puede llegar repetido. Si Redis o RabbitMQ fallan, la cuenta queda bloqueada, se responde 503 y repetir la operación envía el aviso que faltó.
+
+## Logs y bitácora
+
+Cada hecho de seguridad deja dos rastros (`cuentas/auditoria.py`):
+
+1. **Una línea en el log:** `docker compose logs -f ms-auth`.
+2. **Un evento en `audit.events`:** `ms-auditoria` lo guarda en la tabla `EventoAuditoria` de `db_auditoria`, encadenado por hash. Va como `TECNICA` e `institucion_id` 0, que es lo que ve `ADMIN_SISTEMA`.
+
+```
+2026-12-26 21:10:04 WARNING cuentas.auditoria: auth.login resultado=FALLO cuenta=31 motivo=ingreso ip=190.12.3.4
+```
+
+| Tipo | Cuándo |
+|---|---|
+| `auth.login` | Ingreso correcto o fallido. |
+| `auth.totp_invalido` | Clave correcta y código incorrecto. |
+| `auth.bloqueo` | Tercer fallo seguido, al ingresar o al reautenticarse. |
+| `auth.reautenticacion`, `auth.cierre_sesion` | Uso de esas rutas. |
+| `auth.enrolamiento`, `auth.cambio_contrasena`, `auth.recuperacion` | Primer ingreso y recuperación. |
+| `cuenta.creada`, `cuenta.activada`, `cuenta.desactivada`, `cuenta.eliminada`, `cuenta.bloqueada` | Cambios de la cuenta. |
+
+- La cuenta va por su id. Nunca se escribe un correo, una clave, un código ni un token.
+- El motivo de un fallo se ve aquí, no en la respuesta: quien ingresa recibe siempre el mismo mensaje.
+- Los errores 5xx y las llamadas fallidas a otros servicios salen como `ERROR`, con el tipo de la causa.
+- El envío va en segundo plano. Si RabbitMQ no responde, el ingreso sigue y el hecho queda solo en el log.
 
 ## De qué depende
 

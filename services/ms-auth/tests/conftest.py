@@ -7,7 +7,7 @@ from django.contrib.auth.hashers import make_password
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from cuentas import almacen, correo, identidades, instituciones, totp
+from cuentas import almacen, auditoria, correo, identidades, instituciones, totp
 from cuentas.identidades import Contexto
 from cuentas.models import Usuario
 
@@ -88,6 +88,15 @@ def fuente(monkeypatch):
 @pytest.fixture(autouse=True)
 def correo_inmediato(monkeypatch):
     monkeypatch.setattr(correo, "en_segundo_plano", lambda funcion, *args: funcion(*args))
+
+
+@pytest.fixture(autouse=True)
+def eventos(monkeypatch):
+    """Lo que se envía a la bitácora. Las pruebas no confirman su transacción: se anota al momento."""
+    enviados = []
+    monkeypatch.setattr(auditoria, "en_segundo_plano", enviados.append)
+    monkeypatch.setattr(auditoria.transaction, "on_commit", lambda funcion: funcion())
+    return enviados
 
 
 class Reloj:

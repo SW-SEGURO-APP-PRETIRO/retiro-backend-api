@@ -1,6 +1,7 @@
 """Correo transaccional. Los textos no llevan nombres ni datos de menores."""
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 
 from django.conf import settings
 from django.core.mail import send_mail
@@ -12,7 +13,8 @@ _ejecutor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="correo")
 
 def en_segundo_plano(funcion, *args) -> None:
     """La respuesta no espera: si tardara más cuando la cuenta existe, permitiría descubrirla."""
-    _ejecutor.submit(_correr, funcion, *args)
+    # Con el contexto: lleva la IP que anota `cuentas/auditoria.py`.
+    _ejecutor.submit(copy_context().run, _correr, funcion, *args)
 
 
 def _correr(funcion, *args) -> None:

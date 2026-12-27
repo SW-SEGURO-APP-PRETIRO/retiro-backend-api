@@ -1,6 +1,5 @@
 """Ingreso, sesiones, bloqueo, clave temporal, enrolamiento y recuperación (BE-1.2 y BE-1.3)."""
 import hashlib
-import logging
 import secrets
 from datetime import timedelta
 from functools import lru_cache
@@ -13,6 +12,7 @@ from django.views.decorators.debug import sensitive_variables
 
 from cuentas import correo as correos
 from cuentas import identidades, instituciones, sesiones, tickets, tokens, totp
+from cuentas.auditoria import anotar
 from cuentas.errores import (
     AutenticacionFallida,
     CodigoTotpInvalido,
@@ -35,8 +35,6 @@ VIDA_RECUPERACION = timedelta(minutes=15)
 # Evita llenar de correos a una persona pidiendo su recuperación una y otra vez.
 MAX_RECUPERACIONES = 3
 ACTIVA = Usuario.Estado.ACTIVA
-
-logger = logging.getLogger(__name__)
 
 
 @sensitive_variables("contrasena", "codigo_totp")
@@ -72,22 +70,32 @@ def _comprobar_credenciales(correo: str, contrasena: str, codigo_totp: str) -> d
         # Siempre se calcula un hash: si no, la respuesta rápida delataría un correo inexistente.
         clave_ok = check_password(contrasena, usuario.password_hash if usuario else _hash_ficticio())
         if usuario is None:
+            anotar("auth.login", None, fallo=True, motivo="cuenta_inexistente")
             return None
         ahora = timezone.now()
         if usuario.bloqueado_hasta and usuario.bloqueado_hasta > ahora:
+            anotar("auth.login", usuario.pk, fallo=True, motivo="bloqueo_temporal")
             return None
         # Se comprueba el código solo con la clave correcta: uno válido no se gasta en un fallo.
         if not clave_ok or (_exige_totp(usuario) and not totp.aceptar(usuario, codigo_totp)):
+            anotar("auth.totp_invalido" if clave_ok else "auth.login", usuario.pk, fallo=True, motivo="ingreso")
             _anotar_fallo(usuario, ahora, "intentos_fallidos", "bloqueado_hasta")
             return None
         vencida = usuario.contrasena_temporal and usuario.expira_temporal <= ahora
         if usuario.estado_cuenta != ACTIVA or vencida:
+            motivo = "clave_temporal_vencida" if vencida else f"cuenta_{usuario.estado_cuenta.lower()}"
+            anotar("auth.login", usuario.pk, fallo=True, motivo=motivo)
             return None
         usuario.intentos_fallidos = 0
         usuario.bloqueado_hasta = None
         usuario.save(update_fields=["intentos_fallidos", "bloqueado_hasta", "totp_ultimo_paso"])
         # Con la fila aún bloqueada: un bloqueo de la cuenta que llegue ahora verá estos tokens.
-        return _entregar(usuario)
+        datos = _entregar(usuario)
+        if datos is None:
+            anotar("auth.login", usuario.pk, fallo=True, motivo="sin_rol_activo")
+        else:
+            anotar("auth.login", usuario.pk, motivo="sesion" if "access" in datos else "falta_enrolar")
+        return datos
 
 
 def _exige_totp(usuario: Usuario) -> bool:
@@ -99,6 +107,7 @@ def _anotar_fallo(usuario: Usuario, ahora, contador: str, bloqueo: str) -> None:
     if fallos >= MAX_INTENTOS:
         fallos = 0
         setattr(usuario, bloqueo, ahora + BLOQUEO)
+        anotar("auth.bloqueo", usuario.pk, motivo="ingreso" if bloqueo == "bloqueado_hasta" else "reautenticacion")
     setattr(usuario, contador, fallos)
     usuario.save(update_fields=[contador, bloqueo])
 
@@ -127,6 +136,7 @@ def cerrar_sesion(access: dict, *, refresh: str) -> None:
         usuario = _con_sesion(access, claims)
         de_la_sesion = sesiones.vigentes(usuario.pk, claims["jti"])
         sesiones.revocar(usuario.pk, de_la_sesion | {c["jti"]: c["exp"] for c in (access, claims)})
+        anotar("auth.cierre_sesion", usuario.pk)
 
 
 @sensitive_variables("contrasena", "codigo_totp")
@@ -138,17 +148,21 @@ def reautenticar(access: dict, *, contrasena: str, codigo_totp: str) -> dict:
         clave_ok = check_password(contrasena, usuario.password_hash)
         ahora = timezone.now()
         hasta = usuario.reautenticacion_bloqueada_hasta
-        if not (hasta and hasta > ahora):
-            if clave_ok and totp.aceptar(usuario, codigo_totp):
-                usuario.reautenticaciones_fallidas = 0
-                usuario.reautenticacion_bloqueada_hasta = None
-                usuario.save(
-                    update_fields=["reautenticaciones_fallidas", "reautenticacion_bloqueada_hasta", "totp_ultimo_paso"]
-                )
-                sesion = sesiones.de_token(usuario.pk, access["jti"])
-                datos = tokens.emitir_access(usuario.pk, _contexto_vigente(usuario), sesion=sesion, step_up=True)
-            else:
-                _anotar_fallo(usuario, ahora, "reautenticaciones_fallidas", "reautenticacion_bloqueada_hasta")
+        if hasta and hasta > ahora:
+            anotar("auth.reautenticacion", usuario.pk, fallo=True, motivo="bloqueo_temporal")
+        elif clave_ok and totp.aceptar(usuario, codigo_totp):
+            usuario.reautenticaciones_fallidas = 0
+            usuario.reautenticacion_bloqueada_hasta = None
+            usuario.save(
+                update_fields=["reautenticaciones_fallidas", "reautenticacion_bloqueada_hasta", "totp_ultimo_paso"]
+            )
+            sesion = sesiones.de_token(usuario.pk, access["jti"])
+            datos = tokens.emitir_access(usuario.pk, _contexto_vigente(usuario), sesion=sesion, step_up=True)
+            anotar("auth.reautenticacion", usuario.pk)
+        else:
+            tipo = "auth.totp_invalido" if clave_ok else "auth.reautenticacion"
+            anotar(tipo, usuario.pk, fallo=True, motivo="reautenticacion")
+            _anotar_fallo(usuario, ahora, "reautenticaciones_fallidas", "reautenticacion_bloqueada_hasta")
     # Fuera de la transacción: dentro, el error desharía el contador.
     if datos is None:
         raise ReautenticacionFallida
@@ -167,6 +181,7 @@ def bloquear_cuenta(usuario_id: int, *, actor_id: int) -> None:
             raise CuentaNoEncontrada
         usuario.estado_cuenta = Usuario.Estado.BLOQUEADA
         usuario.save(update_fields=["estado_cuenta"])
+        anotar("cuenta.bloqueada", usuario.pk, actor_id=actor_id)
     sesiones.revocar(usuario_id, sesiones.vigentes(usuario_id))
     evento = {
         "tipo": "cuenta.bloqueada",
@@ -179,7 +194,7 @@ def bloquear_cuenta(usuario_id: int, *, actor_id: int) -> None:
     try:
         event_bus.publicar(event_bus.COLA_REVOCACIONES_RETIROS, evento)
     except Exception as exc:  # noqa: BLE001
-        logger.error("Cuenta %s bloqueada, pero no se pudo avisar a ms-retiros", usuario_id, exc_info=True)
+        anotar("cuenta.bloqueada", usuario_id, fallo=True, motivo="sin_aviso_a_retiros", actor_id=actor_id)
         raise ServicioNoDisponible from exc
 
 
@@ -207,6 +222,7 @@ def cambiar_contrasena_temporal(*, ticket: str, contrasena_actual: str, nueva_co
         tickets.consumir(tickets.CAMBIO, ticket)
         secreto = totp.nuevo_secreto(usuario)
         usuario.save()
+        anotar("auth.cambio_contrasena", usuario.pk, motivo="clave_temporal")
     return _enrolado(usuario, secreto)
 
 
@@ -237,6 +253,7 @@ def confirmar_enrolamiento(*, ticket: str, codigo_totp: str) -> None:
         tickets.consumir(tickets.CONFIRMACION, ticket)
         usuario.totp_activo = True
         usuario.save(update_fields=["totp_activo", "totp_ultimo_paso"])
+        anotar("auth.enrolamiento", usuario.pk)
 
 
 def solicitar_recuperacion(*, correo: str) -> None:
@@ -250,8 +267,10 @@ def _enviar_recuperacion(correo: str) -> None:
     with transaction.atomic():
         usuario = Usuario.objects.select_for_update().filter(correo=correo, estado_cuenta=ACTIVA).first()
         if usuario is None:
+            anotar("auth.recuperacion", None, fallo=True, motivo="sin_cuenta_activa")
             return
         if usuario.tokens_recuperacion.filter(creado_en__gt=ahora - VIDA_RECUPERACION).count() >= MAX_RECUPERACIONES:
+            anotar("auth.recuperacion", usuario.pk, fallo=True, motivo="demasiadas_solicitudes")
             return
         # Solo vale el último enlace enviado.
         usuario.tokens_recuperacion.filter(usado_en__isnull=True).update(usado_en=ahora)
@@ -259,6 +278,7 @@ def _enviar_recuperacion(correo: str) -> None:
             hash_token=_sha256(token), creado_en=ahora, expira_en=ahora + VIDA_RECUPERACION
         )
     correos.enviar_recuperacion(usuario.correo, token)
+    anotar("auth.recuperacion", usuario.pk, motivo="enlace_enviado")
 
 
 @sensitive_variables("token", "nueva_contrasena")
@@ -280,6 +300,7 @@ def confirmar_recuperacion(*, token: str, nueva_contrasena: str) -> None:
         usuario.tokens_recuperacion.filter(usado_en__isnull=True).update(usado_en=ahora)
         # Quien pidió el cambio puede haber perdido la cuenta: lo que estaba abierto se cierra.
         sesiones.revocar(usuario.pk, sesiones.vigentes(usuario.pk))
+        anotar("auth.recuperacion", usuario.pk, motivo="clave_reemplazada")
 
 
 def _bloquear(usuario_id: int) -> Usuario:

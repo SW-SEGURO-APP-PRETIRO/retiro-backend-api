@@ -15,6 +15,7 @@ from django.views.decorators.debug import sensitive_variables
 
 from cuentas import correo as correos
 from cuentas import identidades
+from cuentas.auditoria import anotar
 from cuentas.errores import Conflicto, CuentaNoEncontrada, ErrorAuth, ServicioNoDisponible
 from cuentas.models import Usuario, normalizar_correo
 
@@ -35,6 +36,7 @@ def registrar_postulante(*, institucion_id: int, correo: str, password_hash: str
     identidades.identidades().crear_perfil(
         usuario_id=usuario.pk, institucion_id=institucion_id, rol="ADMIN_ESCOLAR", persona=persona
     )
+    anotar("cuenta.creada", usuario.pk, motivo="postulante")
     return usuario.pk
 
 
@@ -46,6 +48,7 @@ def activar_postulante(institucion_id: int, usuario_id: int | None) -> None:
     if usuario.estado_cuenta == Estado.BLOQUEADA:
         raise Conflicto
     _cambiar_estado(usuario, Estado.ACTIVA)
+    anotar("cuenta.activada", usuario.pk, motivo="plantel_aprobado")
 
 
 @transaction.atomic
@@ -56,6 +59,7 @@ def desactivar_postulante(institucion_id: int, usuario_id: int | None) -> None:
         raise CuentaNoEncontrada
     if usuario.estado_cuenta == Estado.ACTIVA:
         _cambiar_estado(usuario, Estado.PENDIENTE)
+        anotar("cuenta.desactivada", usuario.pk, motivo="aprobacion_deshecha")
 
 
 @transaction.atomic
@@ -71,6 +75,7 @@ def compensar_postulante(institucion_id: int, usuario_id: int | None) -> None:
     if usuario.estado_cuenta != Estado.PENDIENTE:
         raise Conflicto
     identidades.identidades().eliminar_perfil(usuario.pk)
+    anotar("cuenta.eliminada", usuario.pk, motivo="postulacion_deshecha")
     usuario.delete()
 
 
@@ -90,13 +95,15 @@ def crear_cuenta(correo: str, *, es_admin_sistema: bool = False) -> int:
         return pendiente.pk
     # Nadie conoce esta clave: solo ocupa la columna hasta la activación.
     clave = make_password(secrets.token_urlsafe(32))
-    return _crear(
+    usuario = _crear(
         correo=correo,
         password_hash=clave,
         contrasena_temporal=True,
         expira_temporal=timezone.now(),
         es_admin_sistema=es_admin_sistema,
-    ).pk
+    )
+    anotar("cuenta.creada", usuario.pk, motivo="admin_sistema" if es_admin_sistema else "clave_temporal")
+    return usuario.pk
 
 
 def crear_admin_sistema(correo: str, persona: dict) -> None:
@@ -135,6 +142,7 @@ def activar_cuenta(usuario_id: int) -> None:
             correos.anotar_fallo("No se pudo enviar la clave temporal", exc)
             # Sin `from exc`: el error del transporte puede citar el cuerpo, que lleva la clave.
             raise ServicioNoDisponible from None
+        anotar("cuenta.activada", usuario.pk, motivo="clave_temporal_enviada")
 
 
 def hash_admitido(password_hash: str) -> bool:
