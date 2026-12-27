@@ -219,7 +219,10 @@ def consumir(cola: str, callback, *, cola_dlq: str | None = None, max_reintentos
         # p. ej. una lista) tumbaba el consumidor en vez de ir a la DLQ.
         try:
             evento = json.loads(body)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
+            # #84: un JSON con miles de niveles anidados agota la pila de json.loads
+            # con RecursionError, que no caía en (ValueError, TypeError) y tumbaba
+            # el consumidor igual que un JSON invalido.
             _enviar_directo_a_dlq(ch, body, "no es JSON valido")
             ch.basic_ack(delivery_tag=method.delivery_tag)
             return
@@ -231,7 +234,29 @@ def consumir(cola: str, callback, *, cola_dlq: str | None = None, max_reintentos
         try:
             callback(evento)
         except Exception:  # noqa: BLE001 - un evento malo no debe tumbar el consumidor
-            reintentos = evento.get("_reintentos", 0) + 1
+            reintentos_previos = evento.get("_reintentos", 0)
+            # #84: un `_reintentos` que no sea un entero valido (otro tipo, negativo o
+            # ya mayor a max_reintentos) tumbaba el consumidor en el `+ 1` de abajo, o
+            # dejaba el mensaje reintentandose casi sin fin. Si no es confiable, se
+            # manda directo a la DLQ en vez de confiar en el contador del propio mensaje.
+            if (
+                isinstance(reintentos_previos, bool)
+                or not isinstance(reintentos_previos, int)
+                or not (0 <= reintentos_previos <= max_reintentos)
+            ):
+                logger.exception(
+                    "Evento %s con _reintentos invalido (%r) en '%s'; se envia a '%s' sin reintentar.",
+                    evento.get("event_id"), reintentos_previos, cola, cola_dlq,
+                )
+                ch.basic_publish(
+                    exchange="",
+                    routing_key=cola_dlq,
+                    body=json.dumps(evento),
+                    properties=pika.BasicProperties(delivery_mode=2),
+                )
+                ch.basic_ack(delivery_tag=method.delivery_tag)
+                return
+            reintentos = reintentos_previos + 1
             evento["_reintentos"] = reintentos
             if reintentos > max_reintentos:
                 logger.exception(
