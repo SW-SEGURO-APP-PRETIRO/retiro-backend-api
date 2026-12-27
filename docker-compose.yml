@@ -197,10 +197,95 @@ services:
       - caddy_data:/data
     restart: unless-stopped
 
+  ms-auditoria:
+    <<: *django-service-base
+    build:
+      context: .
+      dockerfile: services/ms-auditoria/Dockerfile
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             python manage.py runserver 0.0.0.0:8000"
+    environment:
+      <<: *django-env-base
+      SERVICE_NAME: ms-auditoria
+      DJANGO_SECRET_KEY: ${MS_AUDITORIA_SECRET_KEY:?Set MS_AUDITORIA_SECRET_KEY in .env}
+      DB_HOST: sqlserver
+      DB_PORT: "1433"
+      DB_NAME: db_auditoria
+      DB_USER: usr_auditoria
+      DB_PASSWORD: ${DB_AUDITORIA_PASSWORD:?Set DB_AUDITORIA_PASSWORD in .env}
+
+  ms-auditoria-worker:
+    <<: *django-worker-base
+    build:
+      context: .
+      dockerfile: services/ms-auditoria/Dockerfile
+    command: ["python", "manage.py", "consumir_auditoria"]
+    environment:
+      <<: *django-env-base
+      SERVICE_NAME: ms-auditoria
+      DJANGO_SECRET_KEY: ${MS_AUDITORIA_SECRET_KEY:?Set MS_AUDITORIA_SECRET_KEY in .env}
+      DB_HOST: sqlserver
+      DB_PORT: "1433"
+      DB_NAME: db_auditoria
+      DB_USER: usr_auditoria
+      DB_PASSWORD: ${DB_AUDITORIA_PASSWORD:?Set DB_AUDITORIA_PASSWORD in .env}
+
+  ms-notificaciones:
+    <<: *django-service-base
+    build:
+      context: .
+      dockerfile: services/ms-notificaciones/Dockerfile
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             daphne -b 0.0.0.0 -p 8000 config.asgi:application"
+    environment:
+      <<: *django-env-base
+      SERVICE_NAME: ms-notificaciones
+      DJANGO_SECRET_KEY: ${MS_NOTIFICACIONES_SECRET_KEY:?Set MS_NOTIFICACIONES_SECRET_KEY in .env}
+      DB_HOST: sqlserver
+      DB_PORT: "1433"
+      DB_NAME: db_notificaciones
+      DB_USER: usr_notificaciones
+      DB_PASSWORD: ${DB_NOTIFICACIONES_PASSWORD:?Set DB_NOTIFICACIONES_PASSWORD in .env}
+      FCM_CREDENTIALS_PATH: ${FCM_CREDENTIALS_PATH:-}
+
+  ms-notificaciones-worker:
+    <<: *django-worker-base
+    build:
+      context: .
+      dockerfile: services/ms-notificaciones/Dockerfile
+    command: ["python", "manage.py", "consumir_notificaciones"]
+    environment:
+      <<: *django-env-base
+      SERVICE_NAME: ms-notificaciones
+      DJANGO_SECRET_KEY: ${MS_NOTIFICACIONES_SECRET_KEY:?Set MS_NOTIFICACIONES_SECRET_KEY in .env}
+      DB_HOST: sqlserver
+      DB_PORT: "1433"
+      DB_NAME: db_notificaciones
+      DB_USER: usr_notificaciones
+      DB_PASSWORD: ${DB_NOTIFICACIONES_PASSWORD:?Set DB_NOTIFICACIONES_PASSWORD in .env}
+      FCM_CREDENTIALS_PATH: ${FCM_CREDENTIALS_PATH:-}
+
+  ms-alertas-worker:
+    <<: *django-worker-base
+    build:
+      context: .
+      dockerfile: services/ms-notificaciones/Dockerfile
+    command: ["python", "manage.py", "consumir_alertas"]
+    environment:
+      <<: *django-env-base
+      SERVICE_NAME: ms-notificaciones
+      DJANGO_SECRET_KEY: ${MS_NOTIFICACIONES_SECRET_KEY:?Set MS_NOTIFICACIONES_SECRET_KEY in .env}
+      DB_HOST: sqlserver
+      DB_PORT: "1433"
+      DB_NAME: db_notificaciones
+      DB_USER: usr_notificaciones
+      DB_PASSWORD: ${DB_NOTIFICACIONES_PASSWORD:?Set DB_NOTIFICACIONES_PASSWORD in .env}
+
   # Cada dueño registra su microservicio HTTP/ASGI (`<<: *django-service-base`, `/health`,
-  # y `daphne -b 0.0.0.0 -p 8000 config.asgi:application` en `ms-notificaciones` y `ms-chat`)
-  # y sus workers de RabbitMQ (`<<: *django-worker-base`: `consumir_auditoria`,
-  # `consumir_notificaciones`, `consumir_alertas`) una vez que el servicio exista en `main`.
+  # y `daphne -b 0.0.0.0 -p 8000 config.asgi:application` en `ms-chat`)
+  # y sus workers de RabbitMQ (`<<: *django-worker-base`) una vez que el servicio exista en `main`.
   # Consulta los patrones, variables y montaje de secretos en `sql-init/README.md`.
   # Para exponer herramientas de depuración solo en loopback local, usa el overlay opcional:
   # docker compose -f docker-compose.yml -f docker-compose.local-tools.yml up -d
