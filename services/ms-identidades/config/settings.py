@@ -2,6 +2,7 @@ from pathlib import Path
 
 import environ
 
+from shared.django_settings import cargar_secreto_env, construir_base_datos_mssql
 from shared.registro import LOGGING  # noqa: F401
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -30,20 +31,9 @@ MIDDLEWARE = [
 ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
 
-DATABASES = {
-    "default": {
-        "ENGINE": "mssql",
-        "NAME": env("DB_NAME"),
-        "USER": env("DB_USER"),
-        "PASSWORD": env("DB_PASSWORD"),
-        "HOST": env("DB_HOST"),
-        "PORT": env("DB_PORT", default="1433"),
-        "OPTIONS": {
-            "driver": "ODBC Driver 18 for SQL Server",
-            "extra_params": "TrustServerCertificate=yes",
-        },
-    }
-}
+# TLS estricto por defecto: Encrypt=yes y TrustServerCertificate=no (DB_ENCRYPT,
+# DB_TRUST_SERVER_CERTIFICATE y DB_SERVER_CERTIFICATE). El Compose local confía en el certificado autofirmado.
+DATABASES = {"default": construir_base_datos_mssql(env)}
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ["identidades.authentication.BearerJWTAuthentication"],
@@ -66,8 +56,8 @@ SPECTACULAR_SETTINGS = {
     },
 }
 
-with open(env("JWT_PUBLIC_KEY_PATH")) as _f:
-    JWT_PUBLIC_KEY = _f.read()
+# Llega en JWT_PUBLIC_KEY o, si está vacía, en el archivo de JWT_PUBLIC_KEY_PATH (/run/secrets/... en Compose).
+JWT_PUBLIC_KEY = cargar_secreto_env(env, inline_var="JWT_PUBLIC_KEY", path_var="JWT_PUBLIC_KEY_PATH")
 
 REDIS_URL = env("REDIS_URL")
 RABBITMQ_URL = env("RABBITMQ_URL")
@@ -82,4 +72,7 @@ LANGUAGE_CODE = "es"
 TIME_ZONE = "America/Guayaquil"
 USE_TZ = True
 
+from shared.metricas import configurar_metricas
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+configurar_metricas(INSTALLED_APPS, MIDDLEWARE)
