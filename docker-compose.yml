@@ -194,15 +194,34 @@ services:
     restart: "no"
 
   gateway:
-    image: caddy:2-alpine
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
     networks:
       - edge
       - backend_internal
     ports:
       - "127.0.0.1:${GATEWAY_HOST_PORT:-8443}:443"
+    environment:
+      GATEWAY_SITE_ADDRESS: ${GATEWAY_SITE_ADDRESS:-localhost}
+      GATEWAY_TLS: ${GATEWAY_TLS:-internal}
+      CHAT_UPSTREAM: ${CHAT_UPSTREAM:-ms-chat:8000}
+      CHAT_WS_UPSTREAM: ${CHAT_WS_UPSTREAM:-ms-chat:8000}
+      GATEWAY_RATE_LIMIT_AUTH_EVENTS: ${GATEWAY_RATE_LIMIT_AUTH_EVENTS:-30}
+      GATEWAY_RATE_LIMIT_AUTH_WINDOW: ${GATEWAY_RATE_LIMIT_AUTH_WINDOW:-1m}
+      GATEWAY_RATE_LIMIT_API_EVENTS: ${GATEWAY_RATE_LIMIT_API_EVENTS:-120}
+      GATEWAY_RATE_LIMIT_API_WINDOW: ${GATEWAY_RATE_LIMIT_API_WINDOW:-1m}
+      GATEWAY_RATE_LIMIT_WS_EVENTS: ${GATEWAY_RATE_LIMIT_WS_EVENTS:-30}
+      GATEWAY_RATE_LIMIT_WS_WINDOW: ${GATEWAY_RATE_LIMIT_WS_WINDOW:-1m}
     volumes:
       - ./gateway/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-check-certificate -qO- https://localhost/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     restart: unless-stopped
 
   ms-instituciones:
