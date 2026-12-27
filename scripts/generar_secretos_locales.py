@@ -76,30 +76,39 @@ def _generar_par_rsa(private_path: Path, public_path: Path) -> None:
     _escribir_archivo(public_path, public_pem, 0o644)
 
 
-def generar_secretos(output_dir: Path, *, force: bool = False) -> list[Path]:
+def generar_secretos(output_dir: Path, *, force: bool = False, faltantes: bool = False) -> list[Path]:
     archivos = {
         "jwt_private": output_dir / "jwt_private.pem",
         "jwt_public": output_dir / "jwt_public.pem",
         "fernet": output_dir / "fernet.key",
         "hmac": output_dir / "hmac_autorizaciones.key",
+        "hmac_pases": output_dir / "hmac_pases.key",
     }
 
     existentes = [ruta for ruta in archivos.values() if ruta.exists()]
-    if existentes and not force:
+    if faltantes:
+        # Una llave nueva no debe obligar a cambiar las demás: lo ya cifrado o firmado dejaría de servir.
+        archivos = {nombre: ruta for nombre, ruta in archivos.items() if not ruta.exists()}
+        if len({"jwt_private", "jwt_public"} & archivos.keys()) == 1:
+            raise RuntimeError("Falta solo una mitad del par JWT; recupérala o regenera todo con --force.")
+    elif existentes and not force:
         lista = ", ".join(str(ruta) for ruta in existentes)
         raise FileExistsError(
-            f"Ya existen archivos en el destino ({lista}). Usa --force para regenerarlos."
+            f"Ya existen archivos en el destino ({lista}). "
+            "Usa --faltantes para crear solo los que faltan, o --force para regenerarlos todos."
         )
 
     output_dir.mkdir(parents=True, exist_ok=True)
     if os.name == "posix":
         os.chmod(output_dir, 0o700)
 
-    _generar_par_rsa(archivos["jwt_private"], archivos["jwt_public"])
-    fernet_key = base64.urlsafe_b64encode(os.urandom(32))
-    hmac_key = secrets.token_hex(32).encode("ascii")
-    _escribir_archivo(archivos["fernet"], fernet_key, 0o600)
-    _escribir_archivo(archivos["hmac"], hmac_key, 0o600)
+    if "jwt_private" in archivos:
+        _generar_par_rsa(archivos["jwt_private"], archivos["jwt_public"])
+    if "fernet" in archivos:
+        _escribir_archivo(archivos["fernet"], base64.urlsafe_b64encode(os.urandom(32)), 0o600)
+    for nombre in ("hmac", "hmac_pases"):
+        if nombre in archivos:
+            _escribir_archivo(archivos[nombre], secrets.token_hex(32).encode("ascii"), 0o600)
 
     return list(archivos.values())
 
@@ -114,15 +123,21 @@ def main(argv: list[str] | None = None) -> int:
         default=Path("shared/keys"),
         help="Directorio de salida para las llaves (por defecto: ./shared/keys, ignorado por git y Docker).",
     )
-    parser.add_argument(
+    modo = parser.add_mutually_exclusive_group()
+    modo.add_argument(
         "--force",
         action="store_true",
         help="Permite sobrescribir llaves existentes.",
     )
+    modo.add_argument(
+        "--faltantes",
+        action="store_true",
+        help="Crea solo las llaves que faltan y no toca las existentes.",
+    )
     args = parser.parse_args(argv)
 
     try:
-        creados = generar_secretos(args.dir, force=args.force)
+        creados = generar_secretos(args.dir, force=args.force, faltantes=args.faltantes)
     except FileExistsError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
