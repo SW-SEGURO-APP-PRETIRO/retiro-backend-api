@@ -30,6 +30,10 @@ class MembresiaNoEncontrada(Exception):
     """No existe en el plantel del actor. No se revela si existe en otro."""
 
 
+class PerfilNoEncontrado(Exception):
+    """La cuenta no tiene perfil."""
+
+
 class ConflictoMembresia(Exception):
     """La operación choca con el estado actual de la membresía o del plantel."""
 
@@ -92,6 +96,7 @@ def alta_membresia(
         if existente.estado == Estado.INACTIVA:
             raise ConflictoMembresia("La membresía ya existe y está inactiva: hay que reactivarla.")
         raise ConflictoMembresia("La cuenta ya tiene ese rol en el plantel.")
+    exigir_rol_unico(usuario_id, actor.institucion_id, rol)
     try:
         with transaction.atomic():
             membresia.save()
@@ -138,9 +143,21 @@ def reactivar_membresia(actor, membresia_id: int) -> MembresiaInstitucion:
     if membresia.estado == Estado.ACTIVA:
         raise ConflictoMembresia("La membresía ya está activa.")
     _exigir_perfil(membresia)
+    exigir_rol_unico(membresia.usuario_id, membresia.institucion_id, membresia.rol)
     membresia.estado = Estado.ACTIVA
     membresia.save(update_fields=["estado"])
     return membresia
+
+
+def exigir_rol_unico(usuario_id: int, institucion_id: int, rol: str) -> None:
+    """Una cuenta, un rol: `ms-auth` no deja ingresar a quien tiene dos membresías activas.
+
+    Quien llama ya bloqueó la fila del perfil, así que dos altas simultáneas pasan de una en una.
+    """
+    otras = MembresiaInstitucion.objects.filter(usuario_id=usuario_id, estado=Estado.ACTIVA)
+    if otras.exclude(institucion_id=institucion_id, rol=rol).exists():
+        # No dice en qué plantel: puede ser otro.
+        raise ConflictoMembresia("La cuenta ya tiene un rol activo. Use otra cuenta, con otro correo.")
 
 
 def _membresia_existente(usuario_id: int, institucion_id: int, rol: str) -> MembresiaInstitucion | None:
@@ -184,7 +201,8 @@ def _del_plantel(actor, membresia_id: int, consulta) -> MembresiaInstitucion:
 
 
 def _exigir_perfil(membresia: MembresiaInstitucion) -> None:
-    perfil = PerfilPersona.objects.filter(usuario_id=membresia.usuario_id).first()
+    """También bloquea el perfil hasta el fin de la transacción: ver `exigir_rol_unico`."""
+    perfil = PerfilPersona.objects.select_for_update().filter(usuario_id=membresia.usuario_id).first()
     if perfil is None:
         raise ValidationError({"usuario_id": "La cuenta no tiene un perfil registrado."})
     if membresia.rol == Rol.PADRE and not perfil.foto_documento_key:

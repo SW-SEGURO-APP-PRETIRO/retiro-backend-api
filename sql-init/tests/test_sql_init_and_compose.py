@@ -801,3 +801,33 @@ def test_compose_registra_ms_instituciones_y_ms_estudiantes():
     assert est["depends_on"]["sql-init"]["condition"] == "service_completed_successfully"
     assert est["depends_on"]["redis"]["condition"] == "service_healthy"
     assert est["depends_on"]["rabbitmq"]["condition"] == "service_healthy"
+
+
+def test_compose_registra_ms_auth_y_ms_identidades():
+    services = _resolve_compose_config()["services"]
+
+    ids = services["ms-identidades"]
+    assert set(ids["networks"].keys()) == {"backend_internal"}
+    assert ids["environment"]["DB_NAME"] == "db_identidades"
+    assert ids["environment"]["DB_USER"] == "usr_identidades"
+    assert [s["source"] for s in ids["secrets"]] == ["jwt_public_key"]
+
+    auth = services["ms-auth"]
+    assert set(auth["networks"].keys()) == {"backend_internal", "edge"}
+    assert auth["environment"]["DB_NAME"] == "db_auth"
+    assert auth["environment"]["DB_USER"] == "usr_auth"
+    assert auth["environment"]["JWT_PRIVATE_KEY_PATH"] == "/run/secrets/jwt_private_key"
+    assert auth["environment"]["FERNET_KEY_PATH"] == "/run/secrets/fernet_key"
+    assert auth["environment"]["MS_IDENTIDADES_URL"] == "http://ms-identidades:8000"
+    assert auth["environment"]["MS_INSTITUCIONES_URL"] == "http://ms-instituciones:8000"
+    assert [s["source"] for s in auth["secrets"]] == ["jwt_public_key", "jwt_private_key", "fernet_key"]
+
+    for svc in (ids, auth):
+        assert not svc.get("ports")
+        assert "http://localhost:8000/health" in " ".join(svc["healthcheck"]["test"])
+    tokens = {services[n]["environment"]["INTERNAL_SERVICE_TOKEN"] for n in ("ms-auth", "ms-identidades", "ms-instituciones")}
+    assert len(tokens) == 1
+
+    # La llave que firma los tokens no puede llegar a ningún otro servicio.
+    con_privada = [n for n, svc in services.items() if any(s["source"] == "jwt_private_key" for s in svc.get("secrets", []))]
+    assert con_privada == ["ms-auth"]

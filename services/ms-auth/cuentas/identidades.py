@@ -1,7 +1,6 @@
 """Perfil, rol y plantel de una cuenta. Viven en `ms-identidades`, no en `db_auth`.
 
-Las rutas internas que se llaman aquí están pedidas en BE-1.4 y todavía no existen. Mientras
-tanto todo falla cerrado: sin rol ni plantel no se emite ningún token.
+Si ese servicio no responde, todo falla cerrado: sin rol ni plantel no se emite ningún token.
 """
 import logging
 from dataclasses import dataclass
@@ -47,8 +46,10 @@ class IdentidadesHttp:
             return None
         try:
             perfil_id, membresias = datos["perfil_id"], datos["membresias"]
-            if len(membresias) != (0 if es_admin_sistema else 1):
-                # Cada cuenta tiene un solo rol: el global o el de una membresía.
+            # Al rol global no le afectan las membresías: si las contara, un administrador escolar
+            # podría dejar fuera al del sistema agregándole una.
+            if not es_admin_sistema and len(membresias) != 1:
+                # Cada cuenta tiene un solo rol.
                 logger.warning("La cuenta %s tiene %s membresías activas", usuario_id, len(membresias))
                 return None
             rol, institucion_id = (

@@ -23,7 +23,7 @@ Cada login:
 
 ## Aislamiento de red y montaje de secretos (`BE-5.2`)
 
-- **Redes:** `sqlserver`, `sql-init`, `redis`, `rabbitmq`, `minio`, `minio-init` y los microservicios residen únicamente en `backend_internal` (`internal: true`), sin puertos publicados al host. Solo `gateway` pertenece también a `edge` y expone `127.0.0.1:${GATEWAY_HOST_PORT:-8443}:443`.
+- **Redes:** `sqlserver`, `sql-init`, `redis`, `rabbitmq`, `minio`, `minio-init` y los microservicios residen únicamente en `backend_internal` (`internal: true`), sin puertos publicados al host. Solo `gateway` y `ms-auth` pertenecen también a `edge`. `gateway` expone `127.0.0.1:${GATEWAY_HOST_PORT:-8443}:443`; `ms-auth` no publica puertos y la usa para salir al servidor de correo.
 - **Herramientas locales opcionales:** si necesitas abrir SSMS/DBeaver o las consolas web de RabbitMQ/MinIO en tu máquina, levanta con el overlay opt-in (vinculado solo a `127.0.0.1`; puertos parametrizables mediante `DB_HOST_PORT`, `RABBITMQ_MGMT_HOST_PORT` y `MINIO_CONSOLE_HOST_PORT` en `.env`):
 
   ```bash
@@ -36,7 +36,7 @@ Cada login:
   |---|---|---|---|
   | `jwt_public_key` | `JWT_PUBLIC_KEY_PATH` | `/run/secrets/jwt_public_key` | Todos los microservicios y workers (heredado por `*django-service-base`, `*django-worker-base` y `*django-env-base`) |
   | `jwt_private_key` | `JWT_PRIVATE_KEY_PATH` | `/run/secrets/jwt_private_key` | Solo `ms-auth` |
-  | `fernet_key` | `FERNET_KEY_PATH` | `/run/secrets/fernet_key` | Solo servicios que cifran documentos/evidencias (`ms-estudiantes`, `ms-cuidadores`, `ms-retiros`) |
+  | `fernet_key` | `FERNET_KEY_PATH` | `/run/secrets/fernet_key` | `ms-auth` (secreto TOTP) y servicios que cifran documentos/evidencias (`ms-estudiantes`, `ms-cuidadores`, `ms-retiros`) |
   | `hmac_autorizaciones_key` | `HMAC_AUTORIZACIONES_KEY_PATH` | `/run/secrets/hmac_autorizaciones_key` | Solo `ms-cuidadores` (y `ms-retiros` si verifica firmas HMAC) |
 
   > Importante: en YAML de Docker Compose, redefinir la lista `secrets:` o el mapa `environment:` en un servicio que hereda `<<: *django-service-base` **reemplaza** la clave heredada. Por ello, todo servicio que añada `fernet_key`, `hmac_autorizaciones_key` o `jwt_private_key` debe incluir también `jwt_public_key` en su lista `secrets:`, y todo servicio que defina `environment:` debe incluir `<<: *django-env-base` para heredar `JWT_PUBLIC_KEY_PATH`, `REDIS_URL` y `RABBITMQ_URL`.
@@ -73,7 +73,7 @@ Cada login:
 
 Cuando el código del microservicio ya exista en `main`, cada responsable agrega su servicio a `docker-compose.yml` reutilizando los anchors base (`*django-service-base`, `*django-env-base`, `*django-healthcheck` y `*django-worker-base`).
 
-> Nota: estos fragmentos son una base común y **no sustituyen** las variables específicas de cada servicio; revisa siempre `services/<servicio>/.env.example`. `JWT_PUBLIC_KEY_PATH`, `REDIS_URL` y `RABBITMQ_URL` se heredan vía `<<: *django-env-base`; variables adicionales como `FERNET_KEY_PATH` aplican solo a `ms-estudiantes`, `ms-cuidadores` y `ms-retiros`, y `HMAC_AUTORIZACIONES_KEY_PATH` solo a `ms-cuidadores`/`ms-retiros` (junto con `MINIO_*`, `MS_AUTH_URL` o `INTERNAL_SERVICE_TOKEN` cuando corresponda).
+> Nota: estos fragmentos son una base común y **no sustituyen** las variables específicas de cada servicio; revisa siempre `services/<servicio>/.env.example`. `JWT_PUBLIC_KEY_PATH`, `REDIS_URL` y `RABBITMQ_URL` se heredan vía `<<: *django-env-base`; variables adicionales como `FERNET_KEY_PATH` aplican solo a `ms-auth`, `ms-estudiantes`, `ms-cuidadores` y `ms-retiros`, y `HMAC_AUTORIZACIONES_KEY_PATH` solo a `ms-cuidadores`/`ms-retiros` (junto con `MINIO_*`, `MS_AUTH_URL` o `INTERNAL_SERVICE_TOKEN` cuando corresponda).
 
 ### Servicio HTTP estándar (Django + `/health`)
 

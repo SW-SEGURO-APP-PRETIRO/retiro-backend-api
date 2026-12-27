@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from identidades.models import MembresiaInstitucion, PerfilPersona
+from shared.validadores import validar_cedula_ec
 
 ID_MAXIMO = 2**63 - 1
 
@@ -70,3 +71,40 @@ class MiPerfilSerializer(serializers.ModelSerializer):
         model = PerfilPersona
         fields = ["id", "usuario_id", "cedula", "nombres", "apellidos", "telefono", "actualizado_en", "membresia"]
         read_only_fields = fields
+
+
+class RolDePlantelSerializer(serializers.Serializer):
+    rol = serializers.ChoiceField(choices=MembresiaInstitucion.Rol.choices)
+    institucion_id = serializers.IntegerField()
+
+
+class ContextoSerializer(serializers.Serializer):
+    perfil_id = serializers.IntegerField()
+    membresias = RolDePlantelSerializer(many=True)
+
+
+class PerfilCreadoSerializer(serializers.Serializer):
+    perfil_id = serializers.IntegerField()
+
+
+class CrearPerfilSerializer(serializers.Serializer):
+    """Solo administradores: los demás roles exigen foto, puerta o jornada, y los da de alta el plantel."""
+
+    ROLES = ["ADMIN_ESCOLAR", "ADMIN_SISTEMA"]
+
+    usuario_id = serializers.IntegerField(min_value=1, max_value=ID_MAXIMO)
+    institucion_id = serializers.IntegerField(
+        min_value=1, max_value=ID_MAXIMO, allow_null=True, help_text="Null solo para ADMIN_SISTEMA."
+    )
+    rol = serializers.ChoiceField(choices=ROLES)
+    cedula = serializers.CharField(max_length=10, validators=[validar_cedula_ec])
+    nombres = serializers.CharField(max_length=100)
+    apellidos = serializers.CharField(max_length=100)
+    telefono = serializers.CharField(max_length=15, allow_blank=True, required=False, default="")
+
+    def validate(self, datos):
+        if (datos["rol"] == "ADMIN_SISTEMA") != (datos["institucion_id"] is None):
+            raise serializers.ValidationError(
+                {"institucion_id": "Es obligatorio para ADMIN_ESCOLAR y va null para ADMIN_SISTEMA."}
+            )
+        return datos

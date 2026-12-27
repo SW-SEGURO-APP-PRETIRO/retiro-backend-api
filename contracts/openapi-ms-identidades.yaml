@@ -4,6 +4,119 @@ info:
   version: 0.1.0
   description: Perfiles civiles y membresías por plantel.
 paths:
+  /api/v1/identidades/internos/perfiles/:
+    post:
+      operationId: crear_perfil_interno
+      description: 'Guarda el perfil y, para `ADMIN_ESCOLAR`, su membresía. `ADMIN_SISTEMA`
+        va con `institucion_id: null`. Repetirla con los mismos datos devuelve el
+        mismo perfil.'
+      summary: Crear el perfil de un administrador
+      tags:
+      - Internos
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CrearPerfil'
+        required: true
+      security:
+      - TokenServicioInterno: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PerfilCreado'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta `X-Internal-Service-Token` o no es válido.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: La cédula es de otra cuenta, o la cuenta ya tiene otra cédula
+            u otro rol.
+  /api/v1/identidades/internos/perfiles/{usuario_id}/:
+    delete:
+      operationId: eliminar_perfil_interno
+      summary: Deshacer el alta de un administrador
+      parameters:
+      - in: path
+        name: usuario_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Internos
+      security:
+      - TokenServicioInterno: []
+      responses:
+        '204':
+          description: No response body
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta `X-Internal-Service-Token` o no es válido.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: La cuenta no tiene perfil registrado.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: La cuenta es de un padre, guardia o cuidador.
+  /api/v1/identidades/internos/usuarios/{usuario_id}/contexto/:
+    get:
+      operationId: contexto_interno
+      description: Solo membresías activas. `ADMIN_SISTEMA` no tiene ninguna.
+      summary: Rol y plantel de una cuenta
+      parameters:
+      - in: path
+        name: usuario_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Internos
+      security:
+      - TokenServicioInterno: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Contexto'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta `X-Internal-Service-Token` o no es válido.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: La cuenta no tiene perfil registrado.
   /api/v1/identidades/membresias/:
     get:
       operationId: listar_membresias
@@ -344,6 +457,57 @@ components:
       required:
       - rol
       - usuario_id
+    Contexto:
+      type: object
+      properties:
+        perfil_id:
+          type: integer
+        membresias:
+          type: array
+          items:
+            $ref: '#/components/schemas/RolDePlantel'
+      required:
+      - membresias
+      - perfil_id
+    CrearPerfil:
+      type: object
+      description: 'Solo administradores: los demás roles exigen foto, puerta o jornada,
+        y los da de alta el plantel.'
+      properties:
+        usuario_id:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        institucion_id:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+          nullable: true
+          description: Null solo para ADMIN_SISTEMA.
+        rol:
+          $ref: '#/components/schemas/RolAdministradorEnum'
+        cedula:
+          type: string
+          maxLength: 10
+        nombres:
+          type: string
+          maxLength: 100
+        apellidos:
+          type: string
+          maxLength: 100
+        telefono:
+          type: string
+          default: ''
+          maxLength: 15
+      required:
+      - apellidos
+      - cedula
+      - institucion_id
+      - nombres
+      - rol
+      - usuario_id
     DetalleError:
       type: object
       properties:
@@ -550,6 +714,31 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Membresia'
+    PerfilCreado:
+      type: object
+      properties:
+        perfil_id:
+          type: integer
+      required:
+      - perfil_id
+    RolAdministradorEnum:
+      enum:
+      - ADMIN_ESCOLAR
+      - ADMIN_SISTEMA
+      type: string
+      description: |-
+        * `ADMIN_ESCOLAR` - ADMIN_ESCOLAR
+        * `ADMIN_SISTEMA` - ADMIN_SISTEMA
+    RolDePlantel:
+      type: object
+      properties:
+        rol:
+          $ref: '#/components/schemas/RolEnum'
+        institucion_id:
+          type: integer
+      required:
+      - institucion_id
+      - rol
     RolEnum:
       enum:
       - ADMIN_ESCOLAR
@@ -568,3 +757,9 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: Access RS256 emitido por ms-auth (ver contracts/jwt.md).
+    TokenServicioInterno:
+      type: apiKey
+      in: header
+      name: X-Internal-Service-Token
+      description: Token compartido entre servicios (`INTERNAL_SERVICE_TOKEN`). Nunca
+        lo envía una app.

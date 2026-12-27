@@ -27,6 +27,7 @@ os.environ.update(
     JWT_PUBLIC_KEY_PATH=_archivo.name,
     REDIS_URL="redis://127.0.0.1:6399/0",
     RABBITMQ_URL="amqp://127.0.0.1:5699/",
+    INTERNAL_SERVICE_TOKEN="token-interno-solo-para-pruebas-0123456789",
 )
 
 from config.settings import *  # noqa: F403,E402

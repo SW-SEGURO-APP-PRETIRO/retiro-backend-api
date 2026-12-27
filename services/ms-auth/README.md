@@ -29,15 +29,19 @@ Solo con este comando, dentro del servidor. Ninguna ruta HTTP puede hacerlo.
 docker compose exec ms-auth python manage.py crear_admin_sistema --correo admin@example.com --cedula 1710034065 --nombres Ana --apellidos Paz
 ```
 
-Envía una clave temporal al correo y no la muestra en pantalla. Si falla a medias, se puede repetir. No asciende una cuenta que ya existe. Necesita que `ms-auth` esté en el Compose y las rutas internas de `ms-identidades`.
+Envía una clave temporal al correo y no la muestra en pantalla. Si falla a medias, se puede repetir. No asciende una cuenta que ya existe. Necesita `ms-identidades` en marcha y un servidor de correo configurado.
 
 ## Qué falta
 
-- **Rutas internas de `ms-identidades` (BE-1.4):** el cliente está en `cuentas/identidades.py`, pero ese servicio aún no las ofrece. Hasta entonces se responde 503 al ingresar con una cuenta enrolada, al cambiar una clave y al registrar un postulante.
-- **Nombre del colegio:** `cuentas/instituciones.py` lo pide a `ms-instituciones` (ruta de la PR #76). Si no responde, el cambio de clave da 503 en vez de aceptar una clave sin comprobar.
 - **BE-1.3:** `refresh/`, `cerrar-sesion/`, `reautenticar/` y la revocación de `jti`. Hasta entonces, recuperar la clave no cierra las sesiones abiertas.
 - **Auditoría:** ingresos fallidos y bloqueos todavía no se publican.
-- **Compose y gateway:** el servicio no está registrado.
+- **Gateway:** sus rutas no están publicadas (#47).
+
+## De qué depende
+
+- **`ms-identidades`:** da el rol y el plantel (`cuentas/identidades.py`). Si no responde, 503 al ingresar con una cuenta enrolada, al cambiar una clave y al registrar un postulante.
+- **`ms-instituciones`:** da el nombre del colegio (`cuentas/instituciones.py`). Si no responde, el cambio de clave da 503 en vez de aceptar una clave sin comprobar.
+- **Correo:** en `docker-compose.yml` es el único microservicio que también está en la red `edge`, porque `backend_internal` no tiene salida a internet. Sin `EMAIL_HOST` no se envía nada y las altas responden 503.
 
 ## Decisiones de seguridad
 

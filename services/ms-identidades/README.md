@@ -12,6 +12,7 @@ Perfiles civiles y roles por plantel. Base propia: `db_identidades`, con dos tab
 - Solo un `ADMIN_ESCOLAR` activo del plantel, con `step_up: true`, da de alta, desactiva o reactiva.
 - El plantel sale del JWT. Ninguna función recibe `institucion_id`.
 - `ADMIN_SISTEMA` no tiene membresía.
+- Una cuenta tiene un solo rol activo. Quien necesite otro usa otra cuenta, con otro correo.
 - La cuenta necesita un perfil. Para `PADRE`, el perfil necesita la foto del documento.
 - No se puede desactivar al último `ADMIN_ESCOLAR` activo.
 - Desactivar no borra la fila: se reactiva la misma.
@@ -29,6 +30,17 @@ Contrato: [`contracts/openapi-ms-identidades.yaml`](../../contracts/openapi-ms-i
 | `POST /api/v1/identidades/membresias/<id>/reactivar/` | `ADMIN_ESCOLAR` + `step_up` | Reactivación |
 | `GET /api/v1/identidades/mi-perfil/` | Cualquier rol | Datos propios y, para el guardia, puerta y jornada |
 
+### Para otros servicios
+
+Con `X-Internal-Service-Token` y sin pasar por el gateway. El JWT de una persona no las abre. Sin
+`INTERNAL_SERVICE_TOKEN` configurado, no entra nadie.
+
+| Método y ruta (`/api/v1/identidades/internos/`) | Para qué |
+|---|---|
+| `GET usuarios/<usuario_id>/contexto/` | `perfil_id` y membresías activas. `ms-auth` lo consulta antes de emitir un token. |
+| `POST perfiles/` | Perfil y membresía del primer `ADMIN_ESCOLAR`, o solo el perfil de un `ADMIN_SISTEMA`. Repetirla no duplica. |
+| `DELETE perfiles/<usuario_id>/` | Deshace esa alta y libera la cédula. No borra a padres, guardias ni cuidadores. |
+
 Errores: `{"detalle": "..."}`, salvo los de datos, que van por campo: `{"rol": ["..."]}`.
 
 ## Eventos
@@ -45,7 +57,7 @@ Si RabbitMQ no responde, la baja se mantiene y el fallo queda en el log.
 ## Pendiente
 
 - Comprobar que la puerta pertenece al plantel (necesita `ms-instituciones`).
-- Registrar el servicio en `docker-compose.yml` y en el gateway.
+- Registrar el servicio en el gateway.
 
 ## Pruebas
 

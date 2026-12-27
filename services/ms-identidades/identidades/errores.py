@@ -4,13 +4,13 @@ from rest_framework import exceptions, status
 from rest_framework.response import Response
 from rest_framework.views import exception_handler
 
-from identidades.services import ConflictoMembresia, MembresiaNoEncontrada, PermisoDenegado
+from identidades.services import ConflictoMembresia, MembresiaNoEncontrada, PerfilNoEncontrado, PermisoDenegado
 
 
 def manejar_error(exc, context):
     if isinstance(exc, PermisoDenegado):
         exc = exceptions.PermissionDenied(str(exc))
-    elif isinstance(exc, MembresiaNoEncontrada):
+    elif isinstance(exc, (MembresiaNoEncontrada, PerfilNoEncontrado)):
         exc = exceptions.NotFound(str(exc))
     elif isinstance(exc, ConflictoMembresia):
         return Response({"detalle": str(exc)}, status=status.HTTP_409_CONFLICT)

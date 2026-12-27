@@ -224,11 +224,10 @@ def test_contexto_exige_una_sola_membresia(remoto):
     assert remoto(404)[0].contexto(3, es_admin_sistema=False) is None
 
 
-def test_el_administrador_del_sistema_no_puede_tener_ademas_otro_rol(remoto):
-    contexto = remoto(200, {"perfil_id": 45, "membresias": []})[0].contexto(3, es_admin_sistema=True)
-    assert (contexto.rol, contexto.institucion_id) == ("ADMIN_SISTEMA", None)
-    una = {"rol": "PADRE", "institucion_id": 7}
-    assert remoto(200, {"perfil_id": 45, "membresias": [una]})[0].contexto(3, es_admin_sistema=True) is None
+@pytest.mark.parametrize("membresias", [[], [{"rol": "PADRE", "institucion_id": 7}]])
+def test_nadie_deja_fuera_al_administrador_del_sistema_agregandole_una_membresia(membresias, remoto):
+    contexto = remoto(200, {"perfil_id": 45, "membresias": membresias})[0].contexto(3, es_admin_sistema=True)
+    assert (contexto.perfil_id, contexto.rol, contexto.institucion_id) == (45, "ADMIN_SISTEMA", None)
 
 
 @pytest.mark.parametrize("estado, datos", [(500, None), (403, None), (200, {}), (200, []),
