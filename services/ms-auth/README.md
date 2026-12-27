@@ -143,3 +143,5 @@ Cada hecho de seguridad deja dos rastros (`cuentas/auditoria.py`):
 cd services/ms-auth
 python -m pytest
 ```
+
+Toda respuesta pública de cualquier prueba se compara con `contracts/auth.openapi.json` (`tests/contrato.py`): si una ruta responde algo que el contrato no dice, la prueba falla. Este contrato se escribe a mano y no se genera con `manage.py spectacular`; si cambias una ruta, un campo o un código de respuesta, actualízalo en el mismo cambio.
