@@ -1,0 +1,184 @@
+"""Los otros servicios se simulan en el nivel HTTP: así también se prueban los puertos."""
+import json
+import re
+import time
+import uuid
+from datetime import datetime
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+import jwt
+import pytest
+import redis
+import urllib3
+from django.conf import settings
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from retiros import copias, puertos
+from shared import jwt_auth
+from shared.jwt_plazos import VIDA_ACCESS_SEGUNDOS
+
+PLANTEL, OTRO_PLANTEL = 1, 2
+PADRE, OTRO_PADRE, FIJO, OTRO_FIJO = 10, 11, 77, 78
+ESTUDIANTE, CURSO = 5, 3
+# Autorizaciones que conoce el ms-cuidadores simulado.
+DEL_PADRE, DEL_FIJO, DE_OTRO_FIJO, TEMPORAL = 100, 101, 102, 103
+ECUADOR = ZoneInfo("America/Guayaquil")
+SESIONES = "/api/v1/retiros/sesiones/"
+ESTATICOS = "/api/v1/retiros/pases/estaticos/"
+
+
+def local(hora: str, dia: str = "2027-01-11", zona=ECUADOR) -> datetime:
+    """Instante a esa hora del plantel. El 11 de enero de 2027 es lunes."""
+    return datetime.fromisoformat(f"{dia}T{hora}").replace(tzinfo=zona)
+
+
+class RedisFalso:
+    def __init__(self):
+        self.datos, self.plazos, self.caido = {}, {}, False
+
+    def _exigir(self):
+        if self.caido:
+            raise redis.ConnectionError("sin conexión")
+
+    def exists(self, clave):
+        self._exigir()
+        return clave in self.datos
+
+    def get(self, clave):
+        self._exigir()
+        return self.datos.get(clave)
+
+    def set(self, clave, valor, ex=None):
+        self._exigir()
+        self.datos[clave], self.plazos[clave] = valor, ex
+
+
+class Red:
+    """Responde como los tres servicios. Cambie sus atributos para simular cada caso."""
+
+    def __init__(self):
+        self.peticiones = []
+        self.caidos = set()
+        self.respuestas = {}  # servicio -> (código, cuerpo) forzado
+        self.plantel = {
+            "id": PLANTEL, "estado": "ACTIVA", "zona_horaria": "America/Guayaquil", "holgura_minutos": 30,
+        }
+        self.curso = {"id": CURSO, "institucion_id": PLANTEL, "hora_salida": "13:00:00", "activo": True}
+        self.estudiante = {
+            "id": ESTUDIANTE, "institucion_id": PLANTEL, "curso_id": CURSO, "hora_salida_especial": None,
+            "estado": "ACTIVO",
+        }
+        self.autorizaciones = {
+            DEL_PADRE: self._autorizacion(DEL_PADRE, 50, "FIJO", PADRE, es_titular=True),
+            DEL_FIJO: self._autorizacion(DEL_FIJO, 51, "FIJO", FIJO),
+            DE_OTRO_FIJO: self._autorizacion(DE_OTRO_FIJO, 52, "FIJO", OTRO_FIJO),
+            TEMPORAL: self._autorizacion(
+                TEMPORAL, 53, "TEMPORAL", None, fecha_inicio="2027-01-11", fecha_fin="2027-01-13"
+            ),
+        }
+
+    @staticmethod
+    def _autorizacion(pk, cuidador_id, tipo, perfil_id, *, es_titular=False, fecha_inicio=None, fecha_fin=None):
+        return {
+            "autorizacion_id": pk, "institucion_id": PLANTEL, "estudiante_id": ESTUDIANTE,
+            "cuidador_id": cuidador_id, "tipo": tipo, "es_titular": es_titular, "perfil_id": perfil_id,
+            "estado": "APROBADA", "fecha_inicio": fecha_inicio, "fecha_fin": fecha_fin,
+            "puede_retirar": True, "motivo": "VIGENTE",
+        }
+
+    def request(self, metodo, url, *, fields, headers, timeout, redirect):
+        assert (metodo, redirect) == ("GET", False)
+        servicio, ruta = re.fullmatch(r"http://([\w-]+):8000(/.*)", url).groups()
+        self.peticiones.append(SimpleNamespace(servicio=servicio, ruta=ruta, cabeceras=headers))
+        if servicio in self.caidos:
+            raise urllib3.exceptions.ConnectTimeoutError()
+        codigo, cuerpo = self.respuestas.get(servicio) or self._responder(ruta, fields, headers)
+        datos = cuerpo if isinstance(cuerpo, bytes) else json.dumps(cuerpo).encode()
+        return SimpleNamespace(status=codigo, data=datos)
+
+    def _responder(self, ruta, fields, headers):
+        partes = ruta.strip("/").split("/")[2:]
+        if partes[:2] == ["cuidadores", "internos"]:
+            assert headers["X-Internal-Service-Token"] == settings.INTERNAL_SERVICE_TOKEN
+            fila = self.autorizaciones.get(int(partes[3]))
+            if fila is None or str(fila["institucion_id"]) != fields["institucion_id"]:
+                return 404, {"detalle": "no"}
+            return 200, fila
+        # Las demás rutas usan el JWT de la persona y nunca el token interno.
+        assert "X-Internal-Service-Token" not in headers
+        quien = jwt.decode(headers["Authorization"].removeprefix("Bearer "), options={"verify_signature": False})
+        if partes[0] == "cuidadores":
+            return (200, {"solicitada_por_perfil_id": PADRE}) if quien["perfil_id"] == str(PADRE) else (404, {})
+        if partes[0] == "estudiantes":
+            # Como hoy en ms-estudiantes: el fijo recibe 403.
+            return (200, self.estudiante) if quien["perfil_id"] == str(PADRE) else (403, {})
+        return 200, self.plantel if partes[1] == "mi-institucion" else self.curso
+
+
+@pytest.fixture(autouse=True)
+def red(monkeypatch):
+    falsa = Red()
+    monkeypatch.setattr(puertos, "_pool", lambda: falsa)
+    return falsa
+
+
+@pytest.fixture(autouse=True)
+def redis_falso(monkeypatch):
+    falso = RedisFalso()
+    monkeypatch.setattr(jwt_auth, "_redis", falso)
+    monkeypatch.setattr(copias, "_redis", falso)
+    return falso
+
+
+@pytest.fixture
+def fijo_visible(monkeypatch):
+    """Puerto simulado: ms-estudiantes como si ya atendiera al cuidador fijo."""
+
+    def obtener(self, *, institucion_id, estudiante_id):
+        assert (institucion_id, estudiante_id) == (PLANTEL, ESTUDIANTE)
+        return puertos.Estudiante(curso_id=CURSO, hora_salida_especial=None, activo=True)
+
+    monkeypatch.setattr(puertos.Estudiantes, "obtener", obtener)
+
+
+@pytest.fixture
+def reloj(monkeypatch):
+    """`reloj(instante)` fija la hora del servidor. Empieza a las 12:00 del plantel."""
+
+    def fijar(instante):
+        monkeypatch.setattr(timezone, "now", lambda: instante)
+
+    fijar(local("12:00"))
+    return fijar
+
+
+def cliente(rol="PADRE", perfil_id=PADRE, institucion_id=PLANTEL, **claims) -> APIClient:
+    ahora = int(time.time())
+    contenido = {
+        "sub": "500", "perfil_id": str(perfil_id), "rol": rol, "institucion_id": institucion_id,
+        "token_type": "access", "jti": str(uuid.uuid4()), "iat": ahora, "exp": ahora + VIDA_ACCESS_SEGUNDOS,
+        "step_up": False, **claims,
+    }
+    api = APIClient()
+    token = jwt.encode(contenido, settings.TEST_JWT_PRIVATE_KEY, algorithm="RS256")
+    api.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+    return api
+
+
+def abrir(quien=None, autorizacion_id=DEL_PADRE, modalidad="NORMAL", **extra):
+    cuerpo = {"autorizacion_ids": [autorizacion_id], "modalidad": modalidad, **extra}
+    return (quien or cliente()).post(SESIONES, cuerpo, format="json")
+
+
+def rotar(sesion_id, quien=None):
+    return (quien or cliente()).post(f"{SESIONES}{sesion_id}/rotar/")
+
+
+def estatico(quien=None, autorizacion_id=TEMPORAL, **extra):
+    return (quien or cliente()).post(ESTATICOS, {"autorizacion_id": autorizacion_id, **extra}, format="json")
+
+
+def instante(texto: str) -> datetime:
+    return datetime.fromisoformat(texto)
