@@ -10,6 +10,11 @@ RUN apt-get update \
 
 WORKDIR /app
 
+# Sin esto, consumir_auditoria (y cualquier management command) no vuelca su salida
+# a stdout hasta que el buffer se llena: `docker logs` se ve vacio aunque el worker
+# si este trabajando.
+ENV PYTHONUNBUFFERED=1
+
 COPY services/ms-auditoria/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 

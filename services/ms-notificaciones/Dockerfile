@@ -10,6 +10,11 @@ RUN apt-get update \
 
 WORKDIR /app
 
+# Sin esto, los workers (consumir_notificaciones, consumir_alertas) no vuelcan su
+# salida a stdout hasta que el buffer se llena: `docker logs` se ve vacio aunque
+# el worker si este trabajando.
+ENV PYTHONUNBUFFERED=1
+
 COPY services/ms-notificaciones/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
