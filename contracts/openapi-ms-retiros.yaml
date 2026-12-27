@@ -1,0 +1,325 @@
+openapi: 3.0.3
+info:
+  title: Retiro Escolar Seguro · ms-retiros
+  version: 0.1.0
+  description: Sesiones de salida y pases QR.
+paths:
+  /api/v1/retiros/pases/estaticos/:
+    post:
+      operationId: emitir_codigo_estatico
+      description: Solo el `PADRE` que lo autorizó. No pide `step_up`. La primera
+        vez crea el código (201); después devuelve el mismo (200). Sirve cada día
+        del rango hasta la hora de salida más la holgura.
+      summary: Emitir o volver a mostrar el QR estático de un temporal
+      tags:
+      - Pases
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmitirEstatico'
+        required: true
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodigoEstatico'
+          description: ''
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodigoEstatico'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No existe, o es de otra persona u otro plantel.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El rango terminó, el pase fue alterado o ya no hay copia del
+            código para mostrarlo.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El rol no emite este código, la autorización no está vigente
+            o el plantel no está activo.
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Una dependencia no responde. No se emitió nada.
+  /api/v1/retiros/sesiones/:
+    post:
+      operationId: abrir_sesion_salida
+      description: '`PADRE` con su propio pase, o `CUIDADOR_FIJO`. No pide `step_up`.
+        La sesión NORMAL vence a la hora de salida más la holgura; la ANTICIPADA,
+        a los 20 minutos. Abrir otra cierra la anterior.'
+      summary: Abrir la sesión de salida y recibir el primer QR dinámico
+      tags:
+      - Pases
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AbrirSesion'
+        required: true
+      security:
+      - BearerJWT: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodigoDinamico'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No existe, o es de otra persona u otro plantel.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Fuera del horario de esa modalidad.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El rol no emite este código, la autorización no está vigente
+            o el plantel no está activo.
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Una dependencia no responde. No se emitió nada.
+  /api/v1/retiros/sesiones/{id}/rotar/:
+    post:
+      operationId: rotar_codigo
+      description: Vuelve a comprobar la autorización. El código anterior deja de
+        valer al entregar el nuevo.
+      summary: Pedir el siguiente código de la sesión, cada 30 segundos
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Pases
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodigoDinamico'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No existe, o es de otra persona u otro plantel.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: La sesión terminó, o el pase fue alterado.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El rol no emite este código, la autorización no está vigente
+            o el plantel no está activo.
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Una dependencia no responde. No se emitió nada.
+  /health:
+    get:
+      operationId: health_retrieve
+      tags:
+      - Infraestructura
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+          description: ''
+components:
+  schemas:
+    AbrirSesion:
+      type: object
+      properties:
+        autorizacion_ids:
+          type: array
+          items:
+            type: integer
+            maximum: 9223372036854775807
+            minimum: 1
+            format: int64
+          description: La autorización propia. Por ahora solo una; los pases grupales
+            llegan con BE-3.3.
+          maxItems: 1
+          minItems: 1
+        modalidad:
+          allOf:
+          - $ref: '#/components/schemas/ModalidadEnum'
+          description: |-
+            NORMAL: de 06:00 a la hora de salida. ANTICIPADA: antes de la hora de salida, dura 20 minutos.
+
+            * `NORMAL` - Normal
+            * `ANTICIPADA` - Anticipada
+      required:
+      - autorizacion_ids
+      - modalidad
+    CodigoDinamico:
+      type: object
+      properties:
+        sesion_id:
+          type: integer
+        sesion_expira_en:
+          type: string
+          format: date-time
+        token:
+          type: string
+          description: 'Contenido del QR. No se puede volver a pedir: se rota.'
+        numero_rotacion:
+          type: integer
+        expira_en:
+          type: string
+          format: date-time
+          description: Fin de este código, 30 segundos después de crearlo. Rote antes.
+      required:
+      - expira_en
+      - numero_rotacion
+      - sesion_expira_en
+      - sesion_id
+      - token
+    CodigoEstatico:
+      type: object
+      properties:
+        pase_id:
+          type: integer
+        token:
+          type: string
+          description: Contenido del QR. Es el mismo durante todo el rango.
+        fecha_inicio:
+          type: string
+          format: date
+        fecha_fin:
+          type: string
+          format: date
+        vence_hoy_en:
+          type: string
+          format: date-time
+          nullable: true
+          description: Hora de salida de hoy más la holgura. Null si hoy no está en
+            el rango.
+        expira_en:
+          type: string
+          format: date-time
+          description: Fin del último día del rango.
+      required:
+      - expira_en
+      - fecha_fin
+      - fecha_inicio
+      - pase_id
+      - token
+      - vence_hoy_en
+    DetalleError:
+      type: object
+      properties:
+        detalle:
+          type: string
+      required:
+      - detalle
+    EmitirEstatico:
+      type: object
+      properties:
+        autorizacion_id:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+      required:
+      - autorizacion_id
+    Health:
+      type: object
+      properties:
+        estado:
+          type: string
+        servicio:
+          type: string
+      required:
+      - estado
+      - servicio
+    ModalidadEnum:
+      enum:
+      - NORMAL
+      - ANTICIPADA
+      type: string
+      description: |-
+        * `NORMAL` - Normal
+        * `ANTICIPADA` - Anticipada
+  securitySchemes:
+    BearerJWT:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Token JWT RS256 emitido por ms-auth (ver contracts/jwt.md).

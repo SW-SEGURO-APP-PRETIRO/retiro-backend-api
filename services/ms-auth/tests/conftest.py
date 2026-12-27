@@ -10,6 +10,7 @@ from rest_framework.test import APIClient
 from cuentas import almacen, auditoria, correo, identidades, instituciones, totp
 from cuentas.identidades import Contexto
 from cuentas.models import Usuario
+from tests import contrato
 
 CORREO, CLAVE, NUEVA = "rosa@example.com", "tres gatos azules", "otra frase muy larga"
 RUTA = "/api/v1/auth/"
@@ -97,6 +98,19 @@ def eventos(monkeypatch):
     monkeypatch.setattr(auditoria, "en_segundo_plano", enviados.append)
     monkeypatch.setattr(auditoria.transaction, "on_commit", lambda funcion: funcion())
     return enviados
+
+
+@pytest.fixture(autouse=True)
+def respuestas_segun_el_contrato(monkeypatch):
+    """Toda respuesta pública de cualquier prueba se compara con contracts/auth.openapi.json."""
+    original = APIClient.generic
+
+    def generic(self, method, path, *args, **kwargs):
+        respuesta = original(self, method, path, *args, **kwargs)
+        assert contrato.diferencias(method, path.split("?")[0], respuesta) == []
+        return respuesta
+
+    monkeypatch.setattr(APIClient, "generic", generic)
 
 
 class Reloj:

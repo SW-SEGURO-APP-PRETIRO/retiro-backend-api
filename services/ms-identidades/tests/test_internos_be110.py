@@ -8,12 +8,15 @@ from django.conf import settings
 from django.db import connection, transaction
 from rest_framework.test import APIClient
 
-from identidades import internos
+from identidades import almacen, cuentas_auth, internos
 from identidades.models import AvisoPendiente, MembresiaInstitucion
 from tests.conftest import OTRO_PLANTEL, PLANTEL, cedula, crear_membresia, crear_perfil
+from tests.test_altas import CUENTA, AlmacenEspia, CuentasDoble, alta_de_guardia, alta_de_padre
 from tests.test_api import cliente as cliente_jwt
+from tests.test_api import redis_falso
 
 pytestmark = pytest.mark.django_db
+__all__ = ["redis_falso"]  # autouse: basta con importarla
 
 MEMBRESIAS = "/api/v1/identidades/internos/membresias/"
 SUSTITUIR = "/api/v1/identidades/internos/administradores/sustituir/"
@@ -484,3 +487,38 @@ def test_sustituciones_cruzadas_nunca_dejan_el_plantel_sin_administrador(monkeyp
         assert estados == [200, 200]
     else:
         assert 200 in estados
+
+
+# --- Con las altas de padre y guardia (#94) ---
+
+
+@pytest.fixture
+def altas_reales():
+    cuentas, fotos = CuentasDoble(), AlmacenEspia()
+    cuentas_auth.usar(cuentas)
+    almacen.usar(fotos)
+    yield
+    cuentas_auth.usar(None)
+    almacen.usar(None)
+
+
+@pytest.mark.parametrize("dar_de_alta", [alta_de_padre, alta_de_guardia], ids=["padre", "guardia"])
+def test_un_padre_o_guardia_de_alta_solo_sustituye_tras_su_baja(interno, admin, altas_reales, dar_de_alta):
+    assert dar_de_alta().status_code == 201
+    membresia = MembresiaInstitucion.objects.get(usuario_id=CUENTA)
+    antes = filas()
+
+    respuesta = sustituir(interno, nuevo_usuario_id=CUENTA)
+    assert respuesta.status_code == 409
+    assert "rol activo" in respuesta.json()["detalle"]
+    assert filas() == antes
+    assert not AvisoPendiente.objects.exists()
+
+    baja = cliente_jwt().post(f"/api/v1/identidades/membresias/{membresia.pk}/desactivar/")
+    assert baja.status_code == 200, baja.json()
+    assert sustituir(interno, nuevo_usuario_id=CUENTA).status_code == 200
+    assert (estado(10), estado(CUENTA)) == ("INACTIVA", "ACTIVA")
+    membresia.refresh_from_db()
+    assert membresia.estado == "INACTIVA"
+    avisados = [json.loads(aviso.cuerpo)["usuario_id"] for aviso in AvisoPendiente.objects.order_by("pk")]
+    assert avisados == [CUENTA, CUENTA, 10, 10]

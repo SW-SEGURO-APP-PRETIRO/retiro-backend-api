@@ -137,6 +137,28 @@ def test_lista_solo_el_plantel_del_token_con_nombres(admin):
     assert not {"cedula", "telefono", "foto_documento_key"} & set(cuerpo["results"][1])
 
 
+def test_la_membresia_trae_el_pk_del_perfil_o_null(admin):
+    perfil = crear_perfil(20)
+    con_perfil = crear_membresia(20, "PADRE")
+    sin_perfil = crear_membresia(21, "PADRE")  # fila directa: la cuenta no tiene perfil
+    api = cliente()
+    filas = {fila["id"]: fila for fila in api.get(URL, {"rol": "PADRE"}).json()["results"]}
+    for membresia, esperado in ((con_perfil, perfil.pk), (sin_perfil, None)):
+        assert filas[membresia.pk]["perfil_id"] == esperado
+        assert api.get(f"{URL}{membresia.pk}/").json()["perfil_id"] == esperado
+    assert perfil.pk != perfil.usuario_id
+
+
+def test_alta_baja_y_reactivacion_traen_el_pk_del_perfil(admin):
+    perfil = crear_perfil(20)
+    api = cliente()
+    alta = api.post(URL, GUARDIA, format="json").json()
+    ruta = f"{URL}{alta['id']}/"
+    baja = api.post(f"{ruta}desactivar/").json()
+    reactivada = api.post(f"{ruta}reactivar/").json()
+    assert [r["perfil_id"] for r in (alta, baja, reactivada)] == [perfil.pk] * 3
+
+
 def test_filtros_y_paginacion(admin):
     crear_membresia(20, "PADRE")
     crear_membresia(21, "PADRE", estado="INACTIVA")

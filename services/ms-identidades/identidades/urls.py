@@ -8,6 +8,7 @@ from identidades.views import (
     MiPerfilView,
     PerfilEnPlantelView,
 )
+from identidades.views_altas import AltaGuardiaView, AltaPadreView
 from identidades.views_internas import (
     ContextoView,
     MembresiasInternasView,
@@ -42,4 +43,6 @@ urlpatterns = [
         SustituirAdministradorView.as_view(),
         name="sustituir-administrador",
     ),
+    path("api/v1/identidades/padres/", AltaPadreView.as_view(), name="alta-padre"),
+    path("api/v1/identidades/guardias/", AltaGuardiaView.as_view(), name="alta-guardia"),
 ]

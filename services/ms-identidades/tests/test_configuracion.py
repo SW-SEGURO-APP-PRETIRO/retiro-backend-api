@@ -1,4 +1,4 @@
-"""Arranque de config.settings: TLS hacia SQL Server y origen de la llave pública.
+"""Arranque de config.settings: TLS hacia SQL Server y origen de las llaves.
 
 Cada caso importa la configuración en un proceso aparte, con un entorno controlado,
 para no tocar la que Django ya cargó en la sesión de pytest.
@@ -20,7 +20,11 @@ import environ
 environ.Env.read_env = lambda *args, **kwargs: None
 import json
 from config import settings as s
-print(json.dumps({"extra_params": s.DATABASES["default"]["OPTIONS"]["extra_params"], "jwt": s.JWT_PUBLIC_KEY}))
+print(json.dumps({
+    "extra_params": s.DATABASES["default"]["OPTIONS"]["extra_params"],
+    "jwt": s.JWT_PUBLIC_KEY,
+    "fernet": s.FERNET_KEY,
+}))
 """
 
 
@@ -82,6 +86,26 @@ def test_la_variable_en_linea_gana_al_archivo(entorno):
 def test_la_variable_en_linea_no_necesita_archivo(entorno):
     del entorno["JWT_PUBLIC_KEY_PATH"]
     assert configuracion({**entorno, "JWT_PUBLIC_KEY": "jwt-en-linea"})["jwt"] == "jwt-en-linea"
+
+
+@pytest.mark.parametrize("variables", [{}, {"FERNET_KEY": "", "FERNET_KEY_PATH": ""}, {"FERNET_KEY": "  "}])
+def test_sin_fernet_arranca_con_la_llave_vacia(entorno, variables):
+    assert configuracion({**entorno, **variables})["fernet"] == ""
+
+
+@pytest.mark.parametrize("en_linea", [None, ""])
+def test_fernet_se_lee_del_archivo_sin_el_salto_final(entorno, tmp_path, en_linea):
+    ruta = tmp_path / "fernet.key"
+    ruta.write_bytes(b"fernet-de-archivo\r\n")
+    entorno["FERNET_KEY_PATH"] = str(ruta)
+    if en_linea is not None:
+        entorno["FERNET_KEY"] = en_linea
+    assert configuracion(entorno)["fernet"] == "fernet-de-archivo"
+
+
+def test_la_fernet_en_linea_gana_al_archivo(entorno, tmp_path):
+    entorno.update(FERNET_KEY="fernet-en-linea", FERNET_KEY_PATH=str(tmp_path / "no-existe"))
+    assert configuracion(entorno)["fernet"] == "fernet-en-linea"
 
 
 def test_settings_no_fija_la_confianza_en_el_certificado():

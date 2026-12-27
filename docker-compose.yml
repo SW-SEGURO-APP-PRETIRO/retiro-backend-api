@@ -55,6 +55,8 @@ secrets:
     file: ${JWT_PRIVATE_KEY_FILE:?Set JWT_PRIVATE_KEY_FILE in .env}
   hmac_autorizaciones_key:
     file: ${HMAC_AUTORIZACIONES_KEY_FILE:?Set HMAC_AUTORIZACIONES_KEY_FILE in .env}
+  hmac_pases_key:
+    file: ${HMAC_PASES_KEY_FILE:?Set HMAC_PASES_KEY_FILE in .env}
   fernet_key:
     file: ${FERNET_KEY_FILE:?Set FERNET_KEY_FILE in .env}
 
@@ -259,6 +261,10 @@ services:
     command: >
       sh -c "python manage.py migrate --noinput &&
              exec python manage.py runserver 0.0.0.0:8000 --noreload"
+    # fernet_key cifra la foto del documento del padre (BE-1.8).
+    secrets:
+      - jwt_public_key
+      - fernet_key
     environment:
       <<: *django-env-base
       SERVICE_NAME: ms-identidades
@@ -273,7 +279,25 @@ services:
       DB_NAME: db_identidades
       DB_USER: usr_identidades
       DB_PASSWORD: ${DB_IDENTIDADES_PASSWORD:?Set DB_IDENTIDADES_PASSWORD in .env}
+      MS_AUTH_URL: http://ms-auth:8000
+      MS_AUTH_TIMEOUT_SECONDS: ${MS_AUTH_TIMEOUT_SECONDS:-10.0}
+      FERNET_KEY_PATH: /run/secrets/fernet_key
+      MINIO_ENDPOINT_URL: http://minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in .env}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
+      MINIO_BUCKET_DOCUMENTOS: ${MINIO_BUCKET_DOCUMENTOS:?Set MINIO_BUCKET_DOCUMENTOS in .env}
+      MINIO_REGION: ${MINIO_REGION:-us-east-1}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+    # Reemplaza el depends_on de la base: el alta de padre guarda la foto en el bucket que crea minio-init.
+    depends_on:
+      sql-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
 
   # Reintenta los avisos `membresia.desactivada` que no salieron al dar la baja (#84).
   ms-identidades-worker:
@@ -452,6 +476,38 @@ services:
       - jwt_public_key
       - fernet_key
       - hmac_autorizaciones_key
+
+  ms-retiros:
+    <<: *django-service-base
+    build:
+      context: .
+      dockerfile: services/ms-retiros/Dockerfile
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             exec python manage.py runserver 0.0.0.0:8000 --noreload"
+    environment:
+      <<: *django-env-base
+      SERVICE_NAME: ms-retiros
+      DJANGO_SECRET_KEY: ${MS_RETIROS_SECRET_KEY:?Set MS_RETIROS_SECRET_KEY in .env}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-false}
+      DB_HOST: sqlserver
+      DB_PORT: "1433"
+      DB_NAME: db_retiros
+      DB_USER: usr_retiros
+      DB_PASSWORD: ${DB_RETIROS_PASSWORD:?Set DB_RETIROS_PASSWORD in .env}
+      DB_ENCRYPT: ${DB_ENCRYPT:-true}
+      # SQL Server en Compose local usa certificado autofirmado; en producción fijar false + DB_SERVER_CERTIFICATE.
+      DB_TRUST_SERVER_CERTIFICATE: ${DB_TRUST_SERVER_CERTIFICATE:-true}
+      DB_SERVER_CERTIFICATE: ${DB_SERVER_CERTIFICATE:-}
+      HMAC_PASES_KEY_PATH: /run/secrets/hmac_pases_key
+      MS_CUIDADORES_URL: http://ms-cuidadores:8000
+      MS_ESTUDIANTES_URL: http://ms-estudiantes:8000
+      MS_INSTITUCIONES_URL: http://ms-instituciones:8000
+      DEPENDENCIAS_TIMEOUT_SECONDS: ${MS_RETIROS_DEPENDENCIAS_TIMEOUT_SECONDS:-5.0}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+    secrets:
+      - jwt_public_key
+      - hmac_pases_key
 
   ms-auditoria-migrate:
     <<: *django-worker-base
