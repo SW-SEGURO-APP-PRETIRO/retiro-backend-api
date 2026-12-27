@@ -7,7 +7,15 @@ from rest_framework.views import exception_handler
 from identidades.services import ConflictoMembresia, MembresiaNoEncontrada, PerfilNoEncontrado, PermisoDenegado
 
 
+class ServicioNoDisponible(Exception):
+    """Falta `ms-auth`, MinIO o la llave Fernet. Responde 503 y la operación se puede repetir."""
+
+    mensaje = "El servicio no está disponible. Intente de nuevo."
+
+
 def manejar_error(exc, context):
+    if isinstance(exc, ServicioNoDisponible):
+        return Response({"detalle": exc.mensaje}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
     if isinstance(exc, PermisoDenegado):
         exc = exceptions.PermissionDenied(str(exc))
     elif isinstance(exc, (MembresiaNoEncontrada, PerfilNoEncontrado)):

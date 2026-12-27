@@ -4,6 +4,73 @@ info:
   version: 0.1.0
   description: Perfiles civiles y membresías por plantel.
 paths:
+  /api/v1/identidades/guardias/:
+    post:
+      operationId: alta_guardia
+      description: 'Exige `step_up: true`. Crea la cuenta en `ms-auth`, guarda perfil
+        y membresía en el plantel del token y pide a `ms-auth` que envíe la clave
+        temporal por correo. En el primer ingreso la cuenta debe cambiarla y enrolar
+        TOTP. La jornada es un solo tramo. Todavía no se comprueba que la puerta sea
+        del plantel.'
+      summary: Dar de alta a un guardia con su puerta y jornada
+      tags:
+      - Altas
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AltaGuardia'
+        required: true
+      security:
+      - BearerJWT: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AltaConCuenta'
+          description: Cuenta, perfil y membresía creados; la clave salió por correo.
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AltaConCuenta'
+          description: 'La misma alta ya estaba guardada con la cuenta pendiente:
+            se reenvió la clave.'
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: 'No es un administrador escolar activo del plantel, o falta
+            `step_up: true`.'
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El correo ya tiene una cuenta, la cédula ya está registrada
+            o la cuenta ya tiene un rol activo.
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta ms-auth, MinIO o la llave de cifrado. Si el alta quedó
+            guardada sin enviar la clave, repetir la misma alta la envía.
   /api/v1/identidades/internos/perfiles/:
     post:
       operationId: crear_perfil_interno
@@ -405,6 +472,72 @@ paths:
               schema:
                 $ref: '#/components/schemas/DetalleError'
           description: La cuenta no tiene perfil registrado.
+  /api/v1/identidades/padres/:
+    post:
+      operationId: alta_padre
+      description: 'Exige `step_up: true`. Crea la cuenta en `ms-auth`, guarda perfil
+        y membresía en el plantel del token y pide a `ms-auth` que envíe la clave
+        temporal por correo. En el primer ingreso la cuenta debe cambiarla y enrolar
+        TOTP. La foto del documento es obligatoria y se guarda cifrada.'
+      summary: Dar de alta a un padre
+      tags:
+      - Altas
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AltaPadre'
+        required: true
+      security:
+      - BearerJWT: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AltaConCuenta'
+          description: Cuenta, perfil y membresía creados; la clave salió por correo.
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AltaConCuenta'
+          description: 'La misma alta ya estaba guardada con la cuenta pendiente:
+            se reenvió la clave.'
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: 'No es un administrador escolar activo del plantel, o falta
+            `step_up: true`.'
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El correo ya tiene una cuenta, la cédula ya está registrada
+            o la cuenta ya tiene un rol activo.
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta ms-auth, MinIO o la llave de cifrado. Si el alta quedó
+            guardada sin enviar la clave, repetir la misma alta la envía.
   /health:
     get:
       operationId: health_retrieve
@@ -419,6 +552,134 @@ paths:
           description: ''
 components:
   schemas:
+    AltaConCuenta:
+      type: object
+      properties:
+        usuario_id:
+          type: integer
+          readOnly: true
+        nombres:
+          type: string
+          readOnly: true
+          default: ''
+        apellidos:
+          type: string
+          readOnly: true
+          default: ''
+        id:
+          type: integer
+          readOnly: true
+        institucion_id:
+          type: integer
+          readOnly: true
+        rol:
+          allOf:
+          - $ref: '#/components/schemas/RolEnum'
+          readOnly: true
+        puerta_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        hora_inicio:
+          type: string
+          format: time
+          readOnly: true
+          nullable: true
+        hora_fin:
+          type: string
+          format: time
+          readOnly: true
+          nullable: true
+        dias_semana:
+          type: array
+          items:
+            type: integer
+            maximum: 7
+            minimum: 1
+          readOnly: true
+        estado:
+          allOf:
+          - $ref: '#/components/schemas/EstadoEnum'
+          readOnly: true
+        asignada_en:
+          type: string
+          format: date-time
+          readOnly: true
+        clave_temporal:
+          allOf:
+          - $ref: '#/components/schemas/ClaveTemporalEnum'
+          readOnly: true
+          description: |-
+            La clave sale solo por correo: nunca aparece en la respuesta.
+
+            * `ENVIADA` - ENVIADA
+      required:
+      - apellidos
+      - asignada_en
+      - clave_temporal
+      - dias_semana
+      - estado
+      - hora_fin
+      - hora_inicio
+      - id
+      - institucion_id
+      - nombres
+      - puerta_id
+      - rol
+      - usuario_id
+    AltaGuardia:
+      type: object
+      description: El plantel sale del token. `institucion_id`, `rol` o `usuario_id`
+        en el cuerpo se ignoran.
+      properties:
+        correo:
+          type: string
+          format: email
+          description: Ahí llega la clave temporal. No se guarda aquí.
+          maxLength: 254
+        cedula:
+          type: string
+          maxLength: 10
+        nombres:
+          type: string
+          maxLength: 100
+        apellidos:
+          type: string
+          maxLength: 100
+        telefono:
+          type: string
+          default: ''
+          maxLength: 15
+        puerta_id:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        hora_inicio:
+          type: string
+          format: time
+        hora_fin:
+          type: string
+          format: time
+          description: Posterior a hora_inicio, el mismo día.
+        dias_semana:
+          type: array
+          items:
+            type: integer
+            maximum: 7
+            minimum: 1
+          description: 1 es lunes y 7 es domingo, sin repetir.
+          maxItems: 7
+          minItems: 1
+      required:
+      - apellidos
+      - cedula
+      - correo
+      - dias_semana
+      - hora_fin
+      - hora_inicio
+      - nombres
+      - puerta_id
     AltaMembresia:
       type: object
       properties:
@@ -457,6 +718,45 @@ components:
       required:
       - rol
       - usuario_id
+    AltaPadre:
+      type: object
+      description: El plantel sale del token. `institucion_id`, `rol` o `usuario_id`
+        en el cuerpo se ignoran.
+      properties:
+        correo:
+          type: string
+          format: email
+          description: Ahí llega la clave temporal. No se guarda aquí.
+          maxLength: 254
+        cedula:
+          type: string
+          maxLength: 10
+        nombres:
+          type: string
+          maxLength: 100
+        apellidos:
+          type: string
+          maxLength: 100
+        telefono:
+          type: string
+          default: ''
+          maxLength: 15
+        foto_documento:
+          type: string
+          format: binary
+          description: Foto del documento que el padre entrega en el colegio. PNG
+            o JPEG, hasta 5 MB y 200 px por lado.
+      required:
+      - apellidos
+      - cedula
+      - correo
+      - foto_documento
+      - nombres
+    ClaveTemporalEnum:
+      enum:
+      - ENVIADA
+      type: string
+      description: '* `ENVIADA` - ENVIADA'
     Contexto:
       type: object
       properties:

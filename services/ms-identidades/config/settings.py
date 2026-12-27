@@ -65,6 +65,23 @@ RABBITMQ_URL = env("RABBITMQ_URL")
 # Abre las rutas `/internos/`. Vacío, no entra nadie.
 INTERNAL_SERVICE_TOKEN = env("INTERNAL_SERVICE_TOKEN", default="").strip()
 
+# Alta de padre y guardia (BE-1.8). Sin estas variables el alta responde 503 y no guarda nada; el
+# resto del servicio, y el worker de avisos, arrancan igual.
+MS_AUTH_URL = env("MS_AUTH_URL", default="").strip()
+# Activar la cuenta envía el correo con la clave dentro de la misma petición a ms-auth.
+MS_AUTH_TIMEOUT_SECONDS = env.float("MS_AUTH_TIMEOUT_SECONDS", default=10.0)
+# Cifra la foto del documento del padre. Variable o archivo (/run/secrets/fernet_key en Compose).
+FERNET_KEY = (
+    cargar_secreto_env(env, inline_var="FERNET_KEY", path_var="FERNET_KEY_PATH", strip_file=True)
+    if env("FERNET_KEY", default="").strip() or env("FERNET_KEY_PATH", default="").strip()
+    else ""
+)
+MINIO_ENDPOINT_URL = env("MINIO_ENDPOINT_URL", default="").strip()
+MINIO_ACCESS_KEY = env("MINIO_ACCESS_KEY", default="")
+MINIO_SECRET_KEY = env("MINIO_SECRET_KEY", default="")
+MINIO_BUCKET_DOCUMENTOS = env("MINIO_BUCKET_DOCUMENTOS", default="documentos-identidad")
+MINIO_REGION = env("MINIO_REGION", default="us-east-1")
+
 PAGINACION_TAMANO = env.int("PAGINACION_TAMANO", default=20)
 PAGINACION_MAXIMO = env.int("PAGINACION_MAXIMO", default=100)
 
