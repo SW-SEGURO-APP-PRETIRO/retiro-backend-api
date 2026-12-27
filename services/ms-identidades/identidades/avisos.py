@@ -14,7 +14,7 @@ import json
 import logging
 import uuid
 
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import F
 
 from identidades.models import AvisoPendiente
@@ -30,8 +30,20 @@ def encolar(evento: dict) -> dict:
     evento = {"event_id": str(uuid.uuid4()), "version": event_bus.VERSION_EVENTO, **evento}
     cuerpo = json.dumps(evento)
     ids = [AvisoPendiente.objects.create(cola=cola, cuerpo=cuerpo).pk for cola in AvisoPendiente.Cola.values]
-    transaction.on_commit(lambda: enviar(ids))
+    transaction.on_commit(lambda: _enviar_tras_la_baja(ids))
     return evento
+
+
+def _enviar_tras_la_baja(ids: list[int]) -> None:
+    """La baja ya está confirmada: un fallo de la base aquí no debe convertirla en un 500.
+
+    `enviar` ya atrapa los fallos de RabbitMQ; esto cubre los de la base al anotar el intento o
+    borrar el aviso. Los avisos quedan guardados y los reintenta `enviar_avisos`.
+    """
+    try:
+        enviar(ids)
+    except DatabaseError as exc:
+        logger.warning("Avisos sin enviar tras la baja (causa=%s); los reintentará el worker.", type(exc).__name__)
 
 
 def enviar(ids: list[int] | None = None, *, lote: int = LOTE) -> int:

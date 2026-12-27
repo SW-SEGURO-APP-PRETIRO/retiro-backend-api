@@ -262,11 +262,17 @@ services:
       <<: *django-env-base
       SERVICE_NAME: ms-identidades
       DJANGO_SECRET_KEY: ${MS_IDENTIDADES_SECRET_KEY:?Set MS_IDENTIDADES_SECRET_KEY in .env}
+      # Sin búfer: los mensajes del bucle salen enseguida en `docker logs`.
+      PYTHONUNBUFFERED: "1"
       DB_HOST: sqlserver
       DB_PORT: "1433"
       DB_NAME: db_identidades
       DB_USER: usr_identidades
       DB_PASSWORD: ${DB_IDENTIDADES_PASSWORD:?Set DB_IDENTIDADES_PASSWORD in .env}
+      DB_ENCRYPT: ${DB_ENCRYPT:-true}
+      # Mismos valores que ms-identidades (PR #92): el SQL Server local usa un certificado autofirmado.
+      DB_TRUST_SERVER_CERTIFICATE: ${DB_TRUST_SERVER_CERTIFICATE:-true}
+      DB_SERVER_CERTIFICATE: ${DB_SERVER_CERTIFICATE:-}
 
   ms-auth:
     <<: *django-service-base

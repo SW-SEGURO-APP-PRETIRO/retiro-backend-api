@@ -36,7 +36,6 @@ Envía una clave temporal al correo y no la muestra en pantalla. Si falla a medi
 
 ## Qué falta
 
-- **Aviso de baja de membresía:** `ms-identidades` todavía no publica `membresia.desactivada` en `auth.revocaciones` (#15). Hasta entonces, quien pierde su membresía ya no renueva, pero su access vale hasta 15 minutos más.
 - **Gateway:** sus rutas no están publicadas (#47).
 
 ## Administrar cuentas (BE-1.10)
@@ -78,7 +77,7 @@ python manage.py consumir_revocaciones
 | Aviso | Lo publica | Qué cierra |
 |---|---|---|
 | `institucion.estado` con `revocar_tokens: true` | `ms-instituciones` | Los tokens de ese plantel. |
-| `membresia.desactivada` | `ms-identidades` (pendiente, #15) | Los tokens de esa cuenta en ese plantel. |
+| `membresia.desactivada` | `ms-identidades` (con reintento: `ms-identidades-worker`) | Los tokens de esa cuenta en ese plantel. |
 
 - **Volver a entrar no depende del aviso.** Antes de entregar un token, `tokens.py` mira si el plantel está en `instituciones_suspendidas` (Redis). Así, un aviso atrasado no abre ni bloquea un plantel. Si Redis no responde, 503.
 - **Ingreso simultáneo:** el token se anota primero y después se mira la suspensión. O el ingreso ve la suspensión, o el proceso ve el token.

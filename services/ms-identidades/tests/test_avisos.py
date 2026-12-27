@@ -155,6 +155,31 @@ def test_sin_rabbitmq_la_baja_se_mantiene_y_el_aviso_espera(
     assert "usuario_id" not in caplog.text
 
 
+
+@pytest.mark.parametrize("operacion", ["update", "delete"])
+def test_un_fallo_de_la_base_tras_la_baja_no_la_tumba(
+    admin, padre, rabbitmq, monkeypatch, caplog, django_capture_on_commit_callbacks, operacion
+):
+    """La baja ya está confirmada: si la base falla al anotar el intento o al borrar, solo queda en el log."""
+    if operacion == "update":
+        rabbitmq.caido = True
+    original = getattr(avisos.AvisoPendiente.objects.none().__class__, operacion)
+
+    def falla(self, *args, **kwargs):
+        if self.model is AvisoPendiente:
+            raise OperationalError("sin base")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(avisos.AvisoPendiente.objects.none().__class__, operacion, falla)
+    with caplog.at_level(logging.WARNING), django_capture_on_commit_callbacks(execute=True):
+        desactivar_membresia(admin, padre.pk)
+    padre.refresh_from_db()
+    assert padre.estado == "INACTIVA"
+    assert AvisoPendiente.objects.count() == 2
+    assert "los reintentará el worker" in caplog.text
+    assert "usuario_id" not in caplog.text
+
+
 def test_el_reintento_envia_el_mismo_evento(admin, padre, rabbitmq, django_capture_on_commit_callbacks):
     rabbitmq.caido = True
     with django_capture_on_commit_callbacks(execute=True):
@@ -216,3 +241,16 @@ def test_la_baja_por_http_envia_el_aviso(admin, padre, rabbitmq, django_capture_
         respuesta = cliente().post(f"/api/v1/identidades/membresias/{padre.pk}/desactivar/")
     assert respuesta.status_code == 200
     assert [cola for cola, _ in rabbitmq.de_revocacion()] == COLAS
+
+
+def test_la_baja_por_http_responde_200_aunque_la_base_falle_al_enviar(
+    admin, padre, rabbitmq, monkeypatch, django_capture_on_commit_callbacks
+):
+    def falla(ids=None, **kwargs):
+        raise OperationalError("sin base")
+
+    monkeypatch.setattr(avisos, "enviar", falla)
+    with django_capture_on_commit_callbacks(execute=True):
+        respuesta = cliente().post(f"/api/v1/identidades/membresias/{padre.pk}/desactivar/")
+    assert respuesta.status_code == 200
+    assert AvisoPendiente.objects.count() == 2

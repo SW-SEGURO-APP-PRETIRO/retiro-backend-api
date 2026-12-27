@@ -865,3 +865,8 @@ def test_compose_registra_el_worker_de_avisos_de_ms_identidades():
     # No atiende HTTP: no recibe el token interno.
     assert "INTERNAL_SERVICE_TOKEN" not in worker["environment"]
     assert [s["source"] for s in worker["secrets"]] == ["jwt_public_key"]
+    # Con TLS estricto por defecto (PR #92), sin estas variables no conectaría al SQL Server local.
+    tls = ("DB_ENCRYPT", "DB_TRUST_SERVER_CERTIFICATE", "DB_SERVER_CERTIFICATE")
+    for variable in tls:
+        assert worker["environment"][variable] == services["ms-auth-worker"]["environment"][variable]
+    assert worker["environment"]["PYTHONUNBUFFERED"] == "1"

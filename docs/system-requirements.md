@@ -124,13 +124,13 @@ El sistema evoluciona de un monolito modular a una arquitectura distribuida de *
 
 ---
 
-## 5. Microservicios del Sistema (9 Servicios y 24 Tablas)
+## 5. Microservicios del Sistema (9 Servicios y 25 Tablas)
 
 | Microservicio | Base de Datos | Tablas | Responsabilidad Principal |
 | :--- | :--- | :--- | :--- |
 | **`ms-auth`** | `db_auth` | `Usuario`, `TokenRecuperacion` (2) | Autenticación Argon2id, 2FA TOTP, bloqueo por intentos fallidos, recuperación de clave y emisión de JWT RS256. |
 | **`ms-instituciones`** | `db_instituciones` | `Institucion`, `Curso`, `Puerta` (3) | Gestión del catálogo multi-tenant de colegios, horarios de salida por curso y puertas físicas de evacuación. |
-| **`ms-identidades`** | `db_identidades` | `PerfilPersona`, `MembresiaInstitucion` (2) | Identidad civil única de usuarios con cuenta y asignación de roles institucionales RBAC. |
+| **`ms-identidades`** | `db_identidades` | `PerfilPersona`, `MembresiaInstitucion`, `AvisoPendiente` (3) | Identidad civil única de usuarios con cuenta y asignación de roles institucionales RBAC. `AvisoPendiente` guarda los avisos de baja hasta que salen a RabbitMQ. |
 | **`ms-estudiantes`** | `db_estudiantes` | `Estudiante`, `RelacionPadreEstudiante` (2) | Padrón estudiantil, fotografías en MinIO/S3 (`foto_key`) y vínculos legales de patria potestad/custodia. |
 | **`ms-cuidadores`** | `db_cuidadores` | `Cuidador`, `AutorizacionCuidador`, `PropuestaFijo`, `PersonaBloqueada` (4) | Registro de cuidadores fijos y temporales (sin duplicar perfil ni correo), firmas HMAC-SHA256, límite de 5 autorizaciones vigentes por estudiante y listas de bloqueo. |
 | **`ms-retiros`** | `db_retiros` | `SesionSalida`, `PaseQR`, `PaseEstudiante`, `Retiro` (4) | Emisión/validación de pases QR (30s en Redis), retiros grupales de hermanos, captura de evidencia cifrada con Fernet y registro atómico ACID. |
