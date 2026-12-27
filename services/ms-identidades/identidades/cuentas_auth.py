@@ -60,7 +60,8 @@ class CuentasHttp:
         cabeceras = {"X-Internal-Service-Token": self._token, "Content-Type": "application/json"}
         try:
             r = self._http.request("POST", url, headers=cabeceras, body=json.dumps(cuerpo))
-        except urllib3.exceptions.HTTPError as exc:
+        # TimeoutError y OSError: errores de socket que urllib3 no siempre envuelve.
+        except (urllib3.exceptions.HTTPError, TimeoutError, OSError) as exc:
             # Sin la URL completa ni el cuerpo: el cuerpo lleva el correo.
             logger.error("ms-auth no respondió: %s", type(exc).__name__)
             raise ServicioNoDisponible from exc

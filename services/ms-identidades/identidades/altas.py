@@ -112,6 +112,10 @@ def _validar(actor, rol, persona, jornada, foto) -> bytes | None:
 
     if rol != Rol.PADRE:
         return None
+    # Sin almacén ni llave se responde 503 aquí, antes de crear la cuenta en ms-auth.
+    if isinstance(almacenes.almacen(), almacenes.AlmacenSinConfigurar):
+        logger.error("Falta MINIO_ENDPOINT_URL: no se puede guardar la foto del documento.")
+        raise ServicioNoDisponible
     if not settings.FERNET_KEY:
         logger.error("Falta FERNET_KEY: no se puede cifrar la foto del documento.")
         raise ServicioNoDisponible

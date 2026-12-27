@@ -171,7 +171,7 @@ def test_respuesta_del_padre_no_trae_claves_ni_correo(admin, auth, fotos):
     cuerpo = respuesta.json()
     assert cuerpo["clave_temporal"] == "ENVIADA"
     assert set(cuerpo) == {
-        "usuario_id", "nombres", "apellidos", "id", "institucion_id", "rol", "puerta_id", "hora_inicio",
+        "usuario_id", "perfil_id", "nombres", "apellidos", "id", "institucion_id", "rol", "puerta_id", "hora_inicio",
         "hora_fin", "dias_semana", "estado", "asignada_en", "clave_temporal",
     }
     texto = respuesta.content.decode()
@@ -481,11 +481,11 @@ def test_si_falla_la_base_se_borra_la_foto_subida(admin, auth, fotos):
     assert ("activar", CUENTA) not in auth.llamadas
 
 
-def test_almacen_sin_configurar_responde_503_sin_guardar(admin, auth):
+def test_almacen_sin_configurar_responde_503_sin_llamar_a_ms_auth(admin, auth):
     almacen.usar(almacen.AlmacenSinConfigurar())
     assert alta_de_padre().status_code == 503
     nada_guardado()
-    assert auth.llamadas == [("crear", CORREO)]
+    assert auth.llamadas == []
 
 
 def test_sin_fernet_key_responde_503_sin_llamar_a_ms_auth(admin, auth, fotos, settings):
@@ -694,3 +694,24 @@ def test_sin_minio_no_se_guardan_fotos(settings):
     almacen.usar(None)
     with pytest.raises(ServicioNoDisponible):
         almacen.almacen().guardar("clave", b"datos")
+
+
+@pytest.mark.parametrize("enviar", [alta_de_padre, alta_de_guardia])
+def test_el_alta_devuelve_el_pk_del_perfil_creado(admin, auth, fotos, enviar):
+    respuesta = enviar()
+    assert respuesta.status_code == 201
+    perfil = PerfilPersona.objects.get(usuario_id=CUENTA)
+    assert respuesta.json()["perfil_id"] == perfil.pk != CUENTA
+
+
+@pytest.mark.parametrize("error", [TimeoutError, OSError])
+@pytest.mark.parametrize("operacion, argumento", [("crear", CORREO), ("activar", 77)])
+def test_un_error_de_socket_sin_envolver_es_503(monkeypatch, error, operacion, argumento):
+    cliente_auth = http("http://ms-auth:8000")
+
+    def falla(*args, **kwargs):
+        raise error("sin red")
+
+    monkeypatch.setattr(cliente_auth._http, "request", falla)
+    with pytest.raises(ServicioNoDisponible):
+        getattr(cliente_auth, operacion)(argumento)
