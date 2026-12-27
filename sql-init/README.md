@@ -38,7 +38,7 @@ Cada login:
   |---|---|---|---|
   | `jwt_public_key` | `JWT_PUBLIC_KEY_PATH` | `/run/secrets/jwt_public_key` | Todos los microservicios y workers (heredado por `*django-service-base`, `*django-worker-base` y `*django-env-base`) |
   | `jwt_private_key` | `JWT_PRIVATE_KEY_PATH` | `/run/secrets/jwt_private_key` | Solo `ms-auth` |
-  | `fernet_key` | `FERNET_KEY_PATH` | `/run/secrets/fernet_key` | `ms-auth` (secreto TOTP) y servicios que cifran documentos/evidencias (`ms-estudiantes`, `ms-cuidadores`, y `ms-retiros` cuando guarde evidencias en BE-3.5) |
+  | `fernet_key` | `FERNET_KEY_PATH` | `/run/secrets/fernet_key` | `ms-auth` (secreto TOTP) y servicios que cifran documentos/evidencias (`ms-identidades` para la foto del padre, `ms-estudiantes`, `ms-cuidadores`, y `ms-retiros` cuando guarde evidencias en BE-3.5) |
   | `hmac_autorizaciones_key` | `HMAC_AUTORIZACIONES_KEY_PATH` | `/run/secrets/hmac_autorizaciones_key` | Solo `ms-cuidadores` |
   | `hmac_pases_key` | `HMAC_PASES_KEY_PATH` | `/run/secrets/hmac_pases_key` | Solo `ms-retiros` (firma los pases QR) |
 
@@ -80,7 +80,7 @@ Cada login:
 
 Cuando el código del microservicio ya exista en `main`, cada responsable agrega su servicio a `docker-compose.yml` reutilizando los anchors base (`*django-service-base`, `*django-env-base`, `*django-healthcheck` y `*django-worker-base`).
 
-> Nota: estos fragmentos son una base común y **no sustituyen** las variables específicas de cada servicio; revisa siempre `services/<servicio>/.env.example`. `JWT_PUBLIC_KEY_PATH`, `REDIS_URL` y `RABBITMQ_URL` se heredan vía `<<: *django-env-base`; variables adicionales como `FERNET_KEY_PATH` aplican solo a `ms-auth`, `ms-estudiantes`, `ms-cuidadores` y `ms-retiros`, `HMAC_AUTORIZACIONES_KEY_PATH` solo a `ms-cuidadores` y `HMAC_PASES_KEY_PATH` solo a `ms-retiros` (junto con `MINIO_*`, `MS_AUTH_URL` o `INTERNAL_SERVICE_TOKEN` cuando corresponda).
+> Nota: estos fragmentos son una base común y **no sustituyen** las variables específicas de cada servicio; revisa siempre `services/<servicio>/.env.example`. `JWT_PUBLIC_KEY_PATH`, `REDIS_URL` y `RABBITMQ_URL` se heredan vía `<<: *django-env-base`; variables adicionales como `FERNET_KEY_PATH` aplican solo a `ms-auth`, `ms-identidades`, `ms-estudiantes`, `ms-cuidadores` y `ms-retiros`, `HMAC_AUTORIZACIONES_KEY_PATH` solo a `ms-cuidadores` y `HMAC_PASES_KEY_PATH` solo a `ms-retiros` (junto con `MINIO_*`, `MS_AUTH_URL` o `INTERNAL_SERVICE_TOKEN` cuando corresponda).
 
 ### Servicio HTTP estándar (Django + `/health`)
 
@@ -161,6 +161,8 @@ Los workers de consola usan `*django-worker-base` (sin healthcheck HTTP) y depen
 De igual manera se registran `ms-notificaciones-worker` (`python manage.py consumir_notificaciones`) y `ms-alertas-worker` (`python manage.py consumir_alertas`) sobre `services/ms-notificaciones/Dockerfile` y `db_notificaciones`.
 
 `ms-auth-worker` (`python manage.py consumir_revocaciones`) usa `services/ms-auth/Dockerfile` y `db_auth`. No recibe la llave privada, la Fernet ni el token interno: en su lugar lleva valores que no sirven, porque `settings.py` los exige para arrancar.
+
+`ms-identidades-worker` (`python manage.py enviar_avisos`) usa `services/ms-identidades/Dockerfile` y `db_identidades`. No consume colas: reenvía a `auth.revocaciones` y `retiros.revocaciones` los avisos `membresia.desactivada` que no salieron al dar la baja. Espera a que `ms-identidades` esté sano, porque sus migraciones crean la tabla de avisos. No recibe el token interno, y sí las variables `DB_ENCRYPT`, `DB_TRUST_SERVER_CERTIFICATE` y `DB_SERVER_CERTIFICATE`.
 
 ## Pruebas locales de validación
 

@@ -875,7 +875,19 @@ def test_compose_registra_ms_auth_y_ms_identidades():
     assert set(ids["networks"].keys()) == {"backend_internal"}
     assert ids["environment"]["DB_NAME"] == "db_identidades"
     assert ids["environment"]["DB_USER"] == "usr_identidades"
-    assert [s["source"] for s in ids["secrets"]] == ["jwt_public_key"]
+    assert [s["source"] for s in ids["secrets"]] == ["jwt_public_key", "fernet_key"]
+    assert ids["environment"]["MS_AUTH_URL"] == "http://ms-auth:8000"
+    assert ids["environment"]["FERNET_KEY_PATH"] == "/run/secrets/fernet_key"
+    assert ids["environment"]["MINIO_ENDPOINT_URL"] == "http://minio:9000"
+    # El alta de padre guarda la foto en el bucket que crea minio-init. El depends_on propio reemplaza
+    # al de la base, así que debe repetir sus tres dependencias.
+    esperadas = {
+        "minio-init": "service_completed_successfully",
+        "sql-init": "service_completed_successfully",
+        "redis": "service_healthy",
+        "rabbitmq": "service_healthy",
+    }
+    assert {nombre: dep["condition"] for nombre, dep in ids["depends_on"].items()} == esperadas
 
     auth = services["ms-auth"]
     assert set(auth["networks"].keys()) == {"backend_internal", "edge"}
@@ -956,6 +968,28 @@ def test_compose_registra_el_worker_de_ms_auth_sin_sus_secretos():
     for variable in ("JWT_PRIVATE_KEY_PATH", "FERNET_KEY_PATH"):
         assert worker["environment"][variable] == "/run/secrets/jwt_public_key"
     assert worker["environment"]["INTERNAL_SERVICE_TOKEN"] != auth["environment"]["INTERNAL_SERVICE_TOKEN"]
+
+
+def test_compose_registra_el_worker_de_avisos_de_ms_identidades():
+    services = _resolve_compose_config()["services"]
+    worker, ids = services["ms-identidades-worker"], services["ms-identidades"]
+    assert worker["command"] == ["python", "manage.py", "enviar_avisos"]
+    assert worker["restart"] == "unless-stopped"
+    assert set(worker["networks"].keys()) == {"backend_internal"} and not worker.get("ports")
+    # Espera a ms-identidades: sus migraciones crean la tabla de avisos.
+    assert worker["depends_on"]["ms-identidades"]["condition"] == "service_healthy"
+    assert {"sql-init", "rabbitmq"} <= set(worker["depends_on"])
+    # Lee los avisos de la misma base y los publica en el mismo RabbitMQ.
+    for variable in ("RABBITMQ_URL", "DB_NAME", "DB_USER", "DB_PASSWORD"):
+        assert worker["environment"][variable] == ids["environment"][variable]
+    # No atiende HTTP: no recibe el token interno.
+    assert "INTERNAL_SERVICE_TOKEN" not in worker["environment"]
+    assert [s["source"] for s in worker["secrets"]] == ["jwt_public_key"]
+    # Con TLS estricto por defecto (PR #92), sin estas variables no conectaría al SQL Server local.
+    tls = ("DB_ENCRYPT", "DB_TRUST_SERVER_CERTIFICATE", "DB_SERVER_CERTIFICATE")
+    for variable in tls:
+        assert worker["environment"][variable] == services["ms-auth-worker"]["environment"][variable]
+    assert worker["environment"]["PYTHONUNBUFFERED"] == "1"
 
 
 def test_compose_auditoria_separa_migrador_y_usuario_minimos_privilegios():
