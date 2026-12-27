@@ -347,7 +347,7 @@ def test_el_padre_solicita_un_fijo_y_el_colegio_lo_aprueba(vinculados, almacen, 
     assert cuerpo["correo_registrado"] is None and cuerpo["datos_en_conflicto"] is None
     assert len(almacen.objetos) == 1 and len(vinculados) == 1  # con el JWT del padre
 
-    monkeypatch.setattr(puertos, "cuentas", lambda: Cuentas())
+    monkeypatch.setattr(puertos, "cuentas", lambda token: Cuentas())
     aprobada = cliente().post(f"{URL}{cuerpo['id']}/aprobar/")
     assert aprobada.status_code == 200, aprobada.json()
     assert (aprobada.json()["estado"], aprobada.json()["vigente"]) == ("APROBADA", True)
@@ -362,11 +362,11 @@ def test_el_padre_crea_un_temporal(vinculados):
 
 def test_si_falla_la_cuenta_responde_503_y_queda_aprobada(vinculados, monkeypatch):
     pk = padre().post(f"{URL}fijos/", alta_fijo(), format="multipart").json()["id"]
-    monkeypatch.setattr(puertos, "cuentas", lambda: Cuentas(falla=True))
+    monkeypatch.setattr(puertos, "cuentas", lambda token: Cuentas(falla=True))
     respuesta = cliente().post(f"{URL}{pk}/aprobar/")
     assert respuesta.status_code == 503
     assert "quedó aprobada" in respuesta.json()["detalle"]
-    monkeypatch.setattr(puertos, "cuentas", lambda: Cuentas())
+    monkeypatch.setattr(puertos, "cuentas", lambda token: Cuentas())
     assert cliente().post(f"{URL}{pk}/aprobar/").status_code == 200
     assert cliente().post(f"{URL}{pk}/aprobar/").status_code == 409
 

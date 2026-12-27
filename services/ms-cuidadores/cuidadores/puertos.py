@@ -2,7 +2,8 @@
 
 - Vínculos: `ms-estudiantes`, con el JWT del padre (contrato acordado en el PR #60).
 - Almacén de fotos: MinIO llega con BE-5.2.
-- Cuentas del fijo: `ms-auth` y `ms-identidades` se conectan después.
+- Cuentas del fijo: `ms-identidades` (`POST cuidadores-fijos/`), con el JWT del administrador que aprueba.
+  `ms-identidades` crea la cuenta en `ms-auth` y envía la clave temporal.
 """
 import json
 import threading
@@ -11,6 +12,7 @@ import urllib3
 from django.conf import settings
 
 RUTA_VINCULOS = "/api/v1/estudiantes/relaciones-padre-estudiante/"
+RUTA_CUENTA_FIJO = "/api/v1/identidades/cuidadores-fijos/"
 
 
 class ServicioNoDisponible(Exception):
@@ -71,9 +73,61 @@ class AlmacenSinConfigurar:
         raise ServicioNoDisponible("El almacén de fotos todavía no está configurado (BE-5.2).")
 
 
+class CuentaRechazada(Exception):
+    """`ms-identidades` no crea la cuenta con esos datos (400 o 409): reintentar no la crearía."""
+
+
+class CuentasHttp:
+    """Pide a `ms-identidades` la cuenta del fijo con el JWT del administrador que lo aprueba.
+
+    El plantel sale de ese token. 201 y 200 (la misma alta repetida) devuelven el `perfil_id`.
+    """
+
+    def __init__(self, base_url: str, token: str, *, timeout: float, http=None) -> None:
+        self._base_url = base_url.rstrip("/")
+        self._token = token
+        self._timeout = timeout
+        self._http = http or _pool()
+
+    def crear_cuenta_fijo(self, *, institucion_id: int, cedula: str, nombres: str, apellidos: str, correo: str) -> int:
+        try:
+            respuesta = self._http.request(
+                "POST",
+                f"{self._base_url}{RUTA_CUENTA_FIJO}",
+                body=json.dumps(
+                    {"correo": correo, "cedula": cedula, "nombres": nombres, "apellidos": apellidos}
+                ).encode("utf-8"),
+                headers={
+                    "Accept": "application/json",
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {self._token}",
+                },
+                timeout=urllib3.Timeout(connect=self._timeout, read=self._timeout),
+                redirect=False,
+            )
+        except (urllib3.exceptions.HTTPError, OSError) as exc:
+            raise ServicioNoDisponible("No se pudo contactar a ms-identidades.") from exc
+        if respuesta.status in (400, 409):
+            raise CuentaRechazada(f"ms-identidades rechazó la cuenta del fijo (HTTP {respuesta.status}).")
+        if respuesta.status not in (200, 201):
+            raise ServicioNoDisponible(f"ms-identidades respondió HTTP {respuesta.status}.")
+        try:
+            datos = json.loads(respuesta.data.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ServicioNoDisponible("ms-identidades devolvió una respuesta inválida.") from exc
+        if not (
+            isinstance(datos, dict)
+            and datos.get("rol") == "CUIDADOR_FIJO"
+            and _mismo(datos.get("institucion_id"), institucion_id)
+        ):
+            raise ServicioNoDisponible("ms-identidades devolvió una respuesta inesperada.")
+        # `activar_fijo` comprueba que sea un entero positivo.
+        return datos.get("perfil_id")
+
+
 class CuentasSinConfigurar:
     def crear_cuenta_fijo(self, **datos) -> int:
-        raise ServicioNoDisponible("La creación de cuentas (ms-auth, ms-identidades) todavía no está conectada.")
+        raise ServicioNoDisponible("La creación de cuentas (MS_IDENTIDADES_URL) no está configurada.")
 
 
 def vinculos(token: str):
@@ -87,8 +141,11 @@ def almacen():
     return AlmacenSinConfigurar()
 
 
-def cuentas():
-    return CuentasSinConfigurar()
+def cuentas(token: str):
+    """Cuentas con el JWT del administrador que aprueba."""
+    if not settings.MS_IDENTIDADES_URL:
+        return CuentasSinConfigurar()
+    return CuentasHttp(settings.MS_IDENTIDADES_URL, token, timeout=settings.MS_IDENTIDADES_TIMEOUT_SECONDS)
 
 
 def _mismo(valor, esperado: int) -> bool:

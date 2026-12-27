@@ -391,6 +391,8 @@ services:
       HMAC_AUTORIZACIONES_KEY_PATH: /run/secrets/hmac_autorizaciones_key
       MS_ESTUDIANTES_URL: http://ms-estudiantes:8000
       MS_ESTUDIANTES_TIMEOUT_SECONDS: ${MS_ESTUDIANTES_TIMEOUT_SECONDS:-5.0}
+      MS_IDENTIDADES_URL: http://ms-identidades:8000
+      MS_IDENTIDADES_TIMEOUT_SECONDS: ${MS_IDENTIDADES_TIMEOUT_SECONDS:-30.0}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
     secrets:
       - jwt_public_key

@@ -17,6 +17,7 @@ from django.utils import timezone
 from cuidadores.bloqueos import bloqueo_activo, esta_bloqueada
 from cuidadores.firma import firma_valida, firmar
 from cuidadores.models import AutorizacionCuidador, Cuidador, PropuestaFijo
+from cuidadores.puertos import CuentaRechazada
 from cuidadores.services import (
     Almacen,
     Cuentas,
@@ -59,6 +60,10 @@ class PersonaBloqueadaError(ConflictoAutorizacion):
 
 class CuentaPendiente(Exception):
     """La autorización quedó aprobada, pero la cuenta del fijo no se pudo crear."""
+
+
+class CuentaConOtrosDatos(ConflictoAutorizacion):
+    """Quedó aprobada, pero `ms-identidades` no acepta esos datos: repetir sin cambiarlos no sirve."""
 
 
 class Vinculos(Protocol):
@@ -236,6 +241,12 @@ def aprobar(actor, autorizacion_id: int, *, cuentas: Cuentas) -> AutorizacionCui
     if _sin_cuenta(cuidador):
         try:
             activar_fijo(cuidador.pk, cuentas=cuentas)
+        except CuentaRechazada as exc:
+            logger.warning("ms-identidades rechazó la cuenta del cuidador %s", cuidador.pk)
+            raise CuentaConOtrosDatos(
+                "La autorización quedó aprobada, pero no se creó la cuenta del cuidador: el correo o la cédula "
+                "ya pertenecen a otra cuenta. Verifique los datos con la persona."
+            ) from exc
         except Exception as exc:
             logger.exception("No se creó la cuenta del cuidador %s", cuidador.pk)
             raise CuentaPendiente(

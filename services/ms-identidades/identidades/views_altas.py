@@ -1,4 +1,7 @@
-"""Alta de padre, guardia y administrador adicional por el administrador escolar (BE-1.8 y BE-1.9)."""
+"""Alta de padre, guardia, administrador adicional y cuidador fijo por el administrador escolar.
+
+BE-1.8, BE-1.9 y, para el cuidador fijo, BE-2.4: esa alta la pide `ms-cuidadores` al aprobarlo.
+"""
 from drf_spectacular.utils import OpenApiResponse, OpenApiTypes, extend_schema, extend_schema_field
 from rest_framework import serializers, status
 from rest_framework.parsers import MultiPartParser
@@ -136,6 +139,27 @@ class AltaAdministradorView(APIView):
         datos = DatosPersonaSerializer(data=request.data)
         datos.is_valid(raise_exception=True)
         membresia, creada = altas.alta_administrador(
+            request.user, ip_origen=ip_cliente(request), **datos.validated_data
+        )
+        return _responder(membresia, creada)
+
+
+class AltaCuidadorFijoView(APIView):
+    @extend_schema(
+        operation_id="alta_cuidador_fijo",
+        tags=["Altas"],
+        summary="Crear la cuenta de un cuidador fijo aprobado",
+        description=DESCRIPCION + (
+            "La llama `ms-cuidadores` al aprobar al fijo, con el JWT del administrador que aprueba. "
+            "Sin foto ni jornada. Devuelve `perfil_id`, que `ms-cuidadores` guarda en el cuidador."
+        ),
+        request=DatosPersonaSerializer,
+        responses=RESPUESTAS,
+    )
+    def post(self, request):
+        datos = DatosPersonaSerializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        membresia, creada = altas.alta_cuidador_fijo(
             request.user, ip_origen=ip_cliente(request), **datos.validated_data
         )
         return _responder(membresia, creada)

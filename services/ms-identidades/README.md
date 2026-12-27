@@ -28,6 +28,7 @@ Contrato: [`contracts/openapi-ms-identidades.yaml`](../../contracts/openapi-ms-i
 | `POST /api/v1/identidades/padres/` | `ADMIN_ESCOLAR` + `step_up` | Alta de un padre con cuenta: `multipart/form-data` con la foto del documento. Ver [Alta de padre y guardia](#alta-de-padre-y-guardia) |
 | `POST /api/v1/identidades/guardias/` | `ADMIN_ESCOLAR` + `step_up` | Alta de un guardia con cuenta, puerta y jornada |
 | `POST /api/v1/identidades/administradores/` | `ADMIN_ESCOLAR` + `step_up` | Alta de otro administrador escolar del mismo plantel, con cuenta. No abre una postulación |
+| `POST /api/v1/identidades/cuidadores-fijos/` | `ADMIN_ESCOLAR` + `step_up` | Cuenta del cuidador fijo. La llama `ms-cuidadores` al aprobarlo, con el JWT del administrador; responde `perfil_id` |
 | `GET /api/v1/identidades/membresias/<id>/` | `ADMIN_ESCOLAR` | Ver una |
 | `POST /api/v1/identidades/membresias/<id>/desactivar/` | `ADMIN_ESCOLAR` + `step_up` | Baja. Publica `membresia.desactivada` |
 | `POST /api/v1/identidades/membresias/<id>/reactivar/` | `ADMIN_ESCOLAR` + `step_up` | Reactivación |
@@ -85,6 +86,13 @@ vale para otro administrador del plantel (`/administradores/`), sin foto ni jorn
 Límite conocido: si se repite un alta ya guardada con la misma cédula pero con **otro correo**, responde 409, pero
 `ms-auth` ya creó una cuenta `PENDIENTE` para ese correo. Nadie puede ingresar con ella: no tiene clave ni perfil.
 Evitarlo exigiría saber el correo antes de llamar a `ms-auth`, y este servicio no lo guarda.
+
+Límite conocido: una vez **activada** la cuenta, repetir la misma alta responde 409, porque `ms-auth` solo devuelve
+la misma cuenta mientras está `PENDIENTE`. Afecta sobre todo al cuidador fijo: si `ms-cuidadores` no recibió el
+`perfil_id` (respuesta perdida), no puede volver a obtenerlo. Responder con el perfil de la misma cédula no es
+seguro: si el colegio corrigió el correo, entregaría el cuidador a la cuenta del correo anterior. Se resolverá
+cuando el 409 de `internos/cuentas/` en `ms-auth` incluya el `usuario_id`: con él se comprueba que esa cuenta ya
+tiene este perfil y esta membresía, y se responde 200.
 
 Variables: `MS_AUTH_URL`, `MS_AUTH_TIMEOUT_SECONDS`, `FERNET_KEY` o `FERNET_KEY_PATH`, y `MINIO_*` (ver
 [`.env.example`](.env.example)). Sin ellas, estas dos rutas responden 503 y el resto del servicio funciona igual.

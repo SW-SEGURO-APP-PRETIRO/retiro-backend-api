@@ -75,6 +75,11 @@ if len(HMAC_AUTORIZACIONES_KEY) < 32:
 MS_ESTUDIANTES_URL = env("MS_ESTUDIANTES_URL", default="").strip().rstrip("/")
 MS_ESTUDIANTES_TIMEOUT_SECONDS = env.float("MS_ESTUDIANTES_TIMEOUT_SECONDS", default=5.0)
 
+# Cuenta del fijo al aprobarlo. Vacío: la aprobación queda hecha y la cuenta, pendiente.
+# Mayor que el de ms-estudiantes: ms-identidades espera a ms-auth, que envía el correo.
+MS_IDENTIDADES_URL = env("MS_IDENTIDADES_URL", default="").strip().rstrip("/")
+MS_IDENTIDADES_TIMEOUT_SECONDS = env.float("MS_IDENTIDADES_TIMEOUT_SECONDS", default=30.0)
+
 # Token que presentan otros servicios en las rutas `/internos/`. Vacío: nadie entra.
 INTERNAL_SERVICE_TOKEN = env("INTERNAL_SERVICE_TOKEN", default="").strip()
 if INTERNAL_SERVICE_TOKEN and len(INTERNAL_SERVICE_TOKEN) < 32:

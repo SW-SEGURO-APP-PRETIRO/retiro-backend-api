@@ -113,7 +113,17 @@ Todos fallan cerrados: si no responden, no se concede nada y la respuesta es 503
 - **Vínculos:** `GET /api/v1/estudiantes/relaciones-padre-estudiante/?estudiante_id=` en
   `MS_ESTUDIANTES_URL`, con el JWT del padre. Representa si hay un vínculo vigente con ese plantel,
   ese perfil y ese estudiante. Sin `MS_ESTUDIANTES_URL`, nadie representa a nadie.
-- **Almacén de fotos** y **cuentas del fijo:** sin conectar; responden 503 hasta BE-5.2 y `ms-auth`.
+- **Cuentas del fijo:** al aprobar, `POST /api/v1/identidades/cuidadores-fijos/` en `MS_IDENTIDADES_URL`,
+  con el JWT del administrador que aprueba (`ADMIN_ESCOLAR` + `step_up`). `ms-identidades` crea la cuenta en
+  `ms-auth`, el perfil y la membresía `CUIDADOR_FIJO`, y envía la clave temporal por correo. Solo se acepta un
+  `perfil_id` entero positivo, con el rol y el plantel esperados. Si no responde, 503 y la autorización queda
+  aprobada: repetir la aprobación reintenta solo la cuenta. Si el correo o la cédula ya son de otra cuenta, 409.
+  Sin `MS_IDENTIDADES_URL`, 503.
+
+  Límite conocido: si la cuenta se creó y activó, pero la respuesta con el `perfil_id` no llegó, repetir la
+  aprobación responde 409 y el fijo se queda sin cuenta enlazada. Ver el límite del mismo nombre en el README
+  de `ms-identidades`; se resolverá cuando el 409 de `ms-auth` incluya el `usuario_id`.
+- **Almacén de fotos:** sin conectar; responde 503 hasta BE-5.2.
 - **Rutas internas:** exigen `INTERNAL_SERVICE_TOKEN`, de al menos 32 caracteres. Vacío: nadie entra.
 
 ## Eventos

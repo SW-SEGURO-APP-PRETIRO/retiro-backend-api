@@ -1,6 +1,7 @@
 """Alta de padre, guardia y administrador escolar adicional, con cuenta propia y clave temporal por correo.
 
 BE-1.8 (padre y guardia) y BE-1.9 (otro `ADMIN_ESCOLAR` del mismo plantel, sin abrir una postulación).
+El cuidador fijo (BE-2.4) usa la misma alta: la pide `ms-cuidadores` al aprobarlo, con el JWT del administrador.
 
 1. Se valida todo antes de tocar otro servicio: permiso con `step_up`, datos, jornada y foto.
 2. `ms-auth` crea la cuenta `PENDIENTE` (nadie puede ingresar con ella).
@@ -75,6 +76,17 @@ def alta_administrador(actor, *, correo: str, ip_origen: str | None = None, **pe
     ya está aprobado, y la cuenta nace con clave temporal, no con la que eligió un postulante.
     """
     return _alta(actor, rol=Rol.ADMIN_ESCOLAR, correo=correo, persona=persona, ip_origen=ip_origen)
+
+
+
+def alta_cuidador_fijo(actor, *, correo: str, ip_origen: str | None = None, **persona):
+    """Cuenta del cuidador fijo que el colegio acaba de aprobar en `ms-cuidadores` (BE-2.4).
+
+    Sin foto: la del documento del fijo ya la guarda `ms-cuidadores`. Repetirla con los mismos
+    datos devuelve la misma membresía y reenvía la clave; con otro correo o la cédula de otra
+    persona, 409.
+    """
+    return _alta(actor, rol=Rol.CUIDADOR_FIJO, correo=correo, persona=persona, ip_origen=ip_origen)
 
 
 def _alta(actor, *, rol, correo, persona, jornada=None, foto=None, ip_origen=None):

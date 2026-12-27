@@ -58,7 +58,7 @@ class Almacen(Protocol):
 
 
 class Cuentas(Protocol):
-    """Alta de la cuenta del fijo en `ms-auth` y `ms-identidades`, que se conectan después.
+    """Alta de la cuenta del fijo: `puertos.CuentasHttp` la pide a `ms-identidades`, que la crea en `ms-auth`.
 
     Debe crear el `Usuario` con una clave temporal de cambio obligatorio, el `PerfilPersona` y
     la membresía `CUIDADOR_FIJO`, y enviar la clave al correo. Devuelve el `perfil_id`. Repetir
@@ -96,7 +96,10 @@ def registrar_fijo(
             existente = cuidador
         except IntegrityError:
             # Otra petición registró a la misma persona después de la consulta anterior.
-            existente = fijos.get()
+            # Si fue otra restricción, no hay fila que devolver: se conserva el error original.
+            existente = fijos.first()
+            if existente is None:
+                raise
     _guardar_propuesta(actor, existente, datos, correo, cifrada, almacen)
     return existente
 
@@ -140,15 +143,16 @@ def activar_fijo(cuidador_id: int, *, cuentas: Cuentas) -> Cuidador:
     propuesta = cuidador.propuestas.filter(estado=Estado.VALIDA).exclude(correo_cifrado="").order_by("pk").first()
     if propuesta is None:
         raise CuentaNoCreada("Falta el correo del cuidador fijo.")
-    perfil_id = int(
-        cuentas.crear_cuenta_fijo(
-            institucion_id=cuidador.institucion_id,
-            cedula=cuidador.cedula,
-            nombres=cuidador.nombres,
-            apellidos=cuidador.apellidos,
-            correo=descifrar_correo(propuesta),
-        )
+    perfil_id = cuentas.crear_cuenta_fijo(
+        institucion_id=cuidador.institucion_id,
+        cedula=cuidador.cedula,
+        nombres=cuidador.nombres,
+        apellidos=cuidador.apellidos,
+        correo=descifrar_correo(propuesta),
     )
+    # bool es subclase de int, y "7" o 7.0 no son ids: guardarlos entregaría el cuidador a otro perfil.
+    if type(perfil_id) is not int or perfil_id <= 0:
+        raise CuentaNoCreada("La cuenta del cuidador fijo devolvió un perfil inválido.")
     return _reintentar(lambda: _guardar_cuenta(cuidador_id, perfil_id, propuesta.correo_huella))
 
 
