@@ -55,7 +55,7 @@ def _entregar(usuario: Usuario) -> dict | None:
     return {
         "requiere_cambio_contrasena": usuario.contrasena_temporal,
         "requiere_enrolamiento": True,
-        "ticket": tickets.emitir(tipo, usuario.pk),
+        "ticket": tickets.emitir(tipo, usuario),
     }
 
 
@@ -66,13 +66,21 @@ def _comprobar_credenciales(correo: str, contrasena: str, codigo_totp: str) -> d
     Un fallo devuelve `None` en vez de lanzar un error, que desharía el contador. En cambio, si
     `ms-identidades` o Redis no responden, el error deshace todo y el código sirve al reintentar.
     """
+    correo = normalizar_correo(correo)
+    # Siempre se calcula un hash: si no, la respuesta rápida delataría un correo inexistente. Y se
+    # calcula antes de bloquear la fila: es lo más lento, y haciendo cola con la fila bloqueada varios
+    # intentos a la vez tardarían más solo cuando la cuenta existe.
+    comprobado = Usuario.objects.filter(correo=correo).values_list("password_hash", flat=True).first()
+    comprobado = comprobado or _hash_ficticio()
+    clave_ok = check_password(contrasena, comprobado)
     with transaction.atomic():
-        usuario = Usuario.objects.select_for_update().filter(correo=normalizar_correo(correo)).first()
-        # Siempre se calcula un hash: si no, la respuesta rápida delataría un correo inexistente.
-        clave_ok = check_password(contrasena, usuario.password_hash if usuario else _hash_ficticio())
+        usuario = Usuario.objects.select_for_update().filter(correo=correo).first()
         if usuario is None:
             anotar("auth.login", None, fallo=True, motivo="cuenta_inexistente")
             return None
+        if usuario.password_hash != comprobado:
+            # La clave cambió entre las dos lecturas: vale la de ahora.
+            clave_ok = check_password(contrasena, usuario.password_hash)
         ahora = timezone.now()
         if usuario.bloqueado_hasta and usuario.bloqueado_hasta > ahora:
             anotar("auth.login", usuario.pk, fallo=True, motivo="bloqueo_temporal")
@@ -124,7 +132,13 @@ def refrescar(*, refresh: str) -> dict:
     claims = tokens.leer(refresh, "refresh")
     with transaction.atomic():
         usuario = _con_sesion(claims)
-        return tokens.emitir_access(usuario.pk, _contexto_vigente(usuario), sesion=claims["jti"])
+        # Sin plantel anotado, una suspensión anterior no la habría cerrado: hay que ingresar otra vez.
+        if not sesiones.tiene_plantel(usuario.pk, claims["jti"]):
+            raise SesionInvalida
+        contexto = _contexto_vigente(usuario)
+        # Si la persona cambió de plantel, su sesión pasa a cerrarse con el nuevo.
+        sesiones.anotar(usuario.pk, claims["jti"], claims["jti"], claims["exp"], contexto.institucion_id)
+        return tokens.emitir_access(usuario.pk, contexto, sesion=claims["jti"])
 
 
 @sensitive_variables("refresh")
@@ -215,9 +229,9 @@ def _con_sesion(*tokens_leidos: dict) -> Usuario:
 
 @sensitive_variables("contrasena_actual", "nueva_contrasena", "secreto")
 def cambiar_contrasena_temporal(*, ticket: str, contrasena_actual: str, nueva_contrasena: str) -> dict:
-    usuario_id = tickets.leer(tickets.CAMBIO, ticket)
+    leido = tickets.leer(tickets.CAMBIO, ticket)
     with transaction.atomic():
-        usuario = _bloquear(usuario_id)
+        usuario = _bloquear(leido)
         if not usuario.contrasena_temporal or usuario.expira_temporal <= timezone.now():
             raise TicketInvalido
         if not check_password(contrasena_actual, usuario.password_hash):
@@ -235,9 +249,9 @@ def cambiar_contrasena_temporal(*, ticket: str, contrasena_actual: str, nueva_co
 
 @sensitive_variables("secreto")
 def enrolar_totp(*, ticket: str) -> dict:
-    usuario_id = tickets.consumir(tickets.ENROLAMIENTO, ticket)
+    leido = tickets.consumir(tickets.ENROLAMIENTO, ticket)
     with transaction.atomic():
-        usuario = _bloquear(usuario_id)
+        usuario = _bloquear(leido)
         if usuario.totp_activo or usuario.contrasena_temporal:
             raise TicketInvalido
         secreto = totp.nuevo_secreto(usuario)
@@ -246,13 +260,13 @@ def enrolar_totp(*, ticket: str) -> dict:
 
 
 def _enrolado(usuario: Usuario, secreto: str) -> dict:
-    return {"secreto_totp": secreto, "ticket_confirmacion": tickets.emitir(tickets.CONFIRMACION, usuario.pk)}
+    return {"secreto_totp": secreto, "ticket_confirmacion": tickets.emitir(tickets.CONFIRMACION, usuario)}
 
 
 def confirmar_enrolamiento(*, ticket: str, codigo_totp: str) -> None:
-    usuario_id = tickets.leer(tickets.CONFIRMACION, ticket)
+    leido = tickets.leer(tickets.CONFIRMACION, ticket)
     with transaction.atomic():
-        usuario = _bloquear(usuario_id)
+        usuario = _bloquear(leido)
         if usuario.totp_activo:
             raise TicketInvalido
         if not totp.aceptar(usuario, codigo_totp):
@@ -290,7 +304,11 @@ def _enviar_recuperacion(correo: str) -> None:
 
 @sensitive_variables("token", "nueva_contrasena")
 def confirmar_recuperacion(*, token: str, nueva_contrasena: str) -> None:
-    """Cambia la clave y cierra todas las sesiones. No toca el TOTP: el ingreso lo sigue exigiendo."""
+    """Cambia la clave, cierra todas las sesiones y anula los tickets (ver `cuentas/tickets.py`).
+
+    No toca el TOTP, que el ingreso sigue exigiendo, ni el contador de fallos y su bloqueo: si los
+    borrara, quien controle el correo tendría más intentos para adivinar el código TOTP.
+    """
     with transaction.atomic():
         fila = TokenRecuperacion.objects.filter(hash_token=_sha256(token)).first()
         # Se bloquea la cuenta y se vuelve a leer: dos usos simultáneos pasan de uno en uno.
@@ -301,8 +319,6 @@ def confirmar_recuperacion(*, token: str, nueva_contrasena: str) -> None:
         ).exists():
             raise TokenInvalido
         _guardar_contrasena(usuario, nueva_contrasena)
-        usuario.intentos_fallidos = 0
-        usuario.bloqueado_hasta = None
         usuario.save()
         usuario.tokens_recuperacion.filter(usado_en__isnull=True).update(usado_en=ahora)
         # Quien pidió el cambio puede haber perdido la cuenta: lo que estaba abierto se cierra.
@@ -310,9 +326,10 @@ def confirmar_recuperacion(*, token: str, nueva_contrasena: str) -> None:
         anotar("auth.recuperacion", usuario.pk, motivo="clave_reemplazada")
 
 
-def _bloquear(usuario_id: int) -> Usuario:
-    usuario = Usuario.objects.select_for_update().filter(pk=usuario_id, estado_cuenta=ACTIVA).first()
-    if usuario is None:
+def _bloquear(leido: tickets.Leido) -> Usuario:
+    """Bloquea la cuenta del ticket. No sirve si la clave cambió después de emitirlo."""
+    usuario = Usuario.objects.select_for_update().filter(pk=leido.usuario_id, estado_cuenta=ACTIVA).first()
+    if usuario is None or tickets.huella(usuario) != leido.huella:
         raise TicketInvalido
     return usuario
 

@@ -129,7 +129,7 @@ Si un servicio además necesita `fernet_key` o `hmac_autorizaciones_key`, declar
       DB_PASSWORD: ${DB_NOTIFICACIONES_PASSWORD:?Set DB_NOTIFICACIONES_PASSWORD in .env}
 ```
 
-### Workers de RabbitMQ (`consumir_auditoria`, `consumir_notificaciones`, `consumir_alertas`)
+### Workers de RabbitMQ (`consumir_auditoria`, `consumir_notificaciones`, `consumir_alertas`, `consumir_revocaciones`)
 
 Los workers de consola usan `*django-worker-base` (sin healthcheck HTTP) y dependen del mismo servicio de imagen que su microservicio:
 
@@ -152,6 +152,8 @@ Los workers de consola usan `*django-worker-base` (sin healthcheck HTTP) y depen
 ```
 
 De igual manera se registran `ms-notificaciones-worker` (`python manage.py consumir_notificaciones`) y `ms-alertas-worker` (`python manage.py consumir_alertas`) sobre `services/ms-notificaciones/Dockerfile` y `db_notificaciones`.
+
+`ms-auth-worker` (`python manage.py consumir_revocaciones`) usa `services/ms-auth/Dockerfile` y `db_auth`. No recibe la llave privada, la Fernet ni el token interno: en su lugar lleva valores que no sirven, porque `settings.py` los exige para arrancar.
 
 ## Pruebas locales de validación
 

@@ -286,6 +286,30 @@ services:
       - jwt_private_key
       - fernet_key
 
+  ms-auth-worker:
+    <<: *django-worker-base
+    build:
+      context: .
+      dockerfile: services/ms-auth/Dockerfile
+    command: ["python", "manage.py", "consumir_revocaciones"]
+    environment:
+      <<: *django-env-base
+      SERVICE_NAME: ms-auth
+      DJANGO_SECRET_KEY: ${MS_AUTH_SECRET_KEY:?Set MS_AUTH_SECRET_KEY in .env}
+      DB_HOST: sqlserver
+      DB_PORT: "1433"
+      DB_NAME: db_auth
+      DB_USER: usr_auth
+      DB_PASSWORD: ${DB_AUTH_PASSWORD:?Set DB_AUTH_PASSWORD in .env}
+      DB_ENCRYPT: ${DB_ENCRYPT:-true}
+      DB_TRUST_SERVER_CERTIFICATE: ${DB_TRUST_SERVER_CERTIFICATE:-true}
+      DB_SERVER_CERTIFICATE: ${DB_SERVER_CERTIFICATE:-}
+      # Este proceso no firma, no cifra ni atiende HTTP. `settings.py` exige estos tres datos para
+      # arrancar: van con valores que no sirven, para no repartir los secretos a otro contenedor.
+      JWT_PRIVATE_KEY_PATH: /run/secrets/jwt_public_key
+      FERNET_KEY_PATH: /run/secrets/jwt_public_key
+      INTERNAL_SERVICE_TOKEN: sin-uso-en-el-worker-de-revocaciones
+
   ms-estudiantes:
     <<: *django-service-base
     build:

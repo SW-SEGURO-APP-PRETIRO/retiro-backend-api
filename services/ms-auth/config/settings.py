@@ -17,7 +17,7 @@ globals().update(_base)
 
 MIDDLEWARE = [*MIDDLEWARE, "cuentas.auditoria.IpOrigen"]  # noqa: F405
 REST_FRAMEWORK["EXCEPTION_HANDLER"] = "cuentas.errores.manejar_error"  # noqa: F405
-REST_FRAMEWORK["DEFAULT_PARSER_CLASSES"] = ["rest_framework.parsers.JSONParser"]  # noqa: F405
+REST_FRAMEWORK["DEFAULT_PARSER_CLASSES"] = ["cuentas.parsers.JSONAcotado"]  # noqa: F405
 REST_FRAMEWORK["DEFAULT_RENDERER_CLASSES"] = ["rest_framework.renderers.JSONRenderer"]  # noqa: F405
 
 # Los dos secretos se leen solo de un archivo montado, sin variable alternativa.

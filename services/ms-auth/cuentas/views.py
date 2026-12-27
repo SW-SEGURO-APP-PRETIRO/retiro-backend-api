@@ -110,7 +110,10 @@ class SolicitarRecuperacionView(_Publica):
 
 class ConfirmarRecuperacionView(_Publica):
     serializer = s.ConfirmacionRecuperacionSerializer
-    mensaje = "Clave reemplazada. Ingrese con su código de verificación."
+    mensaje = (
+        "Clave reemplazada. Ingrese con su código de verificación. "
+        "Si falló varias veces seguidas, espere 15 minutos."
+    )
 
     def ejecutar(self, **datos):
         return services.confirmar_recuperacion(**datos)
