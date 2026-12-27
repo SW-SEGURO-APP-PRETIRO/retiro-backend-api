@@ -35,6 +35,7 @@ def _registrar(mensaje: dict) -> None:
         referencia=mensaje.get("referencia", ""),
         emisor_id=mensaje.get("emisor_id"),
         subevento=mensaje["tipo"],
+        event_id=mensaje.get("event_id"),
     )
 
 

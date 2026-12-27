@@ -2,6 +2,7 @@ from django.conf import settings
 from django.db import connection
 from django.db.models import Q
 from django.utils.dateparse import parse_date
+from drf_spectacular.utils import extend_schema
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.generics import ListAPIView
 from rest_framework.pagination import PageNumberPagination
@@ -10,7 +11,12 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core.models import GLOBAL, EventoAuditoria
-from core.serializers import EventoAuditoriaSerializer
+from core.serializers import (
+    ErrorDetalleSerializer,
+    EventoAuditoriaSerializer,
+    SaludSerializer,
+    VerificarCadenaSerializer,
+)
 from core.verificacion import verificar_cadena_y_alertar
 from shared.jwt_auth import RolePermission
 
@@ -33,6 +39,7 @@ def _parse_fecha_o_invalido(valor_crudo: str, nombre_parametro: str):
     return valor
 
 
+@extend_schema(responses=SaludSerializer)
 @api_view(["GET"])
 @authentication_classes([])
 @permission_classes([])
@@ -120,6 +127,7 @@ class VerificarCadenaView(APIView):
 
     permission_classes = [IsAuthenticated, RolePermission("ADMIN_SISTEMA")]
 
+    @extend_schema(responses={200: VerificarCadenaSerializer, 400: ErrorDetalleSerializer})
     def get(self, request):
         crudo = request.query_params.get("institucion_id")
         if crudo is None:

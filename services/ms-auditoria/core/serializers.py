@@ -21,3 +21,18 @@ class EventoAuditoriaSerializer(serializers.ModelSerializer):
             "hash_propio",
         ]
         read_only_fields = fields
+
+
+class SaludSerializer(serializers.Serializer):
+    estado = serializers.CharField()
+    servicio = serializers.CharField()
+
+
+class VerificarCadenaSerializer(serializers.Serializer):
+    institucion_id = serializers.IntegerField()
+    valida = serializers.BooleanField()
+    motivo = serializers.CharField(allow_null=True)
+
+
+class ErrorDetalleSerializer(serializers.Serializer):
+    detalle = serializers.CharField()

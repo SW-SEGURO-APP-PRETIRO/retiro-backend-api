@@ -84,17 +84,29 @@ def crear_y_emitir_notificacion(
     emisor_id=None,
     subevento: str = "",
     grupo: str | None = None,
+    event_id: str | None = None,
 ) -> list[Notificacion]:
     """Guarda una notificación por destinatario y la publica en Channels (HU-25, HU-27).
 
     - `destinatario_ids`: un id o una lista de ids de usuario.
     - `grupo`: grupo de rol (p. ej. GRUPO_ADMIN_SISTEMA o grupo_admin_escolar(id)). Sin
       `grupo`, se publica en `usuario_{id}` de cada destinatario.
+    - `event_id`: si un reintento/reentrega de RabbitMQ llama esto de nuevo con el
+      mismo event_id, no se crea un segundo aviso (BE-4.7) para un destinatario
+      que ya lo tenía.
     - El mensaje NUNCA debe llevar datos personales de menores (FDP_ETC.2).
     """
     if isinstance(destinatario_ids, int):
         destinatario_ids = [destinatario_ids]
     destinatario_ids = list(dict.fromkeys(destinatario_ids))
+
+    ya_notificados = set()
+    if event_id:
+        ya_notificados = set(
+            Notificacion.objects.filter(
+                event_id=event_id, destinatario_id__in=destinatario_ids
+            ).values_list("destinatario_id", flat=True)
+        )
 
     creadas = [
         Notificacion.objects.create(
@@ -106,8 +118,10 @@ def crear_y_emitir_notificacion(
             mensaje=_sanitizar(mensaje)[:500],
             referencia=str(referencia)[:100],
             creada_en=timezone.now(),
+            event_id=event_id,
         )
         for destinatario_id in destinatario_ids
+        if destinatario_id not in ya_notificados
     ]
     if creadas:
         por_usuario = {str(n.destinatario_id): datos_notificacion(n) for n in creadas}

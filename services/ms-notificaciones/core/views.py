@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import connection
+from drf_spectacular.utils import extend_schema
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.generics import ListAPIView
 from rest_framework.pagination import PageNumberPagination
@@ -8,12 +9,18 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core.serializers import (
+    ActualizadasSerializer,
+    ContactosSerializer,
     CrearSalaPrivadaSerializer,
     DispositivoFCMSerializer,
     EnviarMensajeChatSerializer,
+    ErrorDetalleSerializer,
     MensajeChatSerializer,
     NotificacionSerializer,
     SalaChatSerializer,
+    SalaConMensajesSerializer,
+    SaludSerializer,
+    UsuariosConectadosSerializer,
 )
 from core.services import (
     adjuntar_ultimo_mensaje,
@@ -45,6 +52,7 @@ def _institucion_id_de_query(request):
         return None, Response({"detalle": "institucion_id debe ser un entero."}, status=400)
 
 
+@extend_schema(responses=SaludSerializer)
 @api_view(["GET"])
 @authentication_classes([])
 @permission_classes([])
@@ -76,6 +84,7 @@ class MarcarLeidaView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(request=None, responses={200: NotificacionSerializer, 404: ErrorDetalleSerializer})
     def post(self, request, notificacion_id):
         notificacion = marcar_leida(request.user.id, notificacion_id)
         if notificacion is None:
@@ -88,6 +97,7 @@ class MarcarTodasLeidasView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(request=None, responses=ActualizadasSerializer)
     def post(self, request):
         actualizadas = marcar_todas_leidas(request.user.id)
         return Response({"actualizadas": actualizadas})
@@ -98,6 +108,7 @@ class SalaChatListCreateView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(responses=SalaChatSerializer(many=True))
     def get(self, request):
         institucion_id, error = _institucion_id_de_query(request)
         if error:
@@ -106,6 +117,7 @@ class SalaChatListCreateView(APIView):
         adjuntar_ultimo_mensaje(salas)
         return Response(SalaChatSerializer(salas, many=True).data)
 
+    @extend_schema(request=CrearSalaPrivadaSerializer, responses={201: SalaChatSerializer, 409: ErrorDetalleSerializer})
     def post(self, request):
         serializer = CrearSalaPrivadaSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -126,6 +138,7 @@ class SalaMensajesView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(responses={200: SalaConMensajesSerializer, 404: ErrorDetalleSerializer})
     def get(self, request, sala_id):
         try:
             sala, mensajes = listar_mensajes_sala(request.user, sala_id=sala_id)
@@ -133,6 +146,10 @@ class SalaMensajesView(APIView):
             return Response({"detalle": str(exc)}, status=404)
         return Response({"sala": SalaChatSerializer(sala).data, "mensajes": MensajeChatSerializer(mensajes, many=True).data})
 
+    @extend_schema(
+        request=EnviarMensajeChatSerializer,
+        responses={201: MensajeChatSerializer, 400: ErrorDetalleSerializer, 404: ErrorDetalleSerializer},
+    )
     def post(self, request, sala_id):
         serializer = EnviarMensajeChatSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -150,6 +167,7 @@ class SalaGeneralMensajesView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(responses={200: SalaConMensajesSerializer, 404: ErrorDetalleSerializer})
     def get(self, request):
         institucion_id, error = _institucion_id_de_query(request)
         if error:
@@ -160,6 +178,10 @@ class SalaGeneralMensajesView(APIView):
             return Response({"detalle": str(exc)}, status=404)
         return Response({"sala": SalaChatSerializer(sala).data, "mensajes": MensajeChatSerializer(mensajes, many=True).data})
 
+    @extend_schema(
+        request=EnviarMensajeChatSerializer,
+        responses={201: MensajeChatSerializer, 400: ErrorDetalleSerializer, 404: ErrorDetalleSerializer},
+    )
     def post(self, request):
         serializer = EnviarMensajeChatSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -181,6 +203,7 @@ class ContactosChatView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(responses=ContactosSerializer)
     def get(self, request):
         return Response({"contactos": listar_contactos_chat(request.user)})
 
@@ -190,6 +213,7 @@ class UsuariosConectadosView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(responses=UsuariosConectadosSerializer)
     def get(self, request):
         institucion_id, error = _institucion_id_de_query(request)
         if error:
@@ -204,6 +228,7 @@ class MarcarMensajeLeidoView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(request=None, responses={200: MensajeChatSerializer, 404: ErrorDetalleSerializer})
     def post(self, request, mensaje_id):
         try:
             mensaje = marcar_mensaje_leido(request.user, mensaje_id)
@@ -219,12 +244,14 @@ class DispositivoFCMView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(request=DispositivoFCMSerializer, responses={204: None})
     def post(self, request):
         serializer = DispositivoFCMSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         registrar_dispositivo_fcm(request.user.id, serializer.validated_data["token"])
         return Response(status=204)
 
+    @extend_schema(request=DispositivoFCMSerializer, responses={204: None})
     def delete(self, request):
         serializer = DispositivoFCMSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
