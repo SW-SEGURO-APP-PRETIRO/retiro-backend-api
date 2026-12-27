@@ -201,8 +201,33 @@ def consumir(cola: str, callback, *, cola_dlq: str | None = None, max_reintentos
     canal.queue_declare(queue=cola, durable=True)
     canal.queue_declare(queue=cola_dlq, durable=True)
 
+    def _enviar_directo_a_dlq(ch, body, motivo: str) -> None:
+        logger.error(
+            "Mensaje descartado en '%s': %s. Se envia a '%s' con su contenido original, sin reintentos.",
+            cola, motivo, cola_dlq,
+        )
+        ch.basic_publish(
+            exchange="",
+            routing_key=cola_dlq,
+            body=body,
+            properties=pika.BasicProperties(delivery_mode=2),
+        )
+
     def _envoltorio(ch, method, properties, body):
-        evento = json.loads(body)
+        # #41: antes, json.loads(body) estaba fuera del try/except de abajo. Un
+        # mensaje que no fuera JSON valido (o que fuera JSON pero no un objeto,
+        # p. ej. una lista) tumbaba el consumidor en vez de ir a la DLQ.
+        try:
+            evento = json.loads(body)
+        except (ValueError, TypeError):
+            _enviar_directo_a_dlq(ch, body, "no es JSON valido")
+            ch.basic_ack(delivery_tag=method.delivery_tag)
+            return
+        if not isinstance(evento, dict):
+            _enviar_directo_a_dlq(ch, body, f"no es un objeto JSON (es {type(evento).__name__})")
+            ch.basic_ack(delivery_tag=method.delivery_tag)
+            return
+
         try:
             callback(evento)
         except Exception:  # noqa: BLE001 - un evento malo no debe tumbar el consumidor

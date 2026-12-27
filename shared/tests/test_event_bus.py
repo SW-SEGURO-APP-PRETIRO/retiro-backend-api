@@ -21,13 +21,19 @@ from shared.event_bus import (
 class _CanalFalso:
     def __init__(self):
         self.colas_declaradas = []
-        self.publicados = []  # (routing_key, body_dict)
+        self.publicados = []  # (routing_key, body_dict_o_None_si_no_es_JSON)
+        self.publicados_crudo = []  # (routing_key, body_bytes_tal_cual)
 
     def queue_declare(self, queue, durable=True):
         self.colas_declaradas.append(queue)
 
     def basic_publish(self, exchange, routing_key, body, properties=None):
-        self.publicados.append((routing_key, json.loads(body)))
+        self.publicados_crudo.append((routing_key, body))
+        try:
+            cuerpo = json.loads(body)
+        except (ValueError, TypeError):
+            cuerpo = None
+        self.publicados.append((routing_key, cuerpo))
 
     def basic_qos(self, prefetch_count):
         pass
@@ -135,6 +141,40 @@ def test_consumir_no_reintenta_si_el_callback_no_falla(canal_falso):
 
     assert len(recibidos) == 1
     assert canal_falso.publicados == []  # nunca reintentó ni mandó a la DLQ
+
+
+def test_mensaje_que_no_es_json_va_directo_a_la_dlq_sin_reintentos(canal_falso):
+    """#41: json.loads(body) estaba fuera del try/except; un mensaje que no es
+    JSON valido tumbaba el consumidor en vez de ir a la DLQ."""
+    llamadas = []
+    consumir("cola.de.prueba", llamadas.append, max_reintentos=2)
+
+    body_invalido = b"esto no es json {"
+    canal_falso._callback(canal_falso, _Metodo(), None, body_invalido)
+
+    assert llamadas == []  # el callback nunca se llamó con un evento malo
+    rutas = [r for r, _ in canal_falso.publicados_crudo]
+    assert rutas == ["cola.de.prueba.dlq"]
+    # va con su contenido original, sin el contador de reintentos que sí se le
+    # agrega a un evento que sí pudo parsearse.
+    _, cuerpo_enviado = canal_falso.publicados_crudo[0]
+    assert cuerpo_enviado == body_invalido
+
+
+def test_mensaje_que_es_una_lista_va_directo_a_la_dlq_sin_reintentos(canal_falso):
+    """#41: un mensaje que sí es JSON válido pero no es un objeto (p. ej. una
+    lista) también debía ir directo a la DLQ, no tumbar el consumidor."""
+    llamadas = []
+    consumir("cola.de.prueba", llamadas.append, max_reintentos=2)
+
+    body_lista = json.dumps([1, 2, 3]).encode()
+    canal_falso._callback(canal_falso, _Metodo(), None, body_lista)
+
+    assert llamadas == []
+    rutas = [r for r, _ in canal_falso.publicados_crudo]
+    assert rutas == ["cola.de.prueba.dlq"]
+    _, cuerpo_enviado = canal_falso.publicados_crudo[0]
+    assert cuerpo_enviado == body_lista
 
 
 class _Metodo:
