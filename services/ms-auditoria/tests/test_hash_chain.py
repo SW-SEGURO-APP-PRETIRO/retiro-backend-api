@@ -7,7 +7,7 @@ que los triggers de BD rechazan UPDATE/DELETE directos (capa 2).
 import pytest
 from django.db import connection
 
-from core.management.commands.consumir_auditoria import _registrar
+from core.management.commands.consumir_auditoria import _calcular_hash, _registrar
 from core.models import EventoAuditoria
 from core.verificacion import verificar_cadena
 
@@ -120,3 +120,77 @@ def test_modelo_rechaza_delete_de_un_evento():
 
     with pytest.raises(Exception, match="inmutable"):
         evento.delete()
+
+
+def test_truncar_la_tabla_lo_detecta_el_checkpoint():
+    """#38: TRUNCATE no lo cubre ningún trigger de UPDATE/DELETE, así que la
+    cadena (que solo mira core_eventoauditoria) vería una tabla vacía y la
+    daría por válida. Simulamos el mismo efecto (tabla vaciada sin pasar por el
+    ORM) quitando el trigger y borrando directo; lo que importa es que, igual
+    que con un TRUNCATE real, el checkpoint sobrevive en su propia tabla."""
+    _registrar({"institucion_id": 1, "tipo": "usuario.login", "actor_id": 10, "resultado": "EXITO"})
+    _registrar({"institucion_id": 1, "tipo": "retiro.confirmado", "actor_id": 10, "resultado": "EXITO"})
+
+    valida_antes, _ = verificar_cadena(1)
+    assert valida_antes
+
+    with connection.cursor() as cursor:
+        cursor.execute("DROP TRIGGER trg_auditoria_no_update")
+        cursor.execute("DROP TRIGGER trg_auditoria_no_delete")
+        cursor.execute("DELETE FROM core_eventoauditoria WHERE institucion_id = 1")
+
+    valida_despues, motivo = verificar_cadena(1)
+    assert not valida_despues
+    assert "faltan eventos" in motivo
+
+
+def test_bitacora_nunca_usada_no_marca_falso_positivo():
+    """Una institución sin ningún evento (sin checkpoint tampoco) debe seguir
+    siendo válida: no hay nada que comparar."""
+    valida, motivo = verificar_cadena(99)
+    assert valida, motivo
+
+
+def test_ip_origen_ipv6_se_normaliza_antes_de_hashear():
+    """#38: Django normaliza/comprime una IPv6 al guardarla; si el hash se
+    calculaba con el texto original sin comprimir, la verificación posterior
+    (que lee el valor ya normalizado desde la BD) fallaba con una IP válida
+    que nadie alteró."""
+    _registrar(
+        {
+            "institucion_id": 1,
+            "tipo": "usuario.login",
+            "actor_id": 10,
+            "resultado": "EXITO",
+            "ip_origen": "2001:DB8:0:0:0:0:0:1",
+        }
+    )
+
+    evento = EventoAuditoria.objects.get(institucion_id=1, secuencia=1)
+    assert evento.ip_origen == "2001:db8::1"
+
+    valida, motivo = verificar_cadena(1)
+    assert valida, motivo
+
+
+def test_hash_no_es_ambiguo_entre_1_23_y_12_3():
+    """#38: antes, concatenar los campos sin separador hacía que
+    institucion_id=1/secuencia=23 y institucion_id=12/secuencia=3 (entre otras
+    combinaciones) produjeran la misma preimagen."""
+    from django.utils import timezone
+
+    fecha = timezone.now()
+    kwargs = dict(
+        fecha=fecha,
+        actor_id=None,
+        categoria="OPERATIVA",
+        tipo="x",
+        resultado="EXITO",
+        ip_origen=None,
+        detalle_json="{}",
+        hash_anterior="0" * 64,
+    )
+
+    hash_1_23 = _calcular_hash(1, 23, **kwargs)
+    hash_12_3 = _calcular_hash(12, 3, **kwargs)
+    assert hash_1_23 != hash_12_3

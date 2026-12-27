@@ -20,8 +20,9 @@ from datetime import timedelta
 from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils import timezone
+from django.utils.ipv6 import clean_ipv6_address
 
-from core.models import GLOBAL, HASH_INICIAL, EventoAuditoria
+from core.models import GLOBAL, HASH_INICIAL, EventoAuditoria, UltimoEventoConocido
 from shared.event_bus import _sanitizar_detalle, consumir, publicar
 
 logger = logging.getLogger(__name__)
@@ -36,6 +37,17 @@ UMBRAL_FALLOS_SOSPECHOSOS = 3
 VENTANA_SOSPECHOSA = timedelta(minutes=5)
 
 
+def _normalizar_ip(ip_origen):
+    # #38: Django normaliza (comprime) una IPv6 al guardarla (GenericIPAddressField),
+    # pero el hash se calculaba sobre el texto original recibido del mensaje. Si
+    # llegaba una IPv6 sin comprimir, lo guardado y lo hasheado no coincidían y
+    # verificar_cadena() reportaba una alteración falsa. Se normaliza aquí, ANTES
+    # de hashear, con la misma función que usa el campo del modelo.
+    if ip_origen and ":" in ip_origen:
+        return clean_ipv6_address(ip_origen)
+    return ip_origen
+
+
 def _calcular_hash(
     institucion_id, secuencia, fecha, actor_id, categoria, tipo, resultado, ip_origen, detalle_json, hash_anterior
 ) -> str:
@@ -44,9 +56,24 @@ def _calcular_hash(
     # (el manager de EventoAuditoria bloquea update()/bulk_update() a propósito).
     # Preimagen según BE-4.1: institucion_id, secuencia, fecha, actor, categoría,
     # tipo, resultado, IP, detalle y hash_anterior (en ese orden).
-    base = (
-        f"{institucion_id}{secuencia}{fecha.isoformat()}{actor_id}{categoria}{tipo}"
-        f"{resultado}{ip_origen}{detalle_json}{hash_anterior}"
+    # #38: antes se concatenaban los campos sin separador, lo que hacía ambiguo el
+    # hash (p. ej. institucion_id=1/secuencia=23 vs institucion_id=12/secuencia=3
+    # daban la misma preimagen). json.dumps con una lista escapa cada campo, así
+    # que la preimagen ya no es ambigua.
+    base = json.dumps(
+        [
+            institucion_id,
+            secuencia,
+            fecha.isoformat(),
+            actor_id,
+            categoria,
+            tipo,
+            resultado,
+            ip_origen,
+            detalle_json,
+            hash_anterior,
+        ],
+        separators=(",", ":"),
     )
     return hashlib.sha256(base.encode("utf-8")).hexdigest()
 
@@ -123,7 +150,7 @@ def _registrar(mensaje: dict) -> None:
         tipo = mensaje["tipo"]
         categoria = mensaje.get("categoria", EventoAuditoria.Categoria.OPERATIVA)
         resultado = mensaje.get("resultado", EventoAuditoria.Resultado.EXITO)
-        ip_origen = mensaje.get("ip_origen")
+        ip_origen = _normalizar_ip(mensaje.get("ip_origen"))
 
         hash_propio = _calcular_hash(
             institucion_id,
@@ -151,6 +178,13 @@ def _registrar(mensaje: dict) -> None:
             hash_anterior=hash_anterior,
             hash_propio=hash_propio,
             event_id=event_id,
+        )
+
+        # #38: checkpoint en una tabla aparte, para detectar un TRUNCATE de
+        # EventoAuditoria (ningún trigger de UPDATE/DELETE lo cubre).
+        UltimoEventoConocido.objects.update_or_create(
+            institucion_id=institucion_id,
+            defaults={"ultima_secuencia": siguiente_secuencia, "ultimo_hash": hash_propio},
         )
 
     # Fuera de la transacción: HU-36, no debe hacer fallar el registro del evento
