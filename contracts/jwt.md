@@ -69,7 +69,7 @@ Un access de reautenticación, emitido en ese mismo `iat`, queda así:
 
 - `sub`: `usuario_id`, string, siempre.
 - `perfil_id`: id del perfil civil, string, siempre. Va también en el refresh.
-- `rol`: uno de `ADMIN_SISTEMA`, `ADMIN_ESCOLAR`, `PADRE`, `GUARDIA`, `CUIDADOR_FIJO`. Lista cerrada. Otro valor invalida el token. Cada cuenta tiene un solo rol: con dos membresías activas no recibe token. `ADMIN_SISTEMA` sale de `db_auth`; los demás, de la membresía en `ms-identidades`.
+- `rol`: uno de `ADMIN_SISTEMA`, `ADMIN_ESCOLAR`, `PADRE`, `GUARDIA`, `CUIDADOR_FIJO`. Lista cerrada. Otro valor invalida el token. Cada cuenta tiene un solo rol: con dos membresías activas no recibe token. `ADMIN_SISTEMA` sale de `db_auth` y no le afectan las membresías; los demás, de la membresía en `ms-identidades`.
 - `institucion_id`: entero, o `null` solo si el rol es `ADMIN_SISTEMA`. Los otros cuatro roles traen el id del plantel. El cuerpo de una petición no puede sustituir este valor.
 - `token_type`: `access` o `refresh`.
 - `jti`: id único del token. Sirve para la clave Redis `jti_revocado:<jti>`.

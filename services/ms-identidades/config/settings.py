@@ -57,6 +57,11 @@ SPECTACULAR_SETTINGS = {
     "DESCRIPTION": "Perfiles civiles y membresías por plantel.",
     "VERSION": "0.1.0",
     "SERVE_INCLUDE_SCHEMA": False,
+    # Dos campos se llaman `rol` con listas distintas: cada una lleva su nombre en el contrato.
+    "ENUM_NAME_OVERRIDES": {
+        "RolEnum": "identidades.models.MembresiaInstitucion.Rol",
+        "RolAdministradorEnum": "identidades.serializers.CrearPerfilSerializer.ROLES",
+    },
 }
 
 with open(env("JWT_PUBLIC_KEY_PATH")) as _f:
@@ -64,6 +69,9 @@ with open(env("JWT_PUBLIC_KEY_PATH")) as _f:
 
 REDIS_URL = env("REDIS_URL")
 RABBITMQ_URL = env("RABBITMQ_URL")
+
+# Abre las rutas `/internos/`. Vacío, no entra nadie.
+INTERNAL_SERVICE_TOKEN = env("INTERNAL_SERVICE_TOKEN", default="").strip()
 
 PAGINACION_TAMANO = env.int("PAGINACION_TAMANO", default=20)
 PAGINACION_MAXIMO = env.int("PAGINACION_MAXIMO", default=100)

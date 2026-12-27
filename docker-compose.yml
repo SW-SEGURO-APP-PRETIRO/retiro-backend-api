@@ -223,6 +223,69 @@ services:
       MS_AUTH_TIMEOUT_SECONDS: ${MS_AUTH_TIMEOUT_SECONDS:-5.0}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
 
+  ms-identidades:
+    <<: *django-service-base
+    build:
+      context: .
+      dockerfile: services/ms-identidades/Dockerfile
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             exec python manage.py runserver 0.0.0.0:8000 --noreload"
+    environment:
+      <<: *django-env-base
+      SERVICE_NAME: ms-identidades
+      DJANGO_SECRET_KEY: ${MS_IDENTIDADES_SECRET_KEY:?Set MS_IDENTIDADES_SECRET_KEY in .env}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-false}
+      DB_HOST: sqlserver
+      DB_PORT: "1433"
+      DB_NAME: db_identidades
+      DB_USER: usr_identidades
+      DB_PASSWORD: ${DB_IDENTIDADES_PASSWORD:?Set DB_IDENTIDADES_PASSWORD in .env}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+
+  ms-auth:
+    <<: *django-service-base
+    build:
+      context: .
+      dockerfile: services/ms-auth/Dockerfile
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             exec python manage.py runserver 0.0.0.0:8000 --noreload"
+    # `edge` solo para salir al servidor de correo: `backend_internal` no llega a internet.
+    networks:
+      - backend_internal
+      - edge
+    environment:
+      <<: *django-env-base
+      SERVICE_NAME: ms-auth
+      DJANGO_SECRET_KEY: ${MS_AUTH_SECRET_KEY:?Set MS_AUTH_SECRET_KEY in .env}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-false}
+      DB_HOST: sqlserver
+      DB_PORT: "1433"
+      DB_NAME: db_auth
+      DB_USER: usr_auth
+      DB_PASSWORD: ${DB_AUTH_PASSWORD:?Set DB_AUTH_PASSWORD in .env}
+      DB_ENCRYPT: ${DB_ENCRYPT:-true}
+      # SQL Server en Compose local usa certificado autofirmado; en producción fijar false + DB_SERVER_CERTIFICATE.
+      DB_TRUST_SERVER_CERTIFICATE: ${DB_TRUST_SERVER_CERTIFICATE:-true}
+      DB_SERVER_CERTIFICATE: ${DB_SERVER_CERTIFICATE:-}
+      JWT_PRIVATE_KEY_PATH: /run/secrets/jwt_private_key
+      FERNET_KEY_PATH: /run/secrets/fernet_key
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+      MS_IDENTIDADES_URL: http://ms-identidades:8000
+      MS_INSTITUCIONES_URL: http://ms-instituciones:8000
+      # Sin EMAIL_HOST el servicio arranca, pero no puede enviar claves ni enlaces.
+      EMAIL_HOST: ${EMAIL_HOST:-}
+      EMAIL_PORT: ${EMAIL_PORT:-587}
+      EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+      EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
+      DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-Retiro Escolar Seguro <no-responder@retiro.local>}
+      PASSWORD_RESET_URL: ${PASSWORD_RESET_URL:-https://localhost/recuperar}
+    secrets:
+      - jwt_public_key
+      - jwt_private_key
+      - fernet_key
+
   ms-estudiantes:
     <<: *django-service-base
     build:

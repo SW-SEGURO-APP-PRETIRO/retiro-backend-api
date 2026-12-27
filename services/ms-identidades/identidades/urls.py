@@ -7,6 +7,9 @@ from identidades.views import (
     MembresiaReactivarView,
     MiPerfilView,
 )
+from identidades.views_internas import ContextoView, PerfilesView, PerfilView
+
+INTERNOS = "api/v1/identidades/internos/"
 
 urlpatterns = [
     path("api/v1/identidades/mi-perfil/", MiPerfilView.as_view(), name="mi-perfil"),
@@ -22,4 +25,7 @@ urlpatterns = [
         MembresiaReactivarView.as_view(),
         name="membresia-reactivar",
     ),
+    path(f"{INTERNOS}usuarios/<int:usuario_id>/contexto/", ContextoView.as_view(), name="contexto-interno"),
+    path(f"{INTERNOS}perfiles/", PerfilesView.as_view(), name="perfiles-internos"),
+    path(f"{INTERNOS}perfiles/<int:usuario_id>/", PerfilView.as_view(), name="perfil-interno"),
 ]
