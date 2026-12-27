@@ -502,6 +502,40 @@ paths:
               schema:
                 $ref: '#/components/schemas/DetalleError'
           description: ''
+  /api/v1/instituciones/internos/{id}/nombre/:
+    get:
+      operationId: api_v1_instituciones_internos_nombre_retrieve
+      description: Consulta interna del nombre del plantel para validación FIA_SOS.1
+        desde ms-auth.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Internos
+      security:
+      - TokenServicioInterno: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NombreInstitucionInterno'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
   /api/v1/instituciones/mi-institucion/:
     get:
       operationId: api_v1_instituciones_mi_institucion_retrieve
@@ -962,6 +996,14 @@ components:
           maxLength: 255
       required:
       - motivo
+    NombreInstitucionInterno:
+      type: object
+      properties:
+        nombre:
+          type: string
+          readOnly: true
+      required:
+      - nombre
     PatchedCurso:
       type: object
       properties:
@@ -1080,3 +1122,9 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: Token JWT RS256 emitido por ms-auth (ver contracts/jwt.md).
+    TokenServicioInterno:
+      type: apiKey
+      in: header
+      name: X-Internal-Service-Token
+      description: Token compartido entre servicios (`INTERNAL_SERVICE_TOKEN`). Nunca
+        lo envía una app.
