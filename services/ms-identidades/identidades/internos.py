@@ -3,6 +3,8 @@
 `ms-auth` crea por esta vía al primer administrador de un plantel y a los administradores del
 sistema, y consulta el rol de una cuenta antes de emitir su token.
 """
+import logging
+
 from django.db import IntegrityError, transaction
 
 from identidades.models import MembresiaInstitucion, PerfilPersona
@@ -14,6 +16,8 @@ from identidades.services import (
 )
 
 ADMIN_SISTEMA = "ADMIN_SISTEMA"
+
+logger = logging.getLogger(__name__)
 
 
 def contexto(usuario_id: int) -> tuple[PerfilPersona, list[MembresiaInstitucion]]:
@@ -28,10 +32,14 @@ def crear_perfil(*, usuario_id: int, institucion_id: int | None, rol: str, **per
     """Guarda perfil y membresía, o nada. Repetirla con la misma cuenta, cédula y rol no duplica."""
     try:
         with transaction.atomic():
-            return _crear_perfil(usuario_id, institucion_id, rol, persona)
+            perfil = _crear_perfil(usuario_id, institucion_id, rol, persona)
     except IntegrityError as exc:
+        # Sin el texto del error: puede citar la cédula.
+        logger.warning("Perfil no creado: choque con otra fila. cuenta=%s", usuario_id)
         # Dos peticiones a la vez: la base solo aceptó una. Quien repita ya verá la fila guardada.
         raise ConflictoMembresia("La cuenta o la cédula ya están registradas.") from exc
+    logger.info("Perfil guardado. cuenta=%s rol=%s institucion=%s", usuario_id, rol, institucion_id)
+    return perfil
 
 
 def _crear_perfil(usuario_id: int, institucion_id: int | None, rol: str, persona: dict) -> PerfilPersona:
@@ -69,3 +77,4 @@ def eliminar_perfil(usuario_id: int) -> None:
         raise ConflictoMembresia("La cuenta tiene un rol que no se creó por esta vía.")
     membresias.delete()
     perfil.delete()
+    logger.info("Perfil eliminado. cuenta=%s", usuario_id)

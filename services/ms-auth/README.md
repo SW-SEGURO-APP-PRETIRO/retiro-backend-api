@@ -8,6 +8,9 @@ Credenciales, segundo factor y emisión de JWT RS256. Base: `db_auth`. El contra
 |---|---|
 | `ingresar/` | Clave y TOTP. Devuelve tokens, o un ticket si falta cambiar la clave o enrolar. |
 | `cambiar-contrasena-temporal/`, `enrolar-totp/`, `confirmar-enrolamiento/` | Primer ingreso. |
+| `refresh/` | Access nuevo de 15 minutos a cambio del refresh. |
+| `cerrar-sesion/` | Revoca el refresh y todos los access que salieron de él. |
+| `reautenticar/` | Pide clave y TOTP. Devuelve un access con `step_up` por 5 minutos. |
 | `solicitar-recuperacion/`, `confirmar-recuperacion/` | Token de un solo uso por correo, 15 minutos. |
 
 Para otros servicios, con `X-Internal-Service-Token` y sin pasar por el gateway:
@@ -33,9 +36,44 @@ Envía una clave temporal al correo y no la muestra en pantalla. Si falla a medi
 
 ## Qué falta
 
-- **BE-1.3:** `refresh/`, `cerrar-sesion/`, `reautenticar/` y la revocación de `jti`. Hasta entonces, recuperar la clave no cierra las sesiones abiertas.
-- **Auditoría:** ingresos fallidos y bloqueos todavía no se publican.
+- **Ruta para bloquear cuentas (BE-1.10):** `services.bloquear_cuenta` ya existe; falta la ruta que la use.
+- **Leer `auth.revocaciones`:** al dar de baja una membresía o suspender un plantel, el access ya emitido sigue valiendo hasta 15 minutos. Con la baja de la membresía ya no se puede renovar; con la suspensión del plantel, todavía sí.
 - **Gateway:** sus rutas no están publicadas (#47).
+
+## Aviso `cuenta.bloqueada`
+
+Lo recibe `ms-retiros` por la cola `retiros.revocaciones`, para invalidar los pases de esa cuenta.
+
+```json
+{"event_id": "…", "version": "1.0", "tipo": "cuenta.bloqueada", "ocurrido_en": "2026-12-26T20:40:00-05:00", "institucion_id": null, "actor_id": 1, "usuario_id": 31}
+```
+
+`institucion_id` va en `null` porque la cuenta es global. Puede llegar repetido. Si Redis o RabbitMQ fallan, la cuenta queda bloqueada, se responde 503 y repetir la operación envía el aviso que faltó.
+
+## Logs y bitácora
+
+Cada hecho de seguridad deja dos rastros (`cuentas/auditoria.py`):
+
+1. **Una línea en el log:** `docker compose logs -f ms-auth`.
+2. **Un evento en `audit.events`:** `ms-auditoria` lo guarda en la tabla `EventoAuditoria` de `db_auditoria`, encadenado por hash. Va como `TECNICA` e `institucion_id` 0, que es lo que ve `ADMIN_SISTEMA`.
+
+```
+2026-12-26 21:10:04 WARNING cuentas.auditoria: auth.login resultado=FALLO cuenta=31 motivo=ingreso ip=190.12.3.4
+```
+
+| Tipo | Cuándo |
+|---|---|
+| `auth.login` | Ingreso correcto o fallido. |
+| `auth.totp_invalido` | Clave correcta y código incorrecto. |
+| `auth.bloqueo` | Tercer fallo seguido, al ingresar o al reautenticarse. |
+| `auth.reautenticacion`, `auth.cierre_sesion` | Uso de esas rutas. |
+| `auth.enrolamiento`, `auth.cambio_contrasena`, `auth.recuperacion` | Primer ingreso y recuperación. |
+| `cuenta.creada`, `cuenta.activada`, `cuenta.desactivada`, `cuenta.eliminada`, `cuenta.bloqueada` | Cambios de la cuenta. |
+
+- La cuenta va por su id. Nunca se escribe un correo, una clave, un código ni un token.
+- El motivo de un fallo se ve aquí, no en la respuesta: quien ingresa recibe siempre el mismo mensaje.
+- Los errores 5xx y las llamadas fallidas a otros servicios salen como `ERROR`, con el tipo de la causa.
+- El envío va en segundo plano. Si RabbitMQ no responde, el ingreso sigue y el hecho queda solo en el log.
 
 ## De qué depende
 
@@ -47,6 +85,9 @@ Envía una clave temporal al correo y no la muestra en pantalla. Si falla a medi
 
 - **Bloqueo:** 3 fallos seguidos de clave o TOTP bloquean 15 minutos. La fila se bloquea en la base, así que los intentos simultáneos cuentan todos. Con un correo inexistente no hay nada que bloquear y la respuesta es la misma.
 - **Respuesta única:** todo ingreso fallido devuelve el mismo 401, y se calcula un hash aunque la cuenta no exista.
+- **Sesiones:** cada token se anota en Redis (`sesiones:<usuario_id>`) antes de entregarlo y con la cuenta bloqueada en la base. Así, un bloqueo simultáneo no deja tokens sin revocar.
+- **Reautenticación:** 3 fallos la bloquean 15 minutos, sin afectar al ingreso. El código con el que se ingresó no sirve otra vez.
+- **Bloqueo por fallos:** no cierra las sesiones abiertas; si lo hiciera, cualquiera que sepa el correo podría sacar a su dueño. Bloquear la cuenta y recuperar la clave sí las cierran.
 - **TOTP de un solo uso:** `totp_ultimo_paso` guarda el último paso aceptado. Quien acaba de usar un código espera al siguiente (hasta 30 s).
 - **Tickets y tokens:** solo se guarda su SHA-256.
 - **Correo:** siempre con TLS. El enlace lleva el token tras `#`, que el navegador no envía al servidor. Hay un máximo de 3 correos por cuenta cada 15 minutos.

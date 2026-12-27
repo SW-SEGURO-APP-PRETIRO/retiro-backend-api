@@ -29,7 +29,7 @@ Ninguna llave se commitea. `.gitignore` cubre `.env`, `.env.*` (salvo `.env.exam
 | Access con `step_up: true` | `access` | 5 minutos | 300 | Solo lo devuelve `POST /api/v1/auth/reautenticar/`. |
 | Refresh | `refresh` | 7 días | 604800 | Lo acepta `ms-auth` en `POST /api/v1/auth/refresh/` y en el cuerpo de `POST /api/v1/auth/cerrar-sesion/`. Ningún otro servicio lo valida. |
 
-El refresh no se rota en cada uso: sigue valiendo hasta su propio `exp` o hasta que `cerrar-sesion` (o un bloqueo) revoca su `jti`. Pedir un access nuevo no arrastra `step_up`.
+El refresh no se rota en cada uso: sigue valiendo hasta su propio `exp` o hasta que `cerrar-sesion` (o un bloqueo) revoca su `jti`. Pedir un access nuevo no arrastra `step_up` y vuelve a consultar el rol y el plantel. Cerrar sesión revoca el refresh y todos los access que salieron de él, también el de reautenticación.
 
 El ticket de cambio no es un tercer token. Lo devuelve `ingresar` cuando la clave es correcta y todavía no se puede emitir JWT, porque la clave es temporal o porque el TOTP no está enrolado. Es opaco, de un solo uso, dura 900 segundos y no se acepta como Bearer. Si la clave es temporal, `requiere_cambio_contrasena` y `requiere_enrolamiento` vienen los dos en true y el ticket solo lo acepta `POST /api/v1/auth/cambiar-contrasena-temporal/`. Esa llamada guarda la clave nueva y muestra el secreto una sola vez, pero deja `totp_activo` en falso. El primer administrador escolar no cambia la contraseña que ya eligió en el formulario: al aprobarse, el ingreso trae `requiere_cambio_contrasena: false` y `requiere_enrolamiento: true`, y ese ticket solo lo acepta `POST /api/v1/auth/enrolar-totp/`. En los dos casos el secreto se confirma con `POST /api/v1/auth/confirmar-enrolamiento/` y un código válido; recién ahí `totp_activo` pasa a verdadero. Un código malo no consume el ticket de confirmación. No se valida con `shared/jwt_auth.py`. Una cuenta `PENDIENTE` no recibe access, refresh ni ticket.
 
@@ -103,7 +103,8 @@ El JWT no se puede borrar antes de `exp`. Para cortar el acceso ya (cuenta bloqu
 
 1. `ms-auth` escribe una clave Redis `jti_revocado:<jti>` con `EX` igual al tiempo que le queda al token. Un set no sirve: Redis no pone un TTL distinto en cada miembro.
 2. `shared/jwt_auth.py` comprueba la firma, el `exp` y esa clave. Si existe, responde 401 aunque la firma sea válida. El header es `WWW-Authenticate: Bearer`; sin él, DRF devolvería 403.
-3. Bloquear una cuenta escribe la clave de cada `jti` de access y refresh emitido a ese `sub` que siga vigente (como máximo, los de los últimos 15 minutos para el access y los de los últimos 7 días para el refresh).
+3. Bloquear una cuenta escribe la clave de cada `jti` de access y refresh emitido a ese `sub` que siga vigente (como máximo, los de los últimos 15 minutos para el access y los de los últimos 7 días para el refresh). `ms-auth` los tiene anotados en Redis, en `sesiones:<sub>`.
+4. Recuperar la contraseña revoca lo mismo. En cambio, el bloqueo de 15 minutos por fallar el ingreso no revoca nada: si lo hiciera, cualquiera que sepa el correo podría cerrarle la sesión a su dueño.
 
 ## Reautenticación
 

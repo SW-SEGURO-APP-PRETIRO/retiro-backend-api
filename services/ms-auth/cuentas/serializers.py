@@ -35,6 +35,15 @@ class IngresoSerializer(Estricto):
     codigo_totp = CodigoTotp(required=False)
 
 
+class RefreshSerializer(Estricto):
+    refresh = Texto(max_length=4096)
+
+
+class ReautenticacionSerializer(Estricto):
+    contrasena = Texto()
+    codigo_totp = CodigoTotp()
+
+
 class CambioTemporalSerializer(Estricto):
     ticket = Texto()
     contrasena_actual = Texto()

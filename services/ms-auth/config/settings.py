@@ -3,6 +3,7 @@ from pathlib import Path
 from django.core.exceptions import ImproperlyConfigured
 
 from shared.django_settings import construir_configuracion_base
+from shared.registro import LOGGING  # noqa: F401
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -14,6 +15,7 @@ env, _base = construir_configuracion_base(
 )
 globals().update(_base)
 
+MIDDLEWARE = [*MIDDLEWARE, "cuentas.auditoria.IpOrigen"]  # noqa: F405
 REST_FRAMEWORK["EXCEPTION_HANDLER"] = "cuentas.errores.manejar_error"  # noqa: F405
 REST_FRAMEWORK["DEFAULT_PARSER_CLASSES"] = ["rest_framework.parsers.JSONParser"]  # noqa: F405
 REST_FRAMEWORK["DEFAULT_RENDERER_CLASSES"] = ["rest_framework.renderers.JSONRenderer"]  # noqa: F405

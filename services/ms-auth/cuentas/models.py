@@ -24,6 +24,9 @@ class Usuario(models.Model):
     expira_temporal = models.DateTimeField(null=True, blank=True)
     intentos_fallidos = models.PositiveSmallIntegerField(default=0)
     bloqueado_hasta = models.DateTimeField(null=True, blank=True)
+    # Aparte del ingreso: fallar al reautenticarse no impide ingresar, ni al revés.
+    reautenticaciones_fallidas = models.PositiveSmallIntegerField(default=0)
+    reautenticacion_bloqueada_hasta = models.DateTimeField(null=True, blank=True)
     estado_cuenta = models.CharField(max_length=9, choices=Estado.choices, default=Estado.PENDIENTE)
     # Rol global, sin plantel. Solo lo pone el comando `crear_admin_sistema`, nunca una ruta HTTP.
     es_admin_sistema = models.BooleanField(default=False)

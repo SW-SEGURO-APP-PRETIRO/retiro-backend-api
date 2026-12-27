@@ -1,5 +1,5 @@
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pyotp
 import pytest
@@ -7,7 +7,7 @@ from django.contrib.auth.hashers import make_password
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from cuentas import correo, identidades, instituciones, tickets, totp
+from cuentas import almacen, auditoria, correo, identidades, instituciones, totp
 from cuentas.identidades import Contexto
 from cuentas.models import Usuario
 
@@ -31,6 +31,28 @@ class RedisFalso:
         self.datos.pop(clave, None)
         return valor
 
+    def exists(self, clave):
+        return int(self.get(clave) is not None)
+
+    def hgetall(self, clave):
+        return dict(self.get(clave) or {})
+
+    def hset(self, clave, campo, valor):
+        self.datos[clave] = ({**self.hgetall(clave), campo: valor}, float("inf"))
+
+    def hdel(self, clave, *campos):
+        restantes = {c: v for c, v in self.hgetall(clave).items() if c not in campos}
+        self.datos[clave] = (restantes, self.datos.get(clave, (None, 0))[1])
+
+    def expire(self, clave, segundos):
+        self.datos[clave] = (self.datos[clave][0], time.time() + segundos)
+
+    def pipeline(self):
+        return self
+
+    def execute(self):
+        pass
+
 
 class IdentidadesFalsas:
     datos = Contexto(perfil_id=45, rol="PADRE", institucion_id=7)
@@ -51,7 +73,7 @@ class IdentidadesFalsas:
 @pytest.fixture(autouse=True)
 def redis_falso(monkeypatch):
     falso = RedisFalso()
-    monkeypatch.setattr(tickets, "_redis", falso)
+    monkeypatch.setattr(almacen, "cliente", falso)
     return falso
 
 
@@ -68,8 +90,17 @@ def correo_inmediato(monkeypatch):
     monkeypatch.setattr(correo, "en_segundo_plano", lambda funcion, *args: funcion(*args))
 
 
+@pytest.fixture(autouse=True)
+def eventos(monkeypatch):
+    """Lo que se envía a la bitácora. Las pruebas no confirman su transacción: se anota al momento."""
+    enviados = []
+    monkeypatch.setattr(auditoria, "en_segundo_plano", enviados.append)
+    monkeypatch.setattr(auditoria.transaction, "on_commit", lambda funcion: funcion())
+    return enviados
+
+
 class Reloj:
-    """Adelanta a la vez `time.time` y `timezone.now`."""
+    """Adelanta a la vez `time.time`, `timezone.now` y el reloj de PyJWT."""
 
     def __init__(self, monkeypatch):
         self.ahora = 1_800_000_000.0
@@ -77,6 +108,13 @@ class Reloj:
         base = timezone.datetime.fromtimestamp(self.ahora, tz=timezone.get_default_timezone())
         inicio = self.ahora
         monkeypatch.setattr(timezone, "now", lambda: base + timedelta(seconds=self.ahora - inicio))
+
+        class FechaFalsa(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime.fromtimestamp(self.ahora, tz=tz)
+
+        monkeypatch.setattr("jwt.api_jwt.datetime", FechaFalsa)
 
     def avanzar(self, segundos):
         self.ahora += segundos
@@ -108,8 +146,9 @@ def cuenta(db, reloj):
 def enviar():
     api = APIClient()
 
-    def _enviar(ruta, **cuerpo):
-        return api.post(f"{RUTA}{ruta}/", cuerpo, format="json")
+    def _enviar(ruta, *, access=None, **cuerpo):
+        cabecera = {"HTTP_AUTHORIZATION": f"Bearer {access}"} if access else {}
+        return api.post(f"{RUTA}{ruta}/", cuerpo, format="json", **cabecera)
 
     return _enviar
 

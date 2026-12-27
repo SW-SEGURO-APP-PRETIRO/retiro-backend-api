@@ -2,6 +2,8 @@ from pathlib import Path
 
 import environ
 
+from shared.registro import LOGGING  # noqa: F401
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 env = environ.Env()

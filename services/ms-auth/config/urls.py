@@ -7,6 +7,9 @@ RUTA = "api/v1/auth/"
 urlpatterns = [
     path("health", views.health),
     path(f"{RUTA}ingresar/", views.IngresarView.as_view()),
+    path(f"{RUTA}refresh/", views.RefrescarView.as_view()),
+    path(f"{RUTA}cerrar-sesion/", views.CerrarSesionView.as_view()),
+    path(f"{RUTA}reautenticar/", views.ReautenticarView.as_view()),
     path(f"{RUTA}cambiar-contrasena-temporal/", views.CambiarTemporalView.as_view()),
     path(f"{RUTA}enrolar-totp/", views.EnrolarView.as_view()),
     path(f"{RUTA}confirmar-enrolamiento/", views.ConfirmarEnrolamientoView.as_view()),

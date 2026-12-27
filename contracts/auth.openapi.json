@@ -3,7 +3,7 @@
   "info": {
     "title": "ms-auth",
     "version": "0.1.0",
-    "description": "Contrato de `/api/v1/auth/*`. `services/ms-auth` implementa ingreso, cambio de clave temporal, enrolamiento y recuperación. Faltan `refresh`, `cerrar-sesion` y `reautenticar` (BE-1.3). La emisión y la validación del JWT están en `contracts/jwt.md`, y este archivo no puede contradecirlo.\n\nEl monolito de referencia vive en `/api/v1/autenticacion/` y usa sesión. Esas rutas no forman parte de este contrato.\n\nReglas que no son un campo del JSON: Argon2id con al menos m=19456, t=2 y p=1. Contraseña de 10 a 64 caracteres, sin regla de composición y sin caducidad periódica. Se rechaza si es una clave común o si contiene el correo de la cuenta o el nombre del colegio. Tres fallos seguidos del mismo correo normalizado, exista o no la cuenta, bloquean el ingreso 15 minutos. El mensaje de ingreso es el mismo si el correo no existe, si la clave o el TOTP fallan, si la cuenta está bloqueada o si está `PENDIENTE`. Una cuenta `PENDIENTE` no recibe JWT ni ticket. La clave temporal dura 72 horas, se envía solo por correo y obliga a cambiarla y a enrolar TOTP antes del primer JWT. El secreto TOTP se muestra una sola vez, en `cambiar-contrasena-temporal` o en `enrolar-totp`, y `totp_activo` sigue en falso hasta que `confirmar-enrolamiento` acepta un código. El primer administrador escolar no cambia la contraseña del formulario: su ingreso pide solo enrolamiento. Tres fallos de `reautenticar` bloquean ese endpoint 15 minutos y no suman al bloqueo del ingreso. El token de recuperación es de un solo uso y dura 15 minutos. El ticket de cambio no es un JWT. Esos plazos están fijos en `x-retiro-duraciones`. Los logs no guardan contraseñas, códigos TOTP, tokens, tickets ni el secreto."
+    "description": "Contrato de `/api/v1/auth/*`. `services/ms-auth` implementa todas estas rutas. La emisión y la validación del JWT están en `contracts/jwt.md`, y este archivo no puede contradecirlo.\n\nEl monolito de referencia vive en `/api/v1/autenticacion/` y usa sesión. Esas rutas no forman parte de este contrato.\n\nReglas que no son un campo del JSON: Argon2id con al menos m=19456, t=2 y p=1. Contraseña de 10 a 64 caracteres, sin regla de composición y sin caducidad periódica. Se rechaza si es una clave común o si contiene el correo de la cuenta o el nombre del colegio. Tres fallos seguidos del mismo correo normalizado, exista o no la cuenta, bloquean el ingreso 15 minutos. El mensaje de ingreso es el mismo si el correo no existe, si la clave o el TOTP fallan, si la cuenta está bloqueada o si está `PENDIENTE`. Una cuenta `PENDIENTE` no recibe JWT ni ticket. La clave temporal dura 72 horas, se envía solo por correo y obliga a cambiarla y a enrolar TOTP antes del primer JWT. El secreto TOTP se muestra una sola vez, en `cambiar-contrasena-temporal` o en `enrolar-totp`, y `totp_activo` sigue en falso hasta que `confirmar-enrolamiento` acepta un código. El primer administrador escolar no cambia la contraseña del formulario: su ingreso pide solo enrolamiento. Tres fallos de `reautenticar` bloquean ese endpoint 15 minutos y no suman al bloqueo del ingreso. El token de recuperación es de un solo uso y dura 15 minutos. El ticket de cambio no es un JWT. Esos plazos están fijos en `x-retiro-duraciones`. Los logs no guardan contraseñas, códigos TOTP, tokens, tickets ni el secreto."
   },
   "x-retiro-duraciones": {
     "access_segundos": 900,
@@ -89,7 +89,7 @@
         "operationId": "refrescar",
         "tags": ["auth"],
         "summary": "Canjear un refresh por un access nuevo",
-        "description": "Público: la credencial es el refresh del cuerpo, no un Bearer. Devuelve un access de 900 s con `step_up: false`. No rota el refresh y no arrastra la marca de reautenticación. Un access, un refresh revocado o un refresh con `step_up: true` responden 401.",
+        "description": "Público: la credencial es el refresh del cuerpo, no un Bearer. Devuelve un access de 900 s con `step_up: false`. No rota el refresh y no arrastra la marca de reautenticación. El rol y el plantel se consultan de nuevo. Una cuenta que no está activa o que se quedó sin rol, un access, un refresh revocado o un refresh con `step_up: true` responden 401.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -102,6 +102,9 @@
           }
         },
         "responses": {
+          "503": {
+            "$ref": "#/components/responses/ServicioNoDisponible"
+          },
           "200": {
             "description": "Access nuevo, sin step-up.",
             "content": {
@@ -123,7 +126,7 @@
         "operationId": "cerrarSesion",
         "tags": ["auth"],
         "summary": "Revocar el access y el refresh de esta sesión",
-        "description": "Exige el access en `Authorization: Bearer` y el refresh en el cuerpo. El refresh tiene que ser del mismo `sub`. Si no coincide, o si alguno no valida, responde 401 y no revoca ninguno. Si los dos validan, revoca los dos `jti` hasta el `exp` de cada uno. No acepta el refresh en la URL.",
+        "description": "Exige el access en `Authorization: Bearer` y el refresh en el cuerpo. El refresh tiene que ser del mismo `sub`. Si no coincide, o si alguno no valida, responde 401 y no revoca ninguno. Si los dos validan, revoca los dos `jti` hasta el `exp` de cada uno, y también los demás access que salieron de ese refresh, incluido uno con `step_up`. No acepta el refresh en la URL.",
         "security": [
           {
             "bearerAccess": []
@@ -140,6 +143,9 @@
           }
         },
         "responses": {
+          "503": {
+            "$ref": "#/components/responses/ServicioNoDisponible"
+          },
           "200": {
             "description": "Sesión cerrada.",
             "content": {
@@ -178,6 +184,9 @@
           }
         },
         "responses": {
+          "503": {
+            "$ref": "#/components/responses/ServicioNoDisponible"
+          },
           "200": {
             "description": "Access de 5 minutos con step-up.",
             "content": {
@@ -385,7 +394,7 @@
     },
     "responses": {
       "ServicioNoDisponible": {
-        "description": "No responde `ms-identidades` (rol y plantel), `ms-instituciones` (nombre del colegio) o Redis (tickets). No se emite ningún token ni se cambia la clave. Solo llega aquí quien ya comprobó sus credenciales, su ticket o su token.",
+        "description": "No responde `ms-identidades` (rol y plantel), `ms-instituciones` (nombre del colegio) o Redis (tickets y sesiones). No se emite ningún token ni se cambia la clave. Solo llega aquí quien ya comprobó sus credenciales, su ticket o su token.",
         "content": {
           "application/json": {
             "schema": {
