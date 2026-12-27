@@ -8,7 +8,9 @@ from datetime import time
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import QuerySet
+from django.utils import timezone
 
+from identidades import avisos
 from identidades.models import MembresiaInstitucion, PerfilPersona
 from shared.event_bus import publicar_evento_auditoria
 
@@ -113,7 +115,12 @@ def alta_membresia(
 
 @transaction.atomic
 def desactivar_membresia(actor, membresia_id: int, *, ip_origen: str | None = None) -> MembresiaInstitucion:
-    """Al confirmar la transacción publica `membresia.desactivada` en `audit.events`."""
+    """Da de baja la membresía y avisa con `membresia.desactivada`.
+
+    - `auth.revocaciones` y `retiros.revocaciones`: el aviso se guarda en la misma transacción y
+      sale al confirmarla. Si RabbitMQ falla, la baja se mantiene y `enviar_avisos` lo reintenta.
+    - `audit.events`: sale al confirmar. Si RabbitMQ falla, queda solo en el log.
+    """
     administradores = _autorizar(actor)
     membresia = _del_plantel(actor, membresia_id, MembresiaInstitucion.objects.select_for_update())
     if membresia.estado == Estado.INACTIVA:
@@ -122,6 +129,21 @@ def desactivar_membresia(actor, membresia_id: int, *, ip_origen: str | None = No
         raise ConflictoMembresia("El plantel no puede quedarse sin un administrador escolar activo.")
     membresia.estado = Estado.INACTIVA
     membresia.save(update_fields=["estado"])
+    perfil_id = PerfilPersona.objects.filter(usuario_id=membresia.usuario_id).values_list("pk", flat=True).first()
+    # Va antes que la auditoría: al confirmar se envía primero. Solo ids, y como números:
+    # `ms-auth` aparta el aviso si `usuario_id` llega como texto.
+    avisos.encolar(
+        {
+            "tipo": EVENTO_DESACTIVADA,
+            "ocurrido_en": timezone.now().isoformat(),
+            "institucion_id": int(membresia.institucion_id),
+            "actor_id": int(actor.id),
+            "membresia_id": membresia.pk,
+            "usuario_id": int(membresia.usuario_id),
+            "perfil_id": perfil_id,
+            "rol": membresia.rol,
+        }
+    )
     evento = {
         "institucion_id": membresia.institucion_id,
         "actor_id": int(actor.id),

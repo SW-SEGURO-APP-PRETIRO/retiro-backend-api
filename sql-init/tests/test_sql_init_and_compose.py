@@ -848,3 +848,20 @@ def test_compose_registra_el_worker_de_ms_auth_sin_sus_secretos():
     for variable in ("JWT_PRIVATE_KEY_PATH", "FERNET_KEY_PATH"):
         assert worker["environment"][variable] == "/run/secrets/jwt_public_key"
     assert worker["environment"]["INTERNAL_SERVICE_TOKEN"] != auth["environment"]["INTERNAL_SERVICE_TOKEN"]
+
+
+def test_compose_registra_el_worker_de_avisos_de_ms_identidades():
+    services = _resolve_compose_config()["services"]
+    worker, ids = services["ms-identidades-worker"], services["ms-identidades"]
+    assert worker["command"] == ["python", "manage.py", "enviar_avisos"]
+    assert worker["restart"] == "unless-stopped"
+    assert set(worker["networks"].keys()) == {"backend_internal"} and not worker.get("ports")
+    # Espera a ms-identidades: sus migraciones crean la tabla de avisos.
+    assert worker["depends_on"]["ms-identidades"]["condition"] == "service_healthy"
+    assert {"sql-init", "rabbitmq"} <= set(worker["depends_on"])
+    # Lee los avisos de la misma base y los publica en el mismo RabbitMQ.
+    for variable in ("RABBITMQ_URL", "DB_NAME", "DB_USER", "DB_PASSWORD"):
+        assert worker["environment"][variable] == ids["environment"][variable]
+    # No atiende HTTP: no recibe el token interno.
+    assert "INTERNAL_SERVICE_TOKEN" not in worker["environment"]
+    assert [s["source"] for s in worker["secrets"]] == ["jwt_public_key"]

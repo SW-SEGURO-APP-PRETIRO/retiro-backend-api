@@ -125,8 +125,10 @@ class MembresiaDesactivarView(APIView):
         tags=["Membresías"],
         summary="Desactivar una membresía",
         description=(
-            "Exige `step_up: true`. Al confirmar la baja publica `membresia.desactivada` en `audit.events`, "
-            "con la membresía, la cuenta y el rol."
+            "Exige `step_up: true`. Al confirmar la baja avisa con `membresia.desactivada` en "
+            "`auth.revocaciones` y `retiros.revocaciones`, para cerrar sus sesiones e invalidar sus pases, "
+            "y en `audit.events`. Si RabbitMQ no responde, la baja se mantiene y el aviso de revocación "
+            "se reintenta."
         ),
         request=None,
         responses={

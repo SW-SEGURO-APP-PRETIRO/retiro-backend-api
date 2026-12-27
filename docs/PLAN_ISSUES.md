@@ -2,7 +2,7 @@
 
 > **Estado:** Subtareas creadas, con padre, dependencias y lugar en el [Project de la organización](https://github.com/orgs/SW-SEGURO-APP-PRETIRO/projects/1). No se partieron las filas: cada ID de este plan es un issue.
 > **Organización GitHub:** `SW-SEGURO-APP-PRETIRO` (`retiro-backend-api`, `retiro-admin-web`, `retiro-mobile-app`).
-> **Fuentes consolidadas:** `docs/system-requirements.md`, `docs/microservices-architecture.md`, `docs/database-model.md` (modelo oficial de **24 tablas en 9 microservicios**), `contracts/jwt.md`, `docs/project-coordination.md` y roadmaps de cada repositorio.
+> **Fuentes consolidadas:** `docs/system-requirements.md`, `docs/microservices-architecture.md`, `docs/database-model.md` (modelo oficial de **25 tablas en 9 microservicios**), `contracts/jwt.md`, `docs/project-coordination.md` y roadmaps de cada repositorio.
 
 ---
 

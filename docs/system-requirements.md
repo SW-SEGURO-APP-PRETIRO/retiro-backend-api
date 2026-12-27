@@ -34,7 +34,7 @@ Desarrollar un ecosistema web y móvil distribuido en microservicios que permita
 
 ## 2. Evolución de la Arquitectura del Sistema (2do Bimestre)
 
-El sistema evoluciona de un monolito modular a una arquitectura distribuida de **9 microservicios autónomos** y **24 tablas** en **9 bases de datos lógicas aisladas** (*Database-per-Service*):
+El sistema evoluciona de un monolito modular a una arquitectura distribuida de **9 microservicios autónomos** y **25 tablas** en **9 bases de datos lógicas aisladas** (*Database-per-Service*):
 
 * **Aplicativo Móvil Nativo (`retiro-mobile-app` - Flutter / Dart):** Para Padres, Guardias y Cuidadores Fijos. Implementa bloqueo físico de capturas de pantalla (`FLAG_SECURE` / `flutter_windowmanager`), escaneo instantáneo de códigos QR (`mobile_scanner`), notificaciones push (FCM) y comunicación en tiempo real (`web_socket_channel` sobre `wss://`).
 * **Aplicativo Web Administrativo (`retiro-admin-web` - Vue.js 3 + Vite + Pinia):** Single Page Application (SPA) desacoplada para el **Administrador del Sistema** y el **Administrador Escolar**, enfocada en gestión institucional, asignaciones, aprobación de cuidadores, chat y revisión de bitácoras inmutables.
