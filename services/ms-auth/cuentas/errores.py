@@ -43,6 +43,22 @@ class TokenInvalido(ErrorAuth):
     mensaje = "El token no es válido."
 
 
+class SesionInvalida(ErrorAuth):
+    """El access o el refresh no sirve. No dice por qué."""
+
+    codigo = "TOKEN_INVALIDO"
+    mensaje = "La sesión no es válida."
+    http = status.HTTP_401_UNAUTHORIZED
+
+
+class ReautenticacionFallida(ErrorAuth):
+    """No dice si falló la clave, el código o si la reautenticación está bloqueada."""
+
+    codigo = "REAUTENTICACION_FALLIDA"
+    mensaje = "No se pudo comprobar la identidad."
+    http = status.HTTP_401_UNAUTHORIZED
+
+
 class Conflicto(ErrorAuth):
     codigo = "CONFLICTO"
     mensaje = "La operación choca con el estado actual de la cuenta."
@@ -68,5 +84,6 @@ def manejar_error(exc, context):
         exc = getattr(context.get("view"), "error_de_esquema", ErrorAuth)()
     if isinstance(exc, ErrorAuth):
         cuerpo = {"error": {"codigo": exc.codigo, "mensaje": exc.mensaje, "detalles": {}}}
-        return Response(cuerpo, status=exc.http)
+        cabeceras = {"WWW-Authenticate": "Bearer"} if isinstance(exc, SesionInvalida) else None
+        return Response(cuerpo, status=exc.http, headers=cabeceras)
     return exception_handler(exc, context)

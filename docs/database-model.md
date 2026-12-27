@@ -87,6 +87,8 @@ erDiagram
         datetime expira_temporal
         int intentos_fallidos
         datetime bloqueado_hasta
+        int reautenticaciones_fallidas
+        datetime reautenticacion_bloqueada_hasta
         string estado_cuenta
         bigint institucion_postulada_id
         bool es_admin_sistema

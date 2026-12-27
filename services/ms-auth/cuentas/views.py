@@ -6,7 +6,8 @@ from rest_framework.views import APIView
 
 from cuentas import services
 from cuentas import serializers as s
-from cuentas.errores import AutenticacionFallida
+from cuentas.autenticacion import AccessVigente
+from cuentas.errores import AutenticacionFallida, ReautenticacionFallida, SesionInvalida
 
 
 @api_view(["GET"])
@@ -19,7 +20,10 @@ def health(request):
 
 
 class _Publica(APIView):
-    """La credencial va en el cuerpo, no en un Bearer. El contrato es contracts/auth.openapi.json."""
+    """La credencial va en el cuerpo. Si además hace falta un Bearer, la vista agrega `AccessVigente`.
+
+    El contrato es contracts/auth.openapi.json.
+    """
 
     authentication_classes = []
     permission_classes = []
@@ -41,6 +45,35 @@ class IngresarView(_Publica):
 
     def ejecutar(self, **datos):
         return services.ingresar(**datos)
+
+
+class RefrescarView(_Publica):
+    serializer = s.RefreshSerializer
+    mensaje = "Sesión renovada."
+    error_de_esquema = SesionInvalida
+
+    def ejecutar(self, **datos):
+        return services.refrescar(**datos)
+
+
+class CerrarSesionView(_Publica):
+    authentication_classes = [AccessVigente]
+    serializer = s.RefreshSerializer
+    mensaje = "Sesión cerrada."
+    error_de_esquema = SesionInvalida
+
+    def ejecutar(self, **datos):
+        return services.cerrar_sesion(self.request.user, **datos)
+
+
+class ReautenticarView(_Publica):
+    authentication_classes = [AccessVigente]
+    serializer = s.ReautenticacionSerializer
+    mensaje = "Identidad comprobada."
+    error_de_esquema = ReautenticacionFallida
+
+    def ejecutar(self, **datos):
+        return services.reautenticar(self.request.user, **datos)
 
 
 class CambiarTemporalView(_Publica):
