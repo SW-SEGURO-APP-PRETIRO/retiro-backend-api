@@ -24,10 +24,20 @@ class Notificacion(models.Model):
     leida = models.BooleanField(default=False)
     creada_en = models.DateTimeField(auto_now_add=True)
     leida_en = models.DateTimeField(null=True, blank=True)
+    # BE-4.7: un reintento/reentrega de RabbitMQ en notificaciones.eventos no debe
+    # crear un segundo aviso (ni un segundo push) para el mismo destinatario.
+    event_id = models.CharField(max_length=36, null=True, blank=True, db_index=True)
 
     class Meta:
         indexes = [
             models.Index(fields=["destinatario_id", "leida", "creada_en"], name="ix_notif_dest_leida_fecha"),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["event_id", "destinatario_id"],
+                condition=Q(event_id__isnull=False),
+                name="uq_notif_event_destinatario",
+            ),
         ]
 
     def __str__(self):

@@ -1,0 +1,358 @@
+openapi: 3.0.3
+info:
+  title: Retiro Escolar Seguro · ms-auditoria
+  version: 0.0.0
+paths:
+  /api/v1/auditoria/:
+    get:
+      operationId: api_v1_auditoria_list
+      description: |-
+        GET /api/v1/auditoria/ — solo lectura, paginada (HU-35, RS-21, BE-4.2).
+
+        Aislamiento por rol: ADMIN_SISTEMA ve solo eventos TECNICA o globales
+        (institucion_id = 0); ADMIN_ESCOLAR ve solo eventos OPERATIVA de su propia
+        institución. Ninguno de los dos ve la categoría/institución del otro.
+
+        Filtros opcionales por query string: fecha_desde, fecha_hasta (YYYY-MM-DD),
+        tipo (coincidencia exacta) y resultado (EXITO|FALLO).
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - JWTAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedEventoAuditoriaList'
+          description: ''
+  /api/v1/auditoria/verificar/:
+    get:
+      operationId: api_v1_auditoria_verificar_retrieve
+      description: |-
+        GET /api/v1/auditoria/verificar/?institucion_id=4 — recalcula la cadena de hash
+        de esa institución (BE-4.1). Si está rota, además de reportarlo aquí, publica una
+        alerta de actividad sospechosa (ver core/verificacion.py).
+      tags:
+      - api
+      security:
+      - JWTAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VerificarCadena'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetalle'
+          description: ''
+  /health:
+    get:
+      operationId: health_retrieve
+      tags:
+      - health
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Salud'
+          description: ''
+  /schema/:
+    get:
+      operationId: schema_retrieve
+      description: |-
+        OpenApi3 schema for this API. Format can be selected via content negotiation.
+
+        - YAML: application/vnd.oai.openapi
+        - JSON: application/vnd.oai.openapi+json
+      parameters:
+      - in: query
+        name: format
+        schema:
+          type: string
+          enum:
+          - json
+          - yaml
+      - in: query
+        name: lang
+        schema:
+          type: string
+          enum:
+          - af
+          - ar
+          - ar-dz
+          - ast
+          - az
+          - be
+          - bg
+          - bn
+          - br
+          - bs
+          - ca
+          - ckb
+          - cs
+          - cy
+          - da
+          - de
+          - dsb
+          - el
+          - en
+          - en-au
+          - en-gb
+          - eo
+          - es
+          - es-ar
+          - es-co
+          - es-mx
+          - es-ni
+          - es-ve
+          - et
+          - eu
+          - fa
+          - fi
+          - fr
+          - fy
+          - ga
+          - gd
+          - gl
+          - he
+          - hi
+          - hr
+          - hsb
+          - hu
+          - hy
+          - ia
+          - id
+          - ig
+          - io
+          - is
+          - it
+          - ja
+          - ka
+          - kab
+          - kk
+          - km
+          - kn
+          - ko
+          - ky
+          - lb
+          - lt
+          - lv
+          - mk
+          - ml
+          - mn
+          - mr
+          - ms
+          - my
+          - nb
+          - ne
+          - nl
+          - nn
+          - os
+          - pa
+          - pl
+          - pt
+          - pt-br
+          - ro
+          - ru
+          - sk
+          - sl
+          - sq
+          - sr
+          - sr-latn
+          - sv
+          - sw
+          - ta
+          - te
+          - tg
+          - th
+          - tk
+          - tr
+          - tt
+          - udm
+          - ug
+          - uk
+          - ur
+          - uz
+          - vi
+          - zh-hans
+          - zh-hant
+      tags:
+      - schema
+      security:
+      - JWTAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/vnd.oai.openapi:
+              schema:
+                type: object
+                additionalProperties: {}
+            application/yaml:
+              schema:
+                type: object
+                additionalProperties: {}
+            application/vnd.oai.openapi+json:
+              schema:
+                type: object
+                additionalProperties: {}
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+components:
+  schemas:
+    CategoriaEnum:
+      enum:
+      - TECNICA
+      - OPERATIVA
+      type: string
+      description: |-
+        * `TECNICA` - Técnica
+        * `OPERATIVA` - Operativa
+    ErrorDetalle:
+      type: object
+      properties:
+        detalle:
+          type: string
+      required:
+      - detalle
+    EventoAuditoria:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        institucion_id:
+          type: integer
+          readOnly: true
+          default: 0
+        secuencia:
+          type: integer
+          readOnly: true
+        categoria:
+          allOf:
+          - $ref: '#/components/schemas/CategoriaEnum'
+          readOnly: true
+        tipo:
+          type: string
+          readOnly: true
+        actor_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        ip_origen:
+          type: string
+          readOnly: true
+          nullable: true
+        resultado:
+          allOf:
+          - $ref: '#/components/schemas/ResultadoEnum'
+          readOnly: true
+        detalle:
+          type: string
+          readOnly: true
+        fecha:
+          type: string
+          format: date-time
+          readOnly: true
+        hash_anterior:
+          type: string
+          readOnly: true
+        hash_propio:
+          type: string
+          readOnly: true
+      required:
+      - actor_id
+      - categoria
+      - detalle
+      - fecha
+      - hash_anterior
+      - hash_propio
+      - id
+      - institucion_id
+      - ip_origen
+      - resultado
+      - secuencia
+      - tipo
+    PaginatedEventoAuditoriaList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventoAuditoria'
+    ResultadoEnum:
+      enum:
+      - EXITO
+      - FALLO
+      type: string
+      description: |-
+        * `EXITO` - Éxito
+        * `FALLO` - Fallo
+    Salud:
+      type: object
+      properties:
+        estado:
+          type: string
+        servicio:
+          type: string
+      required:
+      - estado
+      - servicio
+    VerificarCadena:
+      type: object
+      properties:
+        institucion_id:
+          type: integer
+        valida:
+          type: boolean
+        motivo:
+          type: string
+          nullable: true
+      required:
+      - institucion_id
+      - motivo
+      - valida
+  securitySchemes:
+    JWTAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access token emitido por ms-auth (ver contracts/jwt.md).

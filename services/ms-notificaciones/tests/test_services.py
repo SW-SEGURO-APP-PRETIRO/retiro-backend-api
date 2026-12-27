@@ -57,6 +57,55 @@ def test_crear_y_emitir_notificacion_sin_duplicar_destinatarios_repetidos():
     assert len(creadas) == 1
 
 
+def test_mismo_event_id_no_duplica_el_aviso_del_mismo_destinatario():
+    """#44: un reintento/reentrega de RabbitMQ con el mismo event_id no debe
+    crear un segundo aviso (ni reenviarlo) para un destinatario que ya lo tenía."""
+    primera = crear_y_emitir_notificacion(
+        destinatario_ids=[1, 2],
+        institucion_id=4,
+        tipo="retiro.confirmado",
+        titulo="Retiro confirmado",
+        mensaje="Tu hijo fue retirado.",
+        event_id="evento-1",
+    )
+    assert len(primera) == 2
+
+    segunda = crear_y_emitir_notificacion(
+        destinatario_ids=[1, 2],
+        institucion_id=4,
+        tipo="retiro.confirmado",
+        titulo="Retiro confirmado",
+        mensaje="Tu hijo fue retirado.",
+        event_id="evento-1",
+    )
+    assert segunda == []
+    assert Notificacion.objects.filter(event_id="evento-1").count() == 2
+
+
+def test_mismo_event_id_con_un_destinatario_nuevo_solo_crea_el_que_falta():
+    crear_y_emitir_notificacion(
+        destinatario_ids=[1], institucion_id=0, tipo="x", titulo="t", mensaje="m", event_id="evento-2"
+    )
+
+    creadas = crear_y_emitir_notificacion(
+        destinatario_ids=[1, 2], institucion_id=0, tipo="x", titulo="t", mensaje="m", event_id="evento-2"
+    )
+
+    assert [n.destinatario_id for n in creadas] == [2]
+    assert Notificacion.objects.filter(event_id="evento-2").count() == 2
+
+
+def test_sin_event_id_no_se_deduplica_nunca():
+    """Sin event_id (mensaje antiguo o publicado sin el helper versionado) no hay
+    forma de saber que es repetido, así que se crea igual (igual que en
+    consumir_auditoria)."""
+    crear_y_emitir_notificacion(destinatario_ids=1, institucion_id=0, tipo="x", titulo="t", mensaje="m")
+    creadas = crear_y_emitir_notificacion(destinatario_ids=1, institucion_id=0, tipo="x", titulo="t", mensaje="m")
+
+    assert len(creadas) == 1
+    assert Notificacion.objects.filter(destinatario_id=1).count() == 2
+
+
 def test_notificaciones_de_filtra_por_destinatario():
     crear_y_emitir_notificacion(destinatario_ids=1, institucion_id=0, tipo="x", titulo="t", mensaje="m")
     crear_y_emitir_notificacion(destinatario_ids=2, institucion_id=0, tipo="x", titulo="t", mensaje="m")
