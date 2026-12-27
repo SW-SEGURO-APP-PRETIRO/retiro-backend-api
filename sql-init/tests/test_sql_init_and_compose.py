@@ -66,6 +66,7 @@ def _build_base_secret_env() -> dict[str, str]:
     }
     for idx, (_, _, var_name) in enumerate(EXPECTED_DATABASES, start=1):
         env[var_name] = f"LocalUnitSecret!{idx}Aa"
+    env["DB_AUDITORIA_MIGRATOR_PASSWORD"] = "LocalUnitSecret!10Aa"
     return env
 
 
@@ -84,12 +85,17 @@ def test_init_sql_cubre_las_9_bases_y_9_logins_confinados():
     assert not re.search(r"\bALTER\s+SERVER\s+ROLE\b", sql, re.IGNORECASE)
     assert "THROW 50001" in sql
 
-    all_users = [usr for _, usr, _ in EXPECTED_DATABASES]
+    all_users = [usr for _, usr, _ in EXPECTED_DATABASES] + ["usr_auditoria_migrator"]
 
     # Las 9 bases se crean antes de cualquier bloque USE [db_...].
     first_db_use = re.search(r"USE\s+\[db_[a-z_]+\]\s*;", sql, re.IGNORECASE)
     assert first_db_use is not None
     create_phase = sql[: first_db_use.start()]
+
+    assert "N'$' + N'(DB_AUDITORIA_MIGRATOR_PASSWORD)'" in sql
+    assert "SUSER_ID(N'usr_auditoria_migrator')" in sql
+    assert "CREATE LOGIN [usr_auditoria_migrator]" in sql
+    assert "PASSWORD = N'$(DB_AUDITORIA_MIGRATOR_PASSWORD)'" in sql
 
     for db_name, usr_name, env_var in EXPECTED_DATABASES:
         assert f"N'$' + N'({env_var})'" in sql
@@ -108,11 +114,25 @@ def test_init_sql_cubre_las_9_bases_y_9_logins_confinados():
         section = section_match.group(1)
 
         assert f"CREATE USER [{usr_name}] FOR LOGIN [{usr_name}]" in section
-        assert f"ALTER ROLE [db_owner] ADD MEMBER [{usr_name}]" in section
         assert "REVOKE CONNECT FROM [guest]" in section
 
+        if db_name == "db_auditoria":
+            # #38: usr_auditoria nunca debe ser db_owner (impide TRUNCATE y DROP TRIGGER).
+            assert "ALTER ROLE [db_owner] ADD MEMBER [usr_auditoria]" not in section
+            assert "ALTER ROLE [db_owner] DROP MEMBER [usr_auditoria]" in section
+            assert "GRANT SELECT, INSERT ON SCHEMA::[dbo] TO [usr_auditoria];" in section
+            assert "DENY UPDATE, DELETE, ALTER ON OBJECT::[dbo].[core_eventoauditoria] TO [usr_auditoria];" in section
+            assert "GRANT UPDATE ON OBJECT::[dbo].[core_ultimoeventoconocido] TO [usr_auditoria];" in section
+            assert "DENY DELETE, ALTER ON OBJECT::[dbo].[core_ultimoeventoconocido] TO [usr_auditoria];" in section
+            assert "CREATE USER [usr_auditoria_migrator] FOR LOGIN [usr_auditoria_migrator]" in section
+            assert "ALTER ROLE [db_owner] ADD MEMBER [usr_auditoria_migrator]" in section
+            allowed_in_section = {usr_name, "usr_auditoria_migrator"}
+        else:
+            assert f"ALTER ROLE [db_owner] ADD MEMBER [{usr_name}]" in section
+            allowed_in_section = {usr_name}
+
         for other_user in all_users:
-            if other_user != usr_name:
+            if other_user not in allowed_in_section:
                 assert other_user not in section, (
                     f"El usuario {other_user} no debe aparecer dentro de {db_name}"
                 )
@@ -146,7 +166,7 @@ def test_sin_contrasenas_del_documento_de_arquitectura():
 
 def test_env_example_define_todas_las_variables_y_cumple_politica_sqlserver():
     env_map = _parse_env_file(ENV_EXAMPLE_PATH)
-    expected_db_vars = [var for _, _, var in EXPECTED_DATABASES]
+    expected_db_vars = [var for _, _, var in EXPECTED_DATABASES] + ["DB_AUDITORIA_MIGRATOR_PASSWORD"]
 
     for key in BASE_ENV_KEYS | set(expected_db_vars):
         assert key in env_map, f"Falta {key} en .env.example"
@@ -178,6 +198,7 @@ def test_run_init_sh_escapa_comillas_y_no_expone_secretos_en_argv_ni_logs(tmp_pa
     assert syntax_check.returncode == 0, syntax_check.stderr
 
     capture_file = tmp_path / "captured.json"
+    all_db_vars = [v for _, _, v in EXPECTED_DATABASES] + ["DB_AUDITORIA_MIGRATOR_PASSWORD"]
     fake_sqlcmd = _write_fake_sqlcmd(
         tmp_path,
         f"""#!/usr/bin/env python3
@@ -185,7 +206,7 @@ import json, os, sys
 entry = {{
     "argv": sys.argv[1:],
     "SQLCMDPASSWORD": os.environ.get("SQLCMDPASSWORD"),
-    "vars": {{k: os.environ.get(k) for k in {json.dumps([v for _, _, v in EXPECTED_DATABASES])}}},
+    "vars": {{k: os.environ.get(k) for k in {json.dumps(all_db_vars)}}},
 }}
 log_path = {json.dumps(str(capture_file))}
 entries = json.loads(open(log_path, encoding="utf-8").read()) if os.path.exists(log_path) else []
@@ -209,6 +230,7 @@ sys.exit(0)
         "DB_NOTIFICACIONES_PASSWORD": "Notif\"Quote'7!Gg",
         "DB_CHAT_PASSWORD": "Chat\\Backslash'8!Hh",
         "DB_AUDITORIA_PASSWORD": "Audit'Trail$VAR9!Ii",
+        "DB_AUDITORIA_MIGRATOR_PASSWORD": "Audit'Migrator$10!Jj",
     }
     env.update(special_passwords)
 
@@ -240,7 +262,10 @@ sys.exit(0)
             assert call["vars"][var_name] == raw_secret.replace("'", "''")
 
 
-@pytest.mark.parametrize("missing_var", ["MSSQL_SA_PASSWORD", "DB_AUTH_PASSWORD", "DB_AUDITORIA_PASSWORD"])
+@pytest.mark.parametrize(
+    "missing_var",
+    ["MSSQL_SA_PASSWORD", "DB_AUTH_PASSWORD", "DB_AUDITORIA_PASSWORD", "DB_AUDITORIA_MIGRATOR_PASSWORD"],
+)
 def test_run_init_sh_falla_si_falta_variable(tmp_path, missing_var):
     fake_sqlcmd = _write_fake_sqlcmd(tmp_path, "#!/bin/sh\nexit 0\n")
     env = _build_base_secret_env()
@@ -848,3 +873,26 @@ def test_compose_registra_el_worker_de_ms_auth_sin_sus_secretos():
     for variable in ("JWT_PRIVATE_KEY_PATH", "FERNET_KEY_PATH"):
         assert worker["environment"][variable] == "/run/secrets/jwt_public_key"
     assert worker["environment"]["INTERNAL_SERVICE_TOKEN"] != auth["environment"]["INTERNAL_SERVICE_TOKEN"]
+
+
+def test_compose_auditoria_separa_migrador_y_usuario_minimos_privilegios():
+    services = _resolve_compose_config()["services"]
+    assert "DB_AUDITORIA_MIGRATOR_PASSWORD" in services["sql-init"]["environment"]
+
+    migrator = services["ms-auditoria-migrate"]
+    api = services["ms-auditoria"]
+    worker = services["ms-auditoria-worker"]
+
+    assert migrator["restart"] == "no"
+    assert migrator["command"] == ["python", "manage.py", "migrate", "--noinput"]
+    assert migrator["environment"]["DB_NAME"] == "db_auditoria"
+    assert migrator["environment"]["DB_USER"] == "usr_auditoria_migrator"
+    assert migrator["environment"]["DB_PASSWORD"] != api["environment"]["DB_PASSWORD"]
+    assert set(migrator["networks"].keys()) == {"backend_internal"} and not migrator.get("ports")
+
+    assert "migrate" not in " ".join(api["command"])
+    for svc in (api, worker):
+        assert svc["environment"]["DB_NAME"] == "db_auditoria"
+        assert svc["environment"]["DB_USER"] == "usr_auditoria"
+        assert svc["depends_on"]["ms-auditoria-migrate"]["condition"] == "service_completed_successfully"
+        assert svc["depends_on"]["sql-init"]["condition"] == "service_completed_successfully"
