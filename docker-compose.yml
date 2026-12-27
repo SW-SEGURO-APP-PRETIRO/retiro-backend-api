@@ -144,7 +144,8 @@ services:
     restart: unless-stopped
 
   minio:
-    image: minio/minio:latest
+    # Fork comunitario mantenido de MinIO (Docker Hub retiró minio/minio y minio/mc en sep. 2026).
+    image: pgsty/silo:RELEASE.2026-12-26T00-00-00Z
     networks:
       - backend_internal
     command: server /data --console-address ":9001"
@@ -154,10 +155,16 @@ services:
       MINIO_REGION_NAME: ${MINIO_REGION:-us-east-1}
     volumes:
       - minio_data:/data
+    healthcheck:
+      test: ["CMD", "silo", "healthcheck", "--quiet", "ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     restart: unless-stopped
 
   minio-init:
-    image: minio/mc:latest
+    image: pgsty/silo:RELEASE.2026-12-26T00-00-00Z
     networks:
       - backend_internal
     entrypoint:
@@ -182,7 +189,8 @@ services:
       MINIO_BUCKET_DOCUMENTOS: ${MINIO_BUCKET_DOCUMENTOS:?Set MINIO_BUCKET_DOCUMENTOS in .env}
       MINIO_BUCKET_EVIDENCIAS: ${MINIO_BUCKET_EVIDENCIAS:?Set MINIO_BUCKET_EVIDENCIAS in .env}
     depends_on:
-      - minio
+      minio:
+        condition: service_healthy
     restart: "no"
 
   gateway:
@@ -352,6 +360,15 @@ services:
     secrets:
       - jwt_public_key
       - fernet_key
+    depends_on:
+      sql-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
 
   ms-cuidadores:
     <<: *django-service-base
