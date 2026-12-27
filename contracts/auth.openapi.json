@@ -381,6 +381,195 @@
           }
         }
       }
+    },
+    "/api/v1/auth/cuentas/": {
+      "get": {
+        "operationId": "listarCuentas",
+        "tags": [
+          "cuentas"
+        ],
+        "summary": "Listar las cuentas de la plataforma",
+        "description": "Solo `ADMIN_SISTEMA`. Además de la firma, comprueba que el access no esté revocado y que su cuenta siga activa. De una clave temporal pendiente muestra cuándo vence, nunca la clave. Veinte cuentas por página; una página posterior a la última devuelve la última. Todavía no filtra por rol ni por institución, que viven en `ms-identidades`: enviar esos filtros responde 400.",
+        "security": [
+          {
+            "bearerAccess": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "estado",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/EstadoCuenta"
+            }
+          },
+          {
+            "name": "pagina",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cuentas de la página pedida, por orden de alta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaCuentas"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/SolicitudInvalida"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermisoDenegado"
+          },
+          "401": {
+            "$ref": "#/components/responses/TokenInvalido"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServicioNoDisponible"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/cuentas/{usuario_id}/bloquear/": {
+      "post": {
+        "operationId": "bloquearCuenta",
+        "tags": [
+          "cuentas"
+        ],
+        "summary": "Bloquear una cuenta",
+        "description": "Solo `ADMIN_SISTEMA` con `step_up`. Revoca todos sus tokens y publica `cuenta.bloqueada` para que `ms-retiros` invalide sus pases. Responde 409 si es la cuenta de quien la pide: así siempre queda un `ADMIN_SISTEMA` activo. Con 503 puede haber quedado bloqueada sin revocar sus tokens o sin enviar el aviso: repetir la llamada completa lo que faltó.",
+        "security": [
+          {
+            "bearerAccess": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "usuario_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatosVacios"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaVacia"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/SolicitudInvalida"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermisoDenegado"
+          },
+          "404": {
+            "$ref": "#/components/responses/CuentaNoEncontrada"
+          },
+          "409": {
+            "$ref": "#/components/responses/CuentaEnConflicto"
+          },
+          "401": {
+            "$ref": "#/components/responses/TokenInvalido"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServicioNoDisponible"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/cuentas/{usuario_id}/desbloquear/": {
+      "post": {
+        "operationId": "desbloquearCuenta",
+        "tags": [
+          "cuentas"
+        ],
+        "summary": "Desbloquear una cuenta",
+        "description": "Solo `ADMIN_SISTEMA` con `step_up`. La cuenta vuelve al estado que tenía: una que estaba `PENDIENTE` sigue `PENDIENTE`. No devuelve sesiones ni pases, y no cambia la clave ni el TOTP. Responde 409 si no está bloqueada. No quita el bloqueo de 15 minutos por intentos fallidos.",
+        "security": [
+          {
+            "bearerAccess": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "usuario_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatosVacios"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaVacia"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/SolicitudInvalida"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermisoDenegado"
+          },
+          "404": {
+            "$ref": "#/components/responses/CuentaNoEncontrada"
+          },
+          "409": {
+            "$ref": "#/components/responses/CuentaEnConflicto"
+          },
+          "401": {
+            "$ref": "#/components/responses/TokenInvalido"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServicioNoDisponible"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -525,6 +714,78 @@
                   "error": {
                     "codigo": "TOKEN_INVALIDO",
                     "mensaje": "El token no es válido.",
+                    "detalles": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "PermisoDenegado": {
+        "description": "El access vale, pero su cuenta no es `ADMIN_SISTEMA`, o falta `step_up` en una acción que lo exige.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorCuentas"
+            },
+            "examples": {
+              "rol": {
+                "value": {
+                  "error": {
+                    "codigo": "PERMISO_DENEGADO",
+                    "mensaje": "No tiene permiso para esta operación.",
+                    "detalles": {}
+                  }
+                }
+              },
+              "step_up": {
+                "value": {
+                  "error": {
+                    "codigo": "REAUTENTICACION_REQUERIDA",
+                    "mensaje": "Confirme su identidad para continuar.",
+                    "detalles": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "CuentaNoEncontrada": {
+        "description": "La cuenta no existe.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorCuentas"
+            },
+            "examples": {
+              "no_existe": {
+                "value": {
+                  "error": {
+                    "codigo": "CUENTA_NO_ENCONTRADA",
+                    "mensaje": "La cuenta no existe.",
+                    "detalles": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "CuentaEnConflicto": {
+        "description": "Es la propia cuenta de quien la quiere bloquear, o se quiere desbloquear una que no está bloqueada.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorCuentas"
+            },
+            "examples": {
+              "conflicto": {
+                "value": {
+                  "error": {
+                    "codigo": "CONFLICTO",
+                    "mensaje": "La operación choca con el estado actual de la cuenta.",
                     "detalles": {}
                   }
                 }
@@ -1013,6 +1274,145 @@
         "properties": {
           "datos": {
             "$ref": "#/components/schemas/DatosVacios"
+          },
+          "mensaje": {
+            "type": "string"
+          }
+        }
+      },
+      "ErrorCuentas": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "codigo",
+              "mensaje",
+              "detalles"
+            ],
+            "properties": {
+              "codigo": {
+                "type": "string",
+                "enum": [
+                  "PERMISO_DENEGADO",
+                  "REAUTENTICACION_REQUERIDA",
+                  "CUENTA_NO_ENCONTRADA",
+                  "CONFLICTO"
+                ]
+              },
+              "mensaje": {
+                "type": "string"
+              },
+              "detalles": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      },
+      "EstadoCuenta": {
+        "type": "string",
+        "enum": [
+          "PENDIENTE",
+          "ACTIVA",
+          "BLOQUEADA"
+        ]
+      },
+      "ClaveTemporal": {
+        "type": "object",
+        "additionalProperties": false,
+        "nullable": true,
+        "description": "Clave temporal ya enviada que la persona todavía no cambió. `null` si no hay ninguna. Nunca trae la clave.",
+        "required": [
+          "expira_en",
+          "vencida"
+        ],
+        "properties": {
+          "expira_en": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "vencida": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Cuenta": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "usuario_id",
+          "correo",
+          "estado",
+          "es_admin_sistema",
+          "creado_en",
+          "clave_temporal"
+        ],
+        "properties": {
+          "usuario_id": {
+            "type": "integer"
+          },
+          "correo": {
+            "type": "string",
+            "format": "email"
+          },
+          "estado": {
+            "$ref": "#/components/schemas/EstadoCuenta"
+          },
+          "es_admin_sistema": {
+            "type": "boolean"
+          },
+          "creado_en": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "clave_temporal": {
+            "$ref": "#/components/schemas/ClaveTemporal"
+          }
+        }
+      },
+      "DatosCuentas": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "cuentas",
+          "total",
+          "pagina",
+          "paginas"
+        ],
+        "properties": {
+          "cuentas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Cuenta"
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "pagina": {
+            "type": "integer"
+          },
+          "paginas": {
+            "type": "integer"
+          }
+        }
+      },
+      "RespuestaCuentas": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "datos",
+          "mensaje"
+        ],
+        "properties": {
+          "datos": {
+            "$ref": "#/components/schemas/DatosCuentas"
           },
           "mensaje": {
             "type": "string"

@@ -48,6 +48,13 @@ RUTAS = [
     "/api/v1/auth/solicitar-recuperacion/",
     "/api/v1/auth/confirmar-recuperacion/",
 ]
+CUENTAS = "/api/v1/auth/cuentas/"
+# Rutas de ADMIN_SISTEMA (BE-1.10) y el método de cada una.
+RUTAS_CUENTAS = {
+    CUENTAS: "get",
+    f"{CUENTAS}{{usuario_id}}/bloquear/": "post",
+    f"{CUENTAS}{{usuario_id}}/desbloquear/": "post",
+}
 
 
 def contrato():
@@ -117,7 +124,11 @@ def test_claims_del_access_y_del_refresh():
 
 def test_rutas_y_quien_lleva_bearer():
     doc = contrato()
-    assert list(doc["paths"]) == RUTAS
+    assert list(doc["paths"]) == RUTAS + list(RUTAS_CUENTAS)
+    for ruta, metodo in RUTAS_CUENTAS.items():
+        assert list(doc["paths"][ruta]) == [metodo]
+        assert doc["paths"][ruta][metodo]["security"] == [{"bearerAccess": []}]
+        assert {"401", "403"} <= set(doc["paths"][ruta][metodo]["responses"])
     for ruta in RUTAS:
         assert list(doc["paths"][ruta]) == ["post"]
         assert "/api/v1/autenticacion/" not in ruta
@@ -192,7 +203,10 @@ def test_el_token_no_viaja_en_la_url_ni_hay_llaves_en_el_archivo():
     assert wss["cierre_si_falla"] == 4001
     assert wss["primer_mensaje"] == {"evento": "auth", "token": "<access>"}
     assert wss["respuesta"] == {"evento": "auth.ok"}
-    assert list(_parametros(doc)) == []
+    # Los únicos parámetros son estos: ninguno lleva una credencial.
+    assert [(p["name"], p["in"]) for p in _parametros(doc)] == [
+        ("estado", "query"), ("pagina", "query"), ("usuario_id", "path"), ("usuario_id", "path"),
+    ]
     texto = json.dumps(doc)
     assert "?token=" not in texto
     assert "BEGIN PRIVATE" not in texto

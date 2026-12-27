@@ -36,9 +36,26 @@ Envía una clave temporal al correo y no la muestra en pantalla. Si falla a medi
 
 ## Qué falta
 
-- **Ruta para bloquear cuentas (BE-1.10):** `services.bloquear_cuenta` ya existe; falta la ruta que la use.
 - **Leer `auth.revocaciones`:** al dar de baja una membresía o suspender un plantel, el access ya emitido sigue valiendo hasta 15 minutos. Con la baja de la membresía ya no se puede renovar; con la suspensión del plantel, todavía sí.
 - **Gateway:** sus rutas no están publicadas (#47).
+
+## Administrar cuentas (BE-1.10)
+
+Solo `ADMIN_SISTEMA`. El código está en `cuentas/administracion.py`.
+
+| Ruta (`/api/v1/auth/`) | Exige | Para qué |
+|---|---|---|
+| `GET cuentas/?estado=&pagina=` | Access vigente | Lista 20 por página, con las claves temporales pendientes y su vencimiento. Nunca la clave. |
+| `POST cuentas/<usuario_id>/bloquear/` | `step_up` | Revoca sus tokens y avisa a `ms-retiros` para que invalide sus pases. |
+| `POST cuentas/<usuario_id>/desbloquear/` | `step_up` | Devuelve la cuenta al estado que tenía. |
+
+- **La firma del access no basta:** en cada petición se mira en Redis que no esté revocado, y en la base que la cuenta siga `ACTIVA` y sea `ADMIN_SISTEMA`.
+- **Siempre queda un `ADMIN_SISTEMA`:** nadie puede bloquearse a sí mismo, y quien bloquea se comprueba otra vez con las dos filas bloqueadas en la base. Si dos se bloquean a la vez, solo uno lo logra.
+- **`estado_previo`:** guarda el estado anterior al bloqueo. Sin él, bloquear y desbloquear a un postulante `PENDIENTE` lo activaría sin que nadie apruebe su plantel.
+- **Desbloquear no revive sesiones:** si Redis falló al bloquear, los tokens que quedaron se revocan antes de desbloquear.
+- **Bitácora:** `cuenta.bloqueada`, `cuenta.desbloqueada` y `auth.permiso_denegado` (otro rol o sin `step_up`).
+
+**Falta, y depende de `ms-identidades`:** filtrar por rol e institución, y sustituir a un administrador escolar. Hoy sus rutas internas solo dan el contexto de una cuenta y crean o borran un perfil. Mientras tanto, `?rol=` y `?institucion_id=` responden 400. Bloquear al único administrador escolar de un plantel sí se permite: `ms-auth` no puede saber que es el único.
 
 ## Aviso `cuenta.bloqueada`
 
@@ -68,7 +85,8 @@ Cada hecho de seguridad deja dos rastros (`cuentas/auditoria.py`):
 | `auth.bloqueo` | Tercer fallo seguido, al ingresar o al reautenticarse. |
 | `auth.reautenticacion`, `auth.cierre_sesion` | Uso de esas rutas. |
 | `auth.enrolamiento`, `auth.cambio_contrasena`, `auth.recuperacion` | Primer ingreso y recuperación. |
-| `cuenta.creada`, `cuenta.activada`, `cuenta.desactivada`, `cuenta.eliminada`, `cuenta.bloqueada` | Cambios de la cuenta. |
+| `auth.permiso_denegado` | Alguien sin el rol o sin `step_up` intentó administrar cuentas. |
+| `cuenta.creada`, `cuenta.activada`, `cuenta.desactivada`, `cuenta.eliminada`, `cuenta.bloqueada`, `cuenta.desbloqueada` | Cambios de la cuenta. |
 
 - La cuenta va por su id. Nunca se escribe un correo, una clave, un código ni un token.
 - El motivo de un fallo se ve aquí, no en la respuesta: quien ingresa recibe siempre el mismo mensaje.
