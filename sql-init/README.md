@@ -38,10 +38,11 @@ Cada login:
   |---|---|---|---|
   | `jwt_public_key` | `JWT_PUBLIC_KEY_PATH` | `/run/secrets/jwt_public_key` | Todos los microservicios y workers (heredado por `*django-service-base`, `*django-worker-base` y `*django-env-base`) |
   | `jwt_private_key` | `JWT_PRIVATE_KEY_PATH` | `/run/secrets/jwt_private_key` | Solo `ms-auth` |
-  | `fernet_key` | `FERNET_KEY_PATH` | `/run/secrets/fernet_key` | `ms-auth` (secreto TOTP) y servicios que cifran documentos/evidencias (`ms-estudiantes`, `ms-cuidadores`, `ms-retiros`) |
-  | `hmac_autorizaciones_key` | `HMAC_AUTORIZACIONES_KEY_PATH` | `/run/secrets/hmac_autorizaciones_key` | Solo `ms-cuidadores` (y `ms-retiros` si verifica firmas HMAC) |
+  | `fernet_key` | `FERNET_KEY_PATH` | `/run/secrets/fernet_key` | `ms-auth` (secreto TOTP) y servicios que cifran documentos/evidencias (`ms-estudiantes`, `ms-cuidadores`, y `ms-retiros` cuando guarde evidencias en BE-3.5) |
+  | `hmac_autorizaciones_key` | `HMAC_AUTORIZACIONES_KEY_PATH` | `/run/secrets/hmac_autorizaciones_key` | Solo `ms-cuidadores` |
+  | `hmac_pases_key` | `HMAC_PASES_KEY_PATH` | `/run/secrets/hmac_pases_key` | Solo `ms-retiros` (firma los pases QR) |
 
-  > Importante: en YAML de Docker Compose, redefinir la lista `secrets:`, el mapa `environment:` o el mapa `depends_on:` en un servicio que hereda `<<: *django-service-base` **reemplaza** la clave heredada. Por ello, todo servicio que añada `fernet_key`, `hmac_autorizaciones_key` o `jwt_private_key` debe incluir también `jwt_public_key` en su lista `secrets:`; todo servicio que defina `environment:` debe incluir `<<: *django-env-base` para heredar `JWT_PUBLIC_KEY_PATH`, `REDIS_URL` y `RABBITMQ_URL`; y todo servicio que necesite los buckets de almacenamiento de objetos (`ms-estudiantes`, `ms-retiros`) debe incluir `sql-init`, `redis`, `rabbitmq` y `minio-init` (`condition: service_completed_successfully`) en `depends_on:`.
+  > Importante: en YAML de Docker Compose, redefinir la lista `secrets:`, el mapa `environment:` o el mapa `depends_on:` en un servicio que hereda `<<: *django-service-base` **reemplaza** la clave heredada. Por ello, todo servicio que añada `fernet_key`, `hmac_autorizaciones_key`, `hmac_pases_key` o `jwt_private_key` debe incluir también `jwt_public_key` en su lista `secrets:`; todo servicio que defina `environment:` debe incluir `<<: *django-env-base` para heredar `JWT_PUBLIC_KEY_PATH`, `REDIS_URL` y `RABBITMQ_URL`; y todo servicio que necesite los buckets de almacenamiento de objetos (`ms-estudiantes`, `ms-retiros`) debe incluir `sql-init`, `redis`, `rabbitmq` y `minio-init` (`condition: service_completed_successfully`) en `depends_on:`.
 
 - **Almacenamiento de objetos S3 compatible (`minio` / `minio-init`):** ambos servicios usan la imagen fijada de `pgsty/silo` (fork comunitario mantenido de MinIO, compatible con S3, `MINIO_*`, consola web en `:9001` y cliente `mc`), dado que MinIO retiró `minio/minio` y `minio/mc` de Docker Hub.
 
@@ -58,6 +59,8 @@ Cada login:
    ```bash
    python scripts/generar_secretos_locales.py
    ```
+
+   Si ya tienes llaves y se agregó una nueva (por ejemplo `hmac_pases.key`), usa `--faltantes`: crea solo las que no existen. `--force` las cambia todas y deja ilegible lo ya cifrado.
 
    Para guardarlas fuera del directorio del repositorio, pasa `--dir /ruta/externa/secretos` y actualiza las variables `*_KEY_FILE` en `.env`.
 
@@ -77,7 +80,7 @@ Cada login:
 
 Cuando el código del microservicio ya exista en `main`, cada responsable agrega su servicio a `docker-compose.yml` reutilizando los anchors base (`*django-service-base`, `*django-env-base`, `*django-healthcheck` y `*django-worker-base`).
 
-> Nota: estos fragmentos son una base común y **no sustituyen** las variables específicas de cada servicio; revisa siempre `services/<servicio>/.env.example`. `JWT_PUBLIC_KEY_PATH`, `REDIS_URL` y `RABBITMQ_URL` se heredan vía `<<: *django-env-base`; variables adicionales como `FERNET_KEY_PATH` aplican solo a `ms-auth`, `ms-estudiantes`, `ms-cuidadores` y `ms-retiros`, y `HMAC_AUTORIZACIONES_KEY_PATH` solo a `ms-cuidadores`/`ms-retiros` (junto con `MINIO_*`, `MS_AUTH_URL` o `INTERNAL_SERVICE_TOKEN` cuando corresponda).
+> Nota: estos fragmentos son una base común y **no sustituyen** las variables específicas de cada servicio; revisa siempre `services/<servicio>/.env.example`. `JWT_PUBLIC_KEY_PATH`, `REDIS_URL` y `RABBITMQ_URL` se heredan vía `<<: *django-env-base`; variables adicionales como `FERNET_KEY_PATH` aplican solo a `ms-auth`, `ms-estudiantes`, `ms-cuidadores` y `ms-retiros`, `HMAC_AUTORIZACIONES_KEY_PATH` solo a `ms-cuidadores` y `HMAC_PASES_KEY_PATH` solo a `ms-retiros` (junto con `MINIO_*`, `MS_AUTH_URL` o `INTERNAL_SERVICE_TOKEN` cuando corresponda).
 
 ### Servicio HTTP estándar (Django + `/health`)
 

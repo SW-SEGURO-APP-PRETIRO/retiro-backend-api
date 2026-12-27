@@ -55,6 +55,8 @@ secrets:
     file: ${JWT_PRIVATE_KEY_FILE:?Set JWT_PRIVATE_KEY_FILE in .env}
   hmac_autorizaciones_key:
     file: ${HMAC_AUTORIZACIONES_KEY_FILE:?Set HMAC_AUTORIZACIONES_KEY_FILE in .env}
+  hmac_pases_key:
+    file: ${HMAC_PASES_KEY_FILE:?Set HMAC_PASES_KEY_FILE in .env}
   fernet_key:
     file: ${FERNET_KEY_FILE:?Set FERNET_KEY_FILE in .env}
 
@@ -421,6 +423,38 @@ services:
       - jwt_public_key
       - fernet_key
       - hmac_autorizaciones_key
+
+  ms-retiros:
+    <<: *django-service-base
+    build:
+      context: .
+      dockerfile: services/ms-retiros/Dockerfile
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             exec python manage.py runserver 0.0.0.0:8000 --noreload"
+    environment:
+      <<: *django-env-base
+      SERVICE_NAME: ms-retiros
+      DJANGO_SECRET_KEY: ${MS_RETIROS_SECRET_KEY:?Set MS_RETIROS_SECRET_KEY in .env}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-false}
+      DB_HOST: sqlserver
+      DB_PORT: "1433"
+      DB_NAME: db_retiros
+      DB_USER: usr_retiros
+      DB_PASSWORD: ${DB_RETIROS_PASSWORD:?Set DB_RETIROS_PASSWORD in .env}
+      DB_ENCRYPT: ${DB_ENCRYPT:-true}
+      # SQL Server en Compose local usa certificado autofirmado; en producción fijar false + DB_SERVER_CERTIFICATE.
+      DB_TRUST_SERVER_CERTIFICATE: ${DB_TRUST_SERVER_CERTIFICATE:-true}
+      DB_SERVER_CERTIFICATE: ${DB_SERVER_CERTIFICATE:-}
+      HMAC_PASES_KEY_PATH: /run/secrets/hmac_pases_key
+      MS_CUIDADORES_URL: http://ms-cuidadores:8000
+      MS_ESTUDIANTES_URL: http://ms-estudiantes:8000
+      MS_INSTITUCIONES_URL: http://ms-instituciones:8000
+      DEPENDENCIAS_TIMEOUT_SECONDS: ${MS_RETIROS_DEPENDENCIAS_TIMEOUT_SECONDS:-5.0}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+    secrets:
+      - jwt_public_key
+      - hmac_pases_key
 
   ms-auditoria-migrate:
     <<: *django-worker-base

@@ -522,7 +522,7 @@ def test_compose_redes_internas_sin_puertos_redis_auth_y_secretos(tmp_path):
     assert env_base["JWT_PUBLIC_KEY_PATH"] == "/run/secrets/jwt_public_key"
     assert "REDIS_URL" in env_base
     assert "RABBITMQ_URL" in env_base
-    for secret_name in ("jwt_public_key", "jwt_private_key", "hmac_autorizaciones_key", "fernet_key"):
+    for secret_name in ("jwt_public_key", "jwt_private_key", "hmac_autorizaciones_key", "hmac_pases_key", "fernet_key"):
         assert secret_name in raw_compose["secrets"], f"Falta secreto top-level {secret_name}"
     for anchor_name in ("x-django-service-base", "x-django-worker-base"):
         assert raw_compose[anchor_name]["networks"] == ["backend_internal"]
@@ -772,6 +772,38 @@ def test_generar_secretos_locales_genera_llaves_validas_sin_imprimir_secretos(tm
     assert res_exists.returncode != 0
 
 
+def test_generar_secretos_locales_faltantes_no_toca_las_llaves_existentes(tmp_path):
+    script = REPO_ROOT / "scripts" / "generar_secretos_locales.py"
+
+    def generar(*extra):
+        return subprocess.run(
+            [os.sys.executable, str(script), "--dir", str(tmp_path), *extra],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    assert generar().returncode == 0
+    antes = {ruta.name: ruta.read_bytes() for ruta in tmp_path.iterdir()}
+    assert len(antes) == 5
+    assert antes["hmac_pases.key"] != antes["hmac_autorizaciones.key"]
+    assert len(antes["hmac_pases.key"]) >= 32
+
+    (tmp_path / "hmac_pases.key").unlink()
+    res = generar("--faltantes")
+    assert res.returncode == 0, res.stderr
+    despues = {ruta.name: ruta.read_bytes() for ruta in tmp_path.iterdir()}
+    nueva = despues.pop("hmac_pases.key")
+    assert nueva != antes.pop("hmac_pases.key")
+    assert despues == antes
+    assert nueva.decode() not in res.stdout + res.stderr
+
+    # Media pareja JWT: generar la otra mitad dejaría dos llaves que no corresponden.
+    (tmp_path / "jwt_public.pem").unlink()
+    assert generar("--faltantes").returncode != 0
+    assert not (tmp_path / "jwt_public.pem").exists()
+
+
 def test_sql_init_readme_usa_env_base_y_variables_documentadas():
     readme = README_PATH.read_text(encoding="utf-8")
     env_map = _parse_env_file(ENV_EXAMPLE_PATH)
@@ -884,6 +916,29 @@ def test_compose_registra_ms_cuidadores():
     for nombre in ("ms-identidades", "ms-cuidadores"):
         for variable in ("DB_ENCRYPT", "DB_TRUST_SERVER_CERTIFICATE"):
             assert variable in services[nombre]["environment"], f"{nombre} no recibe {variable}"
+
+
+def test_compose_registra_ms_retiros_con_su_propia_llave_hmac():
+    services = _resolve_compose_config()["services"]
+
+    ret = services["ms-retiros"]
+    assert set(ret["networks"].keys()) == {"backend_internal"}
+    assert not ret.get("ports")
+    assert "http://localhost:8000/health" in " ".join(ret["healthcheck"]["test"])
+    assert ret["environment"]["DB_NAME"] == "db_retiros"
+    assert ret["environment"]["DB_USER"] == "usr_retiros"
+    assert ret["environment"]["HMAC_PASES_KEY_PATH"] == "/run/secrets/hmac_pases_key"
+    assert [s["source"] for s in ret["secrets"]] == ["jwt_public_key", "hmac_pases_key"]
+    for nombre in ("ms-cuidadores", "ms-estudiantes", "ms-instituciones"):
+        assert ret["environment"][f"{nombre.upper().replace('-', '_')}_URL"] == f"http://{nombre}:8000"
+    assert ret["environment"]["INTERNAL_SERVICE_TOKEN"] == services["ms-cuidadores"]["environment"]["INTERNAL_SERVICE_TOKEN"]
+
+    # Quien firma pases no firma autorizaciones, y al revés (decisión d).
+    def con(secreto):
+        return [n for n, svc in services.items() if any(s["source"] == secreto for s in svc.get("secrets", []))]
+
+    assert con("hmac_pases_key") == ["ms-retiros"]
+    assert con("hmac_autorizaciones_key") == ["ms-cuidadores"]
 
 
 def test_compose_registra_el_worker_de_ms_auth_sin_sus_secretos():
