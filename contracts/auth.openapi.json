@@ -319,7 +319,7 @@
         "operationId": "solicitarRecuperacion",
         "tags": ["auth"],
         "summary": "Pedir el correo de recuperación",
-        "description": "Público. Responde siempre 200 con el mismo mensaje, exista o no el correo. Si la cuenta existe, envía por correo un token de un solo uso que dura 900 s. El token no sale en esta respuesta ni en la URL de la API.",
+        "description": "Público. Con un cuerpo válido responde siempre 200 con el mismo mensaje, exista o no el correo. Un cuerpo que no cumple el esquema responde 400 `SOLICITUD_INVALIDA`, sin mirar si la cuenta existe. Si la cuenta existe, envía por correo un token de un solo uso que dura 900 s. El token no sale en esta respuesta ni en la URL de la API.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -341,6 +341,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/SolicitudInvalida"
           }
         }
       }
