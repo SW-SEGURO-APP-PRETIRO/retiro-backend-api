@@ -18,6 +18,7 @@ from identidades.serializers import (
     HealthSerializer,
     MembresiaSerializer,
     MiPerfilSerializer,
+    PerfilEnPlantelSerializer,
 )
 
 NO_AUTENTICADO = OpenApiResponse(DetalleErrorSerializer, "Falta el access, no es válido o fue revocado.")
@@ -180,6 +181,27 @@ class MiPerfilView(APIView):
         if perfil is None:
             raise NotFound("La cuenta no tiene un perfil registrado.")
         return Response(MiPerfilSerializer(perfil).data)
+
+
+class PerfilEnPlantelView(APIView):
+    @extend_schema(
+        operation_id="ver_perfil_en_plantel",
+        tags=["Perfil"],
+        summary="Ver un perfil y su membresía en el plantel",
+        description=(
+            "Para un administrador escolar activo; no exige `step_up`. `ms-estudiantes` la usa con el token "
+            "de quien vincula a un padre, para comprobar que el perfil es un PADRE activo del plantel. "
+            "Trae la membresía activa del plantel del token o, si no hay, la más reciente."
+        ),
+        responses={
+            200: PerfilEnPlantelSerializer,
+            401: NO_AUTENTICADO,
+            403: SIN_PERMISO,
+            404: OpenApiResponse(DetalleErrorSerializer, "No existe, o no tiene membresía en el plantel del token."),
+        },
+    )
+    def get(self, request, pk: int):
+        return Response(PerfilEnPlantelSerializer(services.perfil_en_plantel(request.user, pk)).data)
 
 
 def _responder(membresia: MembresiaInstitucion, codigo: int = status.HTTP_200_OK) -> Response:
