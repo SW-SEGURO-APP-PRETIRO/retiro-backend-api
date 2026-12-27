@@ -833,6 +833,26 @@ def test_compose_registra_ms_auth_y_ms_identidades():
     assert con_privada == ["ms-auth"]
 
 
+def test_compose_registra_ms_cuidadores():
+    services = _resolve_compose_config()["services"]
+
+    cui = services["ms-cuidadores"]
+    assert set(cui["networks"].keys()) == {"backend_internal"}
+    assert not cui.get("ports")
+    assert "http://localhost:8000/health" in " ".join(cui["healthcheck"]["test"])
+    assert cui["environment"]["DB_NAME"] == "db_cuidadores"
+    assert cui["environment"]["DB_USER"] == "usr_cuidadores"
+    assert [s["source"] for s in cui["secrets"]] == ["jwt_public_key", "fernet_key", "hmac_autorizaciones_key"]
+    assert cui["environment"]["FERNET_KEY_PATH"] == "/run/secrets/fernet_key"
+    assert cui["environment"]["HMAC_AUTORIZACIONES_KEY_PATH"] == "/run/secrets/hmac_autorizaciones_key"
+    assert cui["environment"]["MS_ESTUDIANTES_URL"] == "http://ms-estudiantes:8000"
+    assert cui["environment"]["INTERNAL_SERVICE_TOKEN"] == services["ms-auth"]["environment"]["INTERNAL_SERVICE_TOKEN"]
+
+    for nombre in ("ms-identidades", "ms-cuidadores"):
+        for variable in ("DB_ENCRYPT", "DB_TRUST_SERVER_CERTIFICATE"):
+            assert variable in services[nombre]["environment"], f"{nombre} no recibe {variable}"
+
+
 def test_compose_registra_el_worker_de_ms_auth_sin_sus_secretos():
     services = _resolve_compose_config()["services"]
     worker, auth = services["ms-auth-worker"], services["ms-auth"]
