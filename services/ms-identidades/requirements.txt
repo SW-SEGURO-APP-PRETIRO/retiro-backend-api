@@ -7,4 +7,5 @@ django-environ>=0.11
 PyJWT[crypto]>=2.8
 redis>=5.0
 pika>=1.3
+django-prometheus>=2.3
 pytest-django>=4.8

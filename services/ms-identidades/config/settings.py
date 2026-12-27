@@ -82,4 +82,7 @@ LANGUAGE_CODE = "es"
 TIME_ZONE = "America/Guayaquil"
 USE_TZ = True
 
+from shared.metricas import configurar_metricas
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+configurar_metricas(INSTALLED_APPS, MIDDLEWARE)
