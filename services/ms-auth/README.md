@@ -84,12 +84,14 @@ Cada hecho de seguridad deja dos rastros (`cuentas/auditoria.py`):
 ## Decisiones de seguridad
 
 - **Bloqueo:** 3 fallos seguidos de clave o TOTP bloquean 15 minutos. La fila se bloquea en la base, así que los intentos simultáneos cuentan todos. Con un correo inexistente no hay nada que bloquear y la respuesta es la misma.
-- **Respuesta única:** todo ingreso fallido devuelve el mismo 401, y se calcula un hash aunque la cuenta no exista.
+- **Respuesta única:** todo ingreso fallido devuelve el mismo 401, y se calcula un hash aunque la cuenta no exista. Se calcula antes de bloquear la fila, para que varios intentos a la vez no tarden más cuando la cuenta existe.
 - **Sesiones:** cada token se anota en Redis (`sesiones:<usuario_id>`) antes de entregarlo y con la cuenta bloqueada en la base. Así, un bloqueo simultáneo no deja tokens sin revocar.
 - **Reautenticación:** 3 fallos la bloquean 15 minutos, sin afectar al ingreso. El código con el que se ingresó no sirve otra vez.
 - **Bloqueo por fallos:** no cierra las sesiones abiertas; si lo hiciera, cualquiera que sepa el correo podría sacar a su dueño. Bloquear la cuenta y recuperar la clave sí las cierran.
+- **Recuperar la clave no quita el bloqueo por fallos:** si lo quitara, quien controle el correo tendría más intentos para adivinar el código TOTP. Quien se bloqueó por olvidar su clave la recupera y espera lo que falte de los 15 minutos.
 - **TOTP de un solo uso:** `totp_ultimo_paso` guarda el último paso aceptado. Quien acaba de usar un código espera al siguiente (hasta 30 s).
-- **Tickets y tokens:** solo se guarda su SHA-256.
+- **Tickets y tokens:** solo se guarda su SHA-256. Un ticket deja de servir si la clave cambia después de emitirlo.
+- **JSON mal formado:** siempre responde 4xx, también con miles de niveles anidados (`cuentas/parsers.py`).
 - **Correo:** siempre con TLS. El enlace lleva el token tras `#`, que el navegador no envía al servidor. Hay un máximo de 3 correos por cuenta cada 15 minutos.
 - **Clave temporal:** 16 caracteres de `secrets`, 72 horas. No sale en ninguna respuesta ni en los registros.
 - **Un rol por cuenta:** quien necesite dos usa dos cuentas, con correos distintos. Una cuenta con dos membresías activas no ingresa.
