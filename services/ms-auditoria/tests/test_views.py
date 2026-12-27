@@ -118,6 +118,19 @@ def test_filtro_fecha_invalida_da_400_no_500(eventos):
     assert respuesta.status_code == 400
 
 
+def test_filtro_fecha_imposible_da_400_no_500(eventos):
+    """#39: "2026-02-30" tiene el formato correcto (YYYY-MM-DD) pero el día no
+    existe; parse_date() lanzaba ValueError sin capturar y la vista daba 500."""
+    cliente = _cliente(_Usuario(id=99, rol="ADMIN_SISTEMA", institucion_id=None))
+    respuesta = cliente.get("/api/v1/auditoria/", {"fecha_desde": "2026-02-30"})
+
+    assert respuesta.status_code == 400
+
+    respuesta = cliente.get("/api/v1/auditoria/", {"fecha_hasta": "2026-02-30"})
+
+    assert respuesta.status_code == 400
+
+
 def test_filtro_por_rango_de_fechas(eventos):
     cliente = _cliente(_Usuario(id=99, rol="ADMIN_SISTEMA", institucion_id=None))
     respuesta = cliente.get("/api/v1/auditoria/", {"fecha_desde": "2000-01-01", "fecha_hasta": "2100-01-01"})
@@ -153,3 +166,29 @@ def test_detalle_con_claves_sensibles_se_sanitiza_al_guardar():
     detalle = respuesta.json()["results"][0]["detalle"]
     assert "password" not in detalle
     assert "no-debe-guardarse" not in detalle
+
+
+def test_detalle_con_secretos_anidados_tambien_se_sanitiza():
+    """#39: _sanitizar_detalle solo limpiaba el primer nivel del diccionario;
+    un secreto anidado (dentro de otro dict, o dentro de una lista) pasaba
+    igual a la bitácora."""
+    _registrar(
+        {
+            "institucion_id": 4,
+            "categoria": "OPERATIVA",
+            "tipo": "usuario.login",
+            "actor_id": 1,
+            "resultado": "EXITO",
+            "detalle": {
+                "datos": {"password": "no-debe-guardarse-anidado"},
+                "intentos": [{"access_token": "no-debe-guardarse-en-lista"}],
+            },
+        }
+    )
+
+    cliente = _cliente(_Usuario(id=1, rol="ADMIN_ESCOLAR", institucion_id=4))
+    respuesta = cliente.get("/api/v1/auditoria/")
+
+    detalle = respuesta.json()["results"][0]["detalle"]
+    assert "no-debe-guardarse-anidado" not in detalle
+    assert "no-debe-guardarse-en-lista" not in detalle

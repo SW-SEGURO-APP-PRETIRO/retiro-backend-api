@@ -55,7 +55,18 @@ CATALOGO_EVENTOS_MINIMO = frozenset(
 )
 
 _CLAVES_SENSIBLES = frozenset(
-    {"contrasena", "password", "token", "secret", "totp_secret", "fernet_key"}
+    {
+        "contrasena",
+        "password",
+        "token",
+        "secret",
+        "totp_secret",
+        "fernet_key",
+        "access_token",
+        "refresh_token",
+        "clave_temporal",
+        "codigo_totp",
+    }
 )
 
 
@@ -73,11 +84,22 @@ def ip_cliente(request) -> str | None:
     return str(remote).strip()[:45] if remote else None
 
 
+def _sanitizar_valor(valor):
+    # #39: _sanitizar_detalle solo limpiaba el primer nivel; un secreto anidado
+    # (p. ej. {"datos": {"password": "..."}}) pasaba igual. Se recorre también
+    # dentro de diccionarios y listas.
+    if isinstance(valor, dict):
+        return _sanitizar_detalle(valor)
+    if isinstance(valor, list):
+        return [_sanitizar_valor(v) for v in valor]
+    return valor
+
+
 def _sanitizar_detalle(detalle: dict | None) -> dict:
     if not detalle:
         return {}
     return {
-        clave: valor
+        clave: _sanitizar_valor(valor)
         for clave, valor in detalle.items()
         if str(clave).lower() not in _CLAVES_SENSIBLES
     }
