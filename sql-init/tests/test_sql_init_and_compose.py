@@ -831,3 +831,20 @@ def test_compose_registra_ms_auth_y_ms_identidades():
     # La llave que firma los tokens no puede llegar a ningún otro servicio.
     con_privada = [n for n, svc in services.items() if any(s["source"] == "jwt_private_key" for s in svc.get("secrets", []))]
     assert con_privada == ["ms-auth"]
+
+
+def test_compose_registra_el_worker_de_ms_auth_sin_sus_secretos():
+    services = _resolve_compose_config()["services"]
+    worker, auth = services["ms-auth-worker"], services["ms-auth"]
+    assert worker["command"] == ["python", "manage.py", "consumir_revocaciones"]
+    assert worker["restart"] == "unless-stopped"
+    assert set(worker["networks"].keys()) == {"backend_internal"} and not worker.get("ports")
+    assert set(worker["depends_on"]) == {"sql-init", "redis", "rabbitmq"}
+    # Cierra sesiones en el mismo Redis y bloquea filas en la misma base que ms-auth.
+    for variable in ("REDIS_URL", "RABBITMQ_URL", "DB_NAME", "DB_USER", "DB_PASSWORD"):
+        assert worker["environment"][variable] == auth["environment"][variable]
+    # No firma ni descifra: no recibe la llave privada, la Fernet ni el token interno.
+    assert [s["source"] for s in worker["secrets"]] == ["jwt_public_key"]
+    for variable in ("JWT_PRIVATE_KEY_PATH", "FERNET_KEY_PATH"):
+        assert worker["environment"][variable] == "/run/secrets/jwt_public_key"
+    assert worker["environment"]["INTERNAL_SERVICE_TOKEN"] != auth["environment"]["INTERNAL_SERVICE_TOKEN"]

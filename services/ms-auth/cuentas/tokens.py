@@ -1,4 +1,5 @@
 """Emisión y lectura de JWT RS256 según contracts/jwt.md. Solo `ms-auth` tiene la llave privada."""
+import logging
 import time
 import uuid
 
@@ -13,18 +14,22 @@ from cuentas.sesiones import VIDA_REFRESH_SEGUNDOS
 from shared.jwt_auth import validar_access
 from shared.jwt_plazos import ROLES_CERRADOS, VIDA_ACCESS_SEGUNDOS, VIDA_STEP_UP_SEGUNDOS
 
+logger = logging.getLogger(__name__)
 
-def emitir_sesion(usuario_id: int, contexto: Contexto) -> dict:
+
+def emitir_sesion(usuario_id: int, contexto: Contexto) -> dict | None:
+    """`None` si el plantel está suspendido: el ingreso responde igual que con una clave incorrecta."""
     sesion = str(uuid.uuid4())
-    refresh = _emitir(usuario_id, contexto, "refresh", VIDA_REFRESH_SEGUNDOS, sesion=sesion, jti=sesion)
-    return {
-        "access": _emitir(usuario_id, contexto, "access", VIDA_ACCESS_SEGUNDOS, sesion=sesion),
-        "refresh": refresh,
-        "expira_en": VIDA_ACCESS_SEGUNDOS,
-    }
+    try:
+        refresh = _emitir(usuario_id, contexto, "refresh", VIDA_REFRESH_SEGUNDOS, sesion=sesion, jti=sesion)
+        access = _emitir(usuario_id, contexto, "access", VIDA_ACCESS_SEGUNDOS, sesion=sesion)
+    except SesionInvalida:
+        return None
+    return {"access": access, "refresh": refresh, "expira_en": VIDA_ACCESS_SEGUNDOS}
 
 
 def emitir_access(usuario_id: int, contexto: Contexto, *, sesion: str, step_up: bool = False) -> dict:
+    """Lanza `SesionInvalida` si el plantel está suspendido."""
     vida = VIDA_STEP_UP_SEGUNDOS if step_up else VIDA_ACCESS_SEGUNDOS
     access = _emitir(usuario_id, contexto, "access", vida, sesion=sesion, step_up=step_up)
     return {"access": access, "expira_en": vida, "step_up": step_up}
@@ -65,5 +70,11 @@ def _emitir(
         "step_up": step_up,
     }
     # Se anota antes de entregarlo: un token que no está en la lista no se podría revocar.
-    sesiones.anotar(usuario_id, sesion, claims["jti"], claims["exp"])
+    sesiones.anotar(usuario_id, sesion, claims["jti"], claims["exp"], contexto.institucion_id)
+    # Se mira después de anotar. Si la suspensión llega antes de esta línea, se ve aquí; si llega
+    # después, el token ya está en la lista que cierra `consumir_revocaciones`.
+    if contexto.institucion_id and sesiones.plantel_suspendido(contexto.institucion_id):
+        logger.warning("Token negado: plantel=%s suspendido cuenta=%s", contexto.institucion_id, usuario_id)
+        sesiones.revocar(usuario_id, {claims["jti"]: claims["exp"]})
+        raise SesionInvalida
     return jwt.encode(claims, settings.JWT_PRIVATE_KEY, algorithm="RS256")
