@@ -20,6 +20,19 @@ class FiltroInvalido(Exception):
         self.detalle = detalle
 
 
+def _parse_fecha_o_invalido(valor_crudo: str, nombre_parametro: str):
+    # #39: parse_date no captura el ValueError de una fecha con formato correcto
+    # pero imposible (p. ej. "2026-02-30"); sin este try/except, la vista
+    # respondía 500 en vez de 400 como con cualquier otro filtro invalido.
+    try:
+        valor = parse_date(valor_crudo)
+    except ValueError:
+        valor = None
+    if valor is None:
+        raise FiltroInvalido(f"{nombre_parametro} debe tener formato YYYY-MM-DD.")
+    return valor
+
+
 @api_view(["GET"])
 @authentication_classes([])
 @permission_classes([])
@@ -72,16 +85,12 @@ class AuditoriaListView(ListAPIView):
 
         fecha_desde = parametros.get("fecha_desde")
         if fecha_desde:
-            valor = parse_date(fecha_desde)
-            if valor is None:
-                raise FiltroInvalido("fecha_desde debe tener formato YYYY-MM-DD.")
+            valor = _parse_fecha_o_invalido(fecha_desde, "fecha_desde")
             qs = qs.filter(fecha__date__gte=valor)
 
         fecha_hasta = parametros.get("fecha_hasta")
         if fecha_hasta:
-            valor = parse_date(fecha_hasta)
-            if valor is None:
-                raise FiltroInvalido("fecha_hasta debe tener formato YYYY-MM-DD.")
+            valor = _parse_fecha_o_invalido(fecha_hasta, "fecha_hasta")
             qs = qs.filter(fecha__date__lte=valor)
 
         tipo = parametros.get("tipo")
