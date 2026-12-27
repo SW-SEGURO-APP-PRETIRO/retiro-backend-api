@@ -22,7 +22,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from core.models import GLOBAL, HASH_INICIAL, EventoAuditoria
-from shared.event_bus import consumir, publicar
+from shared.event_bus import _sanitizar_detalle, consumir, publicar
 
 logger = logging.getLogger(__name__)
 
@@ -36,11 +36,18 @@ UMBRAL_FALLOS_SOSPECHOSOS = 3
 VENTANA_SOSPECHOSA = timedelta(minutes=5)
 
 
-def _calcular_hash(institucion_id, secuencia, fecha, actor_id, tipo, detalle_json, hash_anterior) -> str:
+def _calcular_hash(
+    institucion_id, secuencia, fecha, actor_id, categoria, tipo, resultado, ip_origen, detalle_json, hash_anterior
+) -> str:
     # Se usa (institucion_id, secuencia) en vez del id autogenerado: así el hash se
     # calcula ANTES de guardar, y el modelo nunca necesita un update() posterior
     # (el manager de EventoAuditoria bloquea update()/bulk_update() a propósito).
-    base = f"{institucion_id}{secuencia}{fecha.isoformat()}{actor_id}{tipo}{detalle_json}{hash_anterior}"
+    # Preimagen según BE-4.1: institucion_id, secuencia, fecha, actor, categoría,
+    # tipo, resultado, IP, detalle y hash_anterior (en ese orden).
+    base = (
+        f"{institucion_id}{secuencia}{fecha.isoformat()}{actor_id}{categoria}{tipo}"
+        f"{resultado}{ip_origen}{detalle_json}{hash_anterior}"
+    )
     return hashlib.sha256(base.encode("utf-8")).hexdigest()
 
 
@@ -84,8 +91,18 @@ def _alertar_si_es_sospechoso(institucion_id, actor_id, fecha) -> None:
 
 def _registrar(mensaje: dict) -> None:
     institucion_id = mensaje.get("institucion_id", GLOBAL)
+    event_id = mensaje.get("event_id")
 
     with transaction.atomic():
+        # BE-4.7: un reintento/reentrega de RabbitMQ no debe auditar el mismo hecho
+        # dos veces (ni disparar una alerta de actividad sospechosa falsa por un
+        # EXITO/FALLO duplicado). Sin event_id (mensaje antiguo o publicado sin el
+        # helper versionado) no hay forma de saber que es repetido, así que se
+        # registra igual.
+        if event_id and EventoAuditoria.objects.filter(event_id=event_id).exists():
+            logger.info("Evento %s ya auditado antes; se descarta el duplicado.", event_id)
+            return
+
         # select_for_update bloquea la fila del último evento de esta institución,
         # así dos mensajes simultáneos no pueden bifurcar la cadena (ver RS-20).
         ultimo = (
@@ -98,27 +115,42 @@ def _registrar(mensaje: dict) -> None:
         hash_anterior = ultimo.hash_propio if ultimo else HASH_INICIAL
 
         fecha = timezone.now()
-        detalle_json = json.dumps(mensaje.get("detalle", {}))
+        # Defensa en profundidad (BE-4.2): aunque el publicador ya debería sanitizar
+        # (ver shared/event_bus.publicar_evento_auditoria), ms-auditoria nunca debe
+        # persistir una clave sensible, venga de donde venga el mensaje.
+        detalle_json = json.dumps(_sanitizar_detalle(mensaje.get("detalle", {})))
         actor_id = mensaje.get("actor_id")
         tipo = mensaje["tipo"]
+        categoria = mensaje.get("categoria", EventoAuditoria.Categoria.OPERATIVA)
         resultado = mensaje.get("resultado", EventoAuditoria.Resultado.EXITO)
+        ip_origen = mensaje.get("ip_origen")
 
         hash_propio = _calcular_hash(
-            institucion_id, siguiente_secuencia, fecha, actor_id, tipo, detalle_json, hash_anterior
+            institucion_id,
+            siguiente_secuencia,
+            fecha,
+            actor_id,
+            categoria,
+            tipo,
+            resultado,
+            ip_origen,
+            detalle_json,
+            hash_anterior,
         )
 
         EventoAuditoria.objects.create(
             institucion_id=institucion_id,
             secuencia=siguiente_secuencia,
-            categoria=mensaje.get("categoria", EventoAuditoria.Categoria.OPERATIVA),
+            categoria=categoria,
             tipo=tipo,
             actor_id=actor_id,
-            ip_origen=mensaje.get("ip_origen"),
+            ip_origen=ip_origen,
             resultado=resultado,
             detalle=detalle_json,
             fecha=fecha,
             hash_anterior=hash_anterior,
             hash_propio=hash_propio,
+            event_id=event_id,
         )
 
     # Fuera de la transacción: HU-36, no debe hacer fallar el registro del evento

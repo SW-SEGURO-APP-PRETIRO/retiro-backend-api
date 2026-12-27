@@ -1200,3 +1200,75 @@ def test_api_rechaza_con_400_ruc_y_cedula_con_digitos_no_ascii():
     assert "ruc" in resp_patch.json()
 
 
+def test_interno_nombre_exige_token_valido_y_falla_cerrado_sin_configurar(settings):
+    inst = Institucion.objects.create(
+        nombre="Unidad Educativa Montebello",
+        ruc="1790012345001",
+        direccion="Av. Montebello 100",
+        telefono="022123456",
+        correo="info@montebello.edu.ec",
+        responsable="María López",
+        estado=Institucion.Estado.ACTIVA,
+    )
+    url = f"/api/v1/instituciones/internos/{inst.pk}/nombre/"
+
+    # 1. Sin INTERNAL_SERVICE_TOKEN configurado: no entra nadie (sin cabecera, vacía o con valor).
+    settings.INTERNAL_SERVICE_TOKEN = ""
+    client = APIClient()
+    assert client.get(url).status_code == 401
+    assert client.get(url, HTTP_X_INTERNAL_SERVICE_TOKEN="").status_code == 401
+    assert client.get(url, HTTP_X_INTERNAL_SERVICE_TOKEN="cualquier-token").status_code == 401
+
+    # 2. Con INTERNAL_SERVICE_TOKEN configurado: rechaza sin token, con token incorrecto y con JWT de usuario.
+    token_valido = "token-interno-ms-auth-instituciones-0123456789"
+    settings.INTERNAL_SERVICE_TOKEN = token_valido
+    assert client.get(url).status_code == 401
+    assert client.get(url, HTTP_X_INTERNAL_SERVICE_TOKEN="token-incorrecto").status_code == 401
+    assert client.get(url, HTTP_X_INTERNAL_SERVICE_TOKEN="").status_code == 401
+
+    _auth(client, sub="1", rol="ADMIN_SISTEMA", step_up=True)
+    assert client.get(url).status_code == 401
+
+
+@pytest.mark.parametrize(
+    "estado",
+    [
+        Institucion.Estado.PENDIENTE,
+        Institucion.Estado.ACTIVA,
+        Institucion.Estado.SUSPENDIDA,
+        Institucion.Estado.RECHAZADA,
+    ],
+)
+def test_interno_nombre_responde_solo_nombre_en_cualquier_estado(settings, estado):
+    token_valido = "token-interno-ms-auth-instituciones-0123456789"
+    settings.INTERNAL_SERVICE_TOKEN = token_valido
+
+    inst = Institucion.objects.create(
+        nombre="Unidad Educativa Montebello",
+        ruc="1790012345001",
+        direccion="Av. Montebello 100",
+        telefono="022123456",
+        correo="info@montebello.edu.ec",
+        responsable="María López",
+        estado=estado,
+    )
+    client = APIClient()
+    resp = client.get(
+        f"/api/v1/instituciones/internos/{inst.pk}/nombre/",
+        HTTP_X_INTERNAL_SERVICE_TOKEN=token_valido,
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {"nombre": "Unidad Educativa Montebello"}
+
+
+def test_interno_nombre_devuelve_404_si_institucion_no_existe(settings):
+    token_valido = "token-interno-ms-auth-instituciones-0123456789"
+    settings.INTERNAL_SERVICE_TOKEN = token_valido
+
+    client = APIClient()
+    resp = client.get(
+        "/api/v1/instituciones/internos/999999/nombre/",
+        HTTP_X_INTERNAL_SERVICE_TOKEN=token_valido,
+    )
+    assert resp.status_code == 404
+    assert "detalle" in resp.json()

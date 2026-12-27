@@ -1,0 +1,141 @@
+"""Contrato de eventos de RabbitMQ (BE-4.4): event_id/version en todo evento
+publicado, reintentos con dead-letter queue al fallar el consumidor, y el catálogo
+mínimo de tipos de evento. Todo con un canal/conexión falsos: estas pruebas no
+necesitan RabbitMQ real."""
+import json
+
+import pytest
+
+from shared.event_bus import (
+    CATALOGO_EVENTOS_MINIMO,
+    COLA_ALERTAS,
+    COLA_AUDITORIA,
+    COLA_NOTIFICACIONES,
+    COLA_REVOCACIONES_AUTH,
+    COLA_REVOCACIONES_RETIROS,
+    consumir,
+    publicar,
+)
+
+
+class _CanalFalso:
+    def __init__(self):
+        self.colas_declaradas = []
+        self.publicados = []  # (routing_key, body_dict)
+
+    def queue_declare(self, queue, durable=True):
+        self.colas_declaradas.append(queue)
+
+    def basic_publish(self, exchange, routing_key, body, properties=None):
+        self.publicados.append((routing_key, json.loads(body)))
+
+    def basic_qos(self, prefetch_count):
+        pass
+
+    def basic_consume(self, queue, on_message_callback):
+        self._callback = on_message_callback
+
+    def start_consuming(self):
+        pass
+
+    def basic_ack(self, delivery_tag):
+        pass
+
+
+class _ConexionFalsa:
+    def __init__(self, canal):
+        self._canal = canal
+
+    def channel(self):
+        return self._canal
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def canal_falso(monkeypatch):
+    import shared.event_bus as event_bus
+
+    canal = _CanalFalso()
+    monkeypatch.setattr(event_bus, "_conexion", lambda: _ConexionFalsa(canal))
+    return canal
+
+
+def test_publicar_agrega_event_id_y_version_si_el_dict_no_los_trae(canal_falso):
+    evento_devuelto = publicar(COLA_AUDITORIA, {"tipo": "retiro.confirmado"})
+
+    assert "event_id" in evento_devuelto
+    assert evento_devuelto["version"] == "1.0"
+    _, publicado = canal_falso.publicados[0]
+    assert publicado["event_id"] == evento_devuelto["event_id"]
+
+
+def test_publicar_respeta_el_event_id_si_el_llamador_ya_lo_puso(canal_falso):
+    evento_devuelto = publicar(COLA_AUDITORIA, {"event_id": "mio-123", "tipo": "x"})
+
+    assert evento_devuelto["event_id"] == "mio-123"
+    _, publicado = canal_falso.publicados[0]
+    assert publicado["event_id"] == "mio-123"
+
+
+def test_colas_del_contrato_tienen_los_nombres_acordados():
+    assert COLA_AUDITORIA == "audit.events"
+    assert COLA_NOTIFICACIONES == "notificaciones.eventos"
+    assert COLA_ALERTAS == "alertas.actividad_sospechosa"
+    assert COLA_REVOCACIONES_RETIROS == "retiros.revocaciones"
+    assert COLA_REVOCACIONES_AUTH == "auth.revocaciones"
+
+
+def test_catalogo_minimo_incluye_los_tipos_acordados():
+    esperados = {
+        "auth.login",
+        "auth.bloqueo",
+        "auth.totp_invalido",
+        "auth.recuperacion",
+        "institucion.estado",
+        "autorizacion.revocada",
+        "cuenta.bloqueada",
+        "membresia.desactivada",
+        "retiro.confirmado",
+        "pase.emitido",
+        "qr.firma_invalida",
+    }
+    assert esperados <= CATALOGO_EVENTOS_MINIMO
+
+
+def test_consumir_reintenta_y_luego_manda_a_la_dlq_si_siempre_falla(canal_falso):
+    def _callback_que_siempre_falla(evento):
+        raise ValueError("boom")
+
+    consumir("cola.de.prueba", _callback_que_siempre_falla, max_reintentos=2)
+
+    evento_inicial = {"event_id": "abc", "tipo": "x"}
+    body = json.dumps(evento_inicial).encode()
+
+    # Simula las entregas sucesivas del mismo mensaje (RabbitMQ redelivera lo que
+    # se republica en la misma cola).
+    for _ in range(3):
+        canal_falso._callback(canal_falso, _Metodo(), None, body)
+        if canal_falso.publicados:
+            routing_key, cuerpo = canal_falso.publicados[-1]
+            body = json.dumps(cuerpo).encode()
+
+    rutas = [r for r, _ in canal_falso.publicados]
+    assert rutas[-1] == "cola.de.prueba.dlq"
+    assert canal_falso.publicados[-1][1]["_reintentos"] == 3
+    assert "cola.de.prueba.dlq" in canal_falso.colas_declaradas
+
+
+def test_consumir_no_reintenta_si_el_callback_no_falla(canal_falso):
+    recibidos = []
+    consumir("cola.ok", recibidos.append)
+
+    canal_falso._callback(canal_falso, _Metodo(), None, json.dumps({"tipo": "x"}).encode())
+
+    assert len(recibidos) == 1
+    assert canal_falso.publicados == []  # nunca reintentó ni mandó a la DLQ
+
+
+class _Metodo:
+    delivery_tag = 1

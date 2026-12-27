@@ -73,6 +73,12 @@ No ejecutar `docker compose up <servicio>` hasta que el servicio esté registrad
 - Resolver la transición del monolito (sesiones Django) a microservicios (JWT) antes de conectar clientes a autenticación. El WSS autentica el JWT en el primer mensaje JSON, sin token en la URL, y cierra con `4001` si no valida en 5 segundos (`contracts/jwt.md`). Si la URL trae `token`, ese valor no se usa y el socket cierra con `4001`.
 - La integración no está completa hasta que el flujo real pase por el Gateway y las pruebas de contrato/integración cubran productores, consumidores y cliente afectado.
 
+### Revisión automática (CI)
+
+`.github/workflows/ci.yml` corre en cada PR y prueba solo los servicios que cambian. Un cambio en `shared/` o en el propio CI los prueba todos, igual que cada fusión en `main`. Un servicio nuevo entra solo si tiene `manage.py`, y falla si no trae `tests/settings.py` y al menos un `tests/test_*.py`. Si publica `contracts/openapi-<servicio>.yaml`, ese archivo debe ser igual al que genera el código. El job `infra` revisa `sql-init/`, el Compose y `.env.example`. El job `resultado` resume todos los demás.
+
+Las pruebas usan SQLite: no comprueban concurrencia ni migraciones en SQL Server.
+
 ### Ramas e issues backend
 
 Los servicios asignados se siguen en estos issues:

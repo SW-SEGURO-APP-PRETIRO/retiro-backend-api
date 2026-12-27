@@ -62,6 +62,33 @@ def test_cadena_se_rompe_si_se_altera_un_evento():
     assert "hash_propio no coincide" in motivo
 
 
+def test_hash_incluye_categoria_resultado_e_ip_origen():
+    """BE-4.1: la preimagen del hash es institucion_id, secuencia, fecha, actor,
+    categoria, tipo, resultado, IP, detalle y hash_anterior — alterar cualquiera de
+    los 3 campos que antes no entraban al hash (categoria, resultado, ip_origen)
+    también debe romper la cadena."""
+    _registrar(
+        {
+            "institucion_id": 1,
+            "tipo": "usuario.login",
+            "actor_id": 10,
+            "categoria": "OPERATIVA",
+            "resultado": "EXITO",
+            "ip_origen": "10.0.0.1",
+        }
+    )
+
+    with connection.cursor() as cursor:
+        cursor.execute("DROP TRIGGER trg_auditoria_no_update")
+        cursor.execute(
+            "UPDATE core_eventoauditoria SET categoria = 'TECNICA' WHERE secuencia = 1 AND institucion_id = 1"
+        )
+
+    valida, motivo = verificar_cadena(1)
+    assert not valida
+    assert "hash_propio no coincide" in motivo
+
+
 def test_trigger_rechaza_update_directo():
     _registrar({"institucion_id": 1, "tipo": "usuario.login", "actor_id": 10, "resultado": "EXITO"})
 
