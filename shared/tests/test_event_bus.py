@@ -31,7 +31,7 @@ class _CanalFalso:
         self.publicados_crudo.append((routing_key, body))
         try:
             cuerpo = json.loads(body)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             cuerpo = None
         self.publicados.append((routing_key, cuerpo))
 
@@ -175,6 +175,42 @@ def test_mensaje_que_es_una_lista_va_directo_a_la_dlq_sin_reintentos(canal_falso
     assert rutas == ["cola.de.prueba.dlq"]
     _, cuerpo_enviado = canal_falso.publicados_crudo[0]
     assert cuerpo_enviado == body_lista
+
+
+def test_json_demasiado_anidado_va_directo_a_la_dlq_sin_tumbar_el_consumidor(canal_falso):
+    """#84: json.loads agotaba la pila con RecursionError en un JSON con miles de
+    niveles anidados; no caía en (ValueError, TypeError) y tumbaba el consumidor."""
+    llamadas = []
+    consumir("cola.de.prueba", llamadas.append, max_reintentos=2)
+
+    body_anidado = b"[" * 100_000 + b"]" * 100_000
+    canal_falso._callback(canal_falso, _Metodo(), None, body_anidado)
+
+    assert llamadas == []
+    rutas = [r for r, _ in canal_falso.publicados_crudo]
+    assert rutas == ["cola.de.prueba.dlq"]
+    _, cuerpo_enviado = canal_falso.publicados_crudo[0]
+    assert cuerpo_enviado == body_anidado
+
+
+@pytest.mark.parametrize("reintentos_invalido", ["mucho", -1, 999, True, 1.5])
+def test_reintentos_invalido_va_directo_a_la_dlq_sin_reintentar(canal_falso, reintentos_invalido):
+    """#84: `_reintentos` que no fuera un entero (p. ej. un texto) tumbaba el
+    consumidor en el `+ 1`; uno negativo o ya mayor a max_reintentos dejaba el
+    mensaje reintentandose casi sin fin."""
+
+    def _callback_que_siempre_falla(evento):
+        raise ValueError("boom")
+
+    consumir("cola.de.prueba", _callback_que_siempre_falla, max_reintentos=2)
+
+    evento = {"event_id": "abc", "tipo": "x", "_reintentos": reintentos_invalido}
+    canal_falso._callback(canal_falso, _Metodo(), None, json.dumps(evento).encode())
+
+    rutas = [r for r, _ in canal_falso.publicados]
+    assert rutas == ["cola.de.prueba.dlq"]
+    # se manda tal cual llegó, sin incrementar un contador en el que no se confía.
+    assert canal_falso.publicados[0][1]["_reintentos"] == reintentos_invalido
 
 
 class _Metodo:
