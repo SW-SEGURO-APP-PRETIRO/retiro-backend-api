@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from shared.event_bus import ErrorPublicacionEvento, ip_cliente
+from instituciones.authentication import TokenServicioInterno
 from instituciones.models import Curso, Institucion, Puerta
 from instituciones.permissions import (
     EsAdminEscolar,
@@ -28,6 +29,7 @@ from instituciones.serializers import (
     InstitucionSerializer,
     MiInstitucionUpdateSerializer,
     MotivoObligatorioSerializer,
+    NombreInstitucionInternoSerializer,
     PuertaSerializer,
     RegistroInstitucionSerializer,
 )
@@ -596,3 +598,24 @@ class PuertaDetailView(APIView):
             ip_origen=ip_cliente(request),
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class NombreInstitucionInternoView(APIView):
+    """Consulta interna del nombre del plantel para validación FIA_SOS.1 desde ms-auth."""
+
+    authentication_classes = [TokenServicioInterno]
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        tags=["Internos"],
+        responses={
+            200: NombreInstitucionInternoSerializer,
+            401: DetalleErrorSerializer,
+            404: DetalleErrorSerializer,
+        },
+    )
+    def get(self, request, pk: int):
+        nombre = Institucion.objects.filter(pk=pk).values_list("nombre", flat=True).first()
+        if nombre is None:
+            return Response({"detalle": "La institución no existe."}, status=status.HTTP_404_NOT_FOUND)
+        return Response({"nombre": nombre})

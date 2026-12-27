@@ -19,6 +19,10 @@ class DetalleErrorSerializer(serializers.Serializer):
     detalle = serializers.CharField()
 
 
+class NombreInstitucionInternoSerializer(serializers.Serializer):
+    nombre = serializers.CharField(read_only=True)
+
+
 class AdminEscolarPostulanteSerializer(serializers.Serializer):
     correo = serializers.EmailField(max_length=254)
     cedula = serializers.CharField(max_length=10, validators=[validar_cedula_ec])

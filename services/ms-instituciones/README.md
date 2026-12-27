@@ -27,6 +27,7 @@ Contrato OpenAPI publicado en [`contracts/openapi-ms-instituciones.yaml`](../../
   - `retencion_foto_entrega_dias` (30–365) y `holgura_minutos` (15–45): **exigen `step_up=true`** (`403` si falta).
 - `GET/POST /api/v1/instituciones/cursos/` y `GET/PATCH/DELETE /api/v1/instituciones/cursos/<id>/` — lectura para miembros de institución `ACTIVA` (`403` a `ADMIN_SISTEMA` o institución no activa); escritura exclusiva de `ADMIN_ESCOLAR` dentro de su `institucion_id`. `DELETE` realiza baja lógica (`activo=false`) para evitar referencias huérfanas en `ms-estudiantes`. Todo consumidor debe consultar siempre por `(institucion_id, id)` y nunca solo por clave primaria.
 - `GET/POST /api/v1/instituciones/puertas/` y `GET/PATCH/DELETE /api/v1/instituciones/puertas/<id>/` — mismas reglas que cursos (`DELETE` desactiva lógicamente `activa=false`).
+- `GET /api/v1/instituciones/internos/<id>/nombre/` — ruta interna autenticada exclusivamente por cabecera `X-Internal-Service-Token` (`hmac.compare_digest` contra `INTERNAL_SERVICE_TOKEN`, fail-closed si está vacío). Devuelve únicamente `{"nombre": "..."}` en cualquier estado del plantel (`404` si no existe) para validación `FIA_SOS.1` desde `ms-auth`.
 
 ### Coordinación fail-closed con `ms-auth` y modularización
 
