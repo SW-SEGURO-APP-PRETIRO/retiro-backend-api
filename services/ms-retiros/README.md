@@ -1,6 +1,7 @@
 # ms-retiros
 
-Pases QR y retiros. Base propia: `db_retiros`, con cuatro tablas. Hoy solo **emite** pases (BE-3.1, #31).
+Pases QR y retiros. Base propia: `db_retiros`, con cuatro tablas. Hoy **emite** pases (BE-3.1, #31) y sabe
+**consumirlos** (BE-3.2, #32), pero todavía sin endpoint para la puerta: ese es BE-3.4 (#34).
 
 - `SesionSalida`: sesión del QR dinámico de un padre o de un fijo. No es la jornada del guardia.
 - `PaseQR`: un código. El dinámico tiene una fila por rotación; el estático, una para todo su rango.
@@ -74,9 +75,52 @@ cambio hecho por SQL. No detecta que se restaure una fila antigua completa con s
 Regla para quien escriba en estas tablas (BE-3.2 a BE-3.5): comprobar la firma, cambiar y volver a
 firmar en la misma transacción. Nunca volver a firmar una fila con la firma mala.
 
+## Consumo (`retiros/consumo.py`)
+
+`consumir(guardia, codigo, puerta_id=…, puerta_asignada_id=…, deps=…)` acepta el código y lo gasta en la misma
+transacción, o lanza el motivo del rechazo. No registra el `Retiro` (BE-3.5).
+
+| Pase | Al consumirlo | Cuándo vuelve a servir |
+|---|---|---|
+| Dinámico | Queda `USADO` y se cierra su sesión | Nunca |
+| Estático | Se anota `ultimo_dia_consumido`; sigue `VIGENTE` | Al día siguiente del plantel, dentro del rango |
+
+Se comprueba en este orden: puerta, formato, plantel, firma, consumo, vencimiento y autorización en
+`ms-cuidadores`. Con la fila bloqueada se repiten la firma, el consumo y el vencimiento.
+
+| Excepción | Caso | ¿Cuenta para las alertas? |
+|---|---|---|
+| `PaseInvalido` | No existe, es de otro plantel o fue alterado. Mismo mensaje en los tres. | Sí |
+| `PaseConsumido` | Repetido: ya se usó; el estático, hoy. También si además venció. | Sí |
+| `PaseVencido` | Nadie lo usó y ya no sirve. Incluye una rotación anterior. | No |
+| `PuertaEquivocada` | La puerta de la petición no es la asignada al guardia. | No |
+| `AutorizacionNegada` | Revocada, bloqueada, fuera del rango o plantel no activo. | No |
+| `ServicioNoDisponible` | No responde Redis, `ms-cuidadores` o `ms-instituciones`. | No |
+
+Solo un consumo correcto gasta el código. Ningún rechazo bloquea al guardia.
+
+**Límite diario del estático:** la hora local de `expira_en`, que está firmada. Si el colegio cambia después la
+hora de salida, los pases ya emitidos no cambian. No admite salidas cuya holgura pase de la medianoche.
+
+### Qué hace la base y qué hace Redis (`retiros/antirrepeticion.py`)
+
+La base decide: si Redis pierde los datos, un pase usado sigue usado. Redis guarda además una marca por consumo.
+Si la fila dice «sin usar» y la marca existe, alguien repuso una fila antigua con su firma, y se rechaza. Esa
+protección sí se pierde si Redis se vacía. Sin Redis no se consume nada.
+
+### Alertas y bitácora (`retiros/avisos.py`)
+
+- **3** inválidos o repetidos en 10 minutos en la misma puerta: alerta para `ADMIN_ESCOLAR`. **5**: también para
+  `ADMIN_SISTEMA`. Un pase alterado en la base avisa a ambos desde el primero (FDP_SDI.2).
+- Van a la cola `alertas.actividad_sospechosa`, con el formato que ya lee `ms-notificaciones` más `puerta_id` y
+  `destinos`. **Límite:** `consumir_alertas` todavía ignora `destinos` y envía todas a los dos roles.
+- Todo rechazo va a `audit.events`: `qr.rechazado`, o `qr.firma_invalida` si fue alterado. Va sin `actor_id`, con
+  el guardia en el detalle: si no, `ms-auditoria` alertaría contra él al tercer fallo.
+- Si RabbitMQ no responde, el rechazo se mantiene y el aviso se pierde; queda en el log.
+
 ## Otros servicios (`retiros/puertos.py`)
 
-Se consultan en cada emisión y fallan cerrados.
+Se consultan en cada emisión y en cada consumo, y fallan cerrados.
 
 | Servicio | Qué se pregunta | Con qué |
 |---|---|---|
@@ -98,11 +142,10 @@ Al rotar se vuelve a consultar a `ms-cuidadores` y a `ms-estudiantes`: una revoc
 
 ## Para los siguientes issues
 
-- **#32:** buscar por `hash_token`, comprobar la firma y consumir. En el estático se anota
-  `ultimo_dia_consumido`; no pasa a `USADO`. Un código reemplazado queda `EXPIRADO`; al consumir uno
-  dinámico hay que cerrar también su sesión.
-- **#32 y #34:** `PaseQR.expira_en` del estático es el fin del último día. Quien valida debe comprobar además
-  el inicio del rango y el límite de ese día (`Horario.vence(dia)`).
+- **#34:** antes de llamar a `consumir`, comprobar rol y jornada, y pedir a `ms-identidades` la puerta asignada.
+  Reunir también antes las fotos y los datos: si algo falla después, el código ya está gastado.
+- **#34:** el rechazo por llegar antes de la hora va en `_exigir_disponible`, después del consumo y sin contar
+  para las alertas.
 - **#33:** `ANULADO` queda libre para las revocaciones. `autorizacion_ids` ya es una lista; hoy admite una.
 
 ## Configuración
@@ -119,8 +162,8 @@ Después agrega `HMAC_PASES_KEY_FILE=./shared/keys/hmac_pases.key` a tu `.env`; 
 
 ## Logs
 
-Sesión abierta, código rotado y estático emitido o mostrado (INFO); emisión negada con su motivo
-(WARNING); dependencia caída o firma inválida (ERROR). Llevan identificadores, nunca el código, su hash,
+Sesión abierta, código rotado o consumido y estático emitido o mostrado (INFO); emisión negada o código
+rechazado con su motivo, y alertas de la puerta (WARNING); dependencia caída o firma inválida (ERROR). Llevan identificadores, nunca el código, su hash,
 el JWT ni nombres.
 
 ## Pruebas
@@ -134,9 +177,17 @@ pytest
 
 - `tests/test_criterios_be31.py`: los criterios de #31.
 - `tests/test_seguridad.py`: identidad, autorización, dependencias caídas y firma.
+- `tests/test_criterios_be32.py`: los criterios de #32 y los ataques al consumo.
 - `tests/test_configuracion.py`: arranque y contrato al día.
+- `tests/test_concurrencia.py`: escaneos simultáneos. Con SQLite se omiten, porque ahí no demuestran nada.
 
-SQLite no demuestra la concurrencia: el turno por autorización (`sp_getapplock`) necesita SQL Server.
+Para correr la concurrencia hacen falta un SQL Server y un Redis propios y vacíos, nunca los de Compose:
+la prueba borra ese Redis. El turno por autorización (`sp_getapplock`) sigue sin prueba con peticiones simultáneas.
+
+```bash
+PRUEBAS_SQLSERVER_HOST=... PRUEBAS_SQLSERVER_PASSWORD=... PRUEBAS_REDIS_URL=redis://...:6379/0 \
+  pytest --ds=tests.settings_sqlserver tests/test_concurrencia.py tests/test_criterios_be32.py
+```
 
 Para regenerar el contrato después de cambiar un endpoint:
 
