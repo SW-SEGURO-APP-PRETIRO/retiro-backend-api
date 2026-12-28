@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
+
 from shared.django_settings import cargar_secreto_env, construir_configuracion_base
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -41,3 +43,11 @@ MS_INSTITUCIONES_TIMEOUT_SECONDS = env.float("MS_INSTITUCIONES_TIMEOUT_SECONDS",
 
 MS_IDENTIDADES_URL = env("MS_IDENTIDADES_URL", default="").strip().rstrip("/")
 MS_IDENTIDADES_TIMEOUT_SECONDS = env.float("MS_IDENTIDADES_TIMEOUT_SECONDS", default=5.0)
+
+MS_CUIDADORES_URL = env("MS_CUIDADORES_URL", default="").strip().rstrip("/")
+MS_CUIDADORES_TIMEOUT_SECONDS = env.float("MS_CUIDADORES_TIMEOUT_SECONDS", default=10.0)
+
+# Token compartido para rutas `/internos/` (usado al registrar al padre titular en ms-cuidadores).
+INTERNAL_SERVICE_TOKEN = env("INTERNAL_SERVICE_TOKEN", default="").strip()
+if INTERNAL_SERVICE_TOKEN and len(INTERNAL_SERVICE_TOKEN) < 32:
+    raise ImproperlyConfigured("INTERNAL_SERVICE_TOKEN debe tener al menos 32 caracteres.")

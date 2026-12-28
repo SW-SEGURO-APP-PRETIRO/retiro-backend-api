@@ -8,6 +8,11 @@ import pytest
 from django.conf import settings
 from PIL import Image
 
+from estudiantes.cuidadores_client import (
+    CuidadoresServicioError,
+    TitularConflictoError,
+    set_cuidadores_client,
+)
 from estudiantes.identidades_client import set_identidades_client
 from estudiantes.instituciones_client import set_instituciones_client
 from estudiantes.permissions import limpiar_cache_institucion_activa
@@ -91,6 +96,41 @@ class InMemoryIdentidadesClient:
         return padre_perfil_id in self.padres_por_institucion.get(institucion_id, set())
 
 
+class InMemoryCuidadoresClient:
+    """Cliente en memoria de ms-cuidadores para pruebas aisladas."""
+
+    def __init__(self) -> None:
+        self.llamadas: list[dict[str, int]] = []
+        self.error: Exception | None = None
+        self.bloqueados: set[tuple[int, int, int]] = set()
+
+    def autorizar_titular(
+        self,
+        *,
+        institucion_id: int,
+        estudiante_id: int,
+        perfil_id: int,
+    ) -> dict:
+        self.llamadas.append(
+            {
+                "institucion_id": institucion_id,
+                "estudiante_id": estudiante_id,
+                "perfil_id": perfil_id,
+            }
+        )
+        if self.error is not None:
+            raise self.error
+        if (institucion_id, estudiante_id, perfil_id) in self.bloqueados:
+            raise TitularConflictoError("El padre está bloqueado para ese estudiante.")
+        return {
+            "institucion_id": institucion_id,
+            "estudiante_id": estudiante_id,
+            "perfil_id": perfil_id,
+            "es_titular": True,
+            "estado": "APROBADA",
+        }
+
+
 @pytest.fixture(autouse=True)
 def fake_redis(monkeypatch):
     instancia = FakeRedis()
@@ -127,6 +167,14 @@ def fake_identidades_client():
     set_identidades_client(cliente)
     yield cliente
     set_identidades_client(None)
+
+
+@pytest.fixture(autouse=True)
+def fake_cuidadores_client():
+    cliente = InMemoryCuidadoresClient()
+    set_cuidadores_client(cliente)
+    yield cliente
+    set_cuidadores_client(None)
 
 
 @pytest.fixture(autouse=True)
