@@ -40,7 +40,7 @@ Cada login:
   | `jwt_private_key` | `JWT_PRIVATE_KEY_PATH` | `/run/secrets/jwt_private_key` | Solo `ms-auth` |
   | `fernet_key` | `FERNET_KEY_PATH` | `/run/secrets/fernet_key` | `ms-auth` (secreto TOTP) y servicios que cifran documentos/evidencias (`ms-identidades` para la foto del padre, `ms-estudiantes`, `ms-cuidadores`, y `ms-retiros` cuando guarde evidencias en BE-3.5) |
   | `hmac_autorizaciones_key` | `HMAC_AUTORIZACIONES_KEY_PATH` | `/run/secrets/hmac_autorizaciones_key` | Solo `ms-cuidadores` y su worker `ms-cuidadores-retencion`, que comprueba y actualiza la firma de los temporales que vence. El worker no recibe `fernet_key`: no descifra fotos |
-  | `hmac_pases_key` | `HMAC_PASES_KEY_PATH` | `/run/secrets/hmac_pases_key` | Solo `ms-retiros` (firma los pases QR) |
+  | `hmac_pases_key` | `HMAC_PASES_KEY_PATH` | `/run/secrets/hmac_pases_key` | Solo `ms-retiros` y `ms-retiros-worker` (firman los pases QR) |
   | `sqlserver_tls_cert` / `sqlserver_tls_key` | `SQLSERVER_TLS_CERT_FILE` / `SQLSERVER_TLS_KEY_FILE` | `/run/secrets/sqlserver_tls_*` | Solo `sqlserver` (configurados vía `sql-init/mssql.conf`) |
   | `sqlserver_ca.pem` (CA pública) | `SQLSERVER_CA_CERT_FILE` | `/usr/local/share/ca-certificates/retiro-sqlserver-ca.crt` | Todos los microservicios, workers y `ms-auditoria-migrate` (heredado por `*django-service-base` y `*django-worker-base`; instalado por `shared/docker-entrypoint.sh`) |
 
@@ -165,6 +165,8 @@ De igual manera se registran `ms-notificaciones-worker` (`python manage.py consu
 `ms-auth-worker` (`python manage.py consumir_revocaciones`) usa `services/ms-auth/Dockerfile` y `db_auth`. No recibe la llave privada, la Fernet ni el token interno: en su lugar lleva valores que no sirven, porque `settings.py` los exige para arrancar.
 
 `ms-identidades-worker` (`python manage.py enviar_avisos`) usa `services/ms-identidades/Dockerfile` y `db_identidades`. No consume colas: reenvía a `auth.revocaciones` y `retiros.revocaciones` los avisos `membresia.desactivada` que no salieron al dar la baja. Espera a que `ms-identidades` esté sano, porque sus migraciones crean la tabla de avisos. No recibe el token interno, y sí las variables `DB_ENCRYPT`, `DB_TRUST_SERVER_CERTIFICATE` y `DB_SERVER_CERTIFICATE`.
+
+`ms-retiros-worker` (`python manage.py consumir_revocaciones`) usa `services/ms-retiros/Dockerfile` y `db_retiros`. Lee `retiros.revocaciones` y anula pases. Recibe `hmac_pases_key`, porque anular un pase es comprobar su firma y volver a firmarlo; no recibe el token interno. Espera a que `ms-retiros` esté sano, porque sus migraciones crean las columnas que consulta.
 
 ## Pruebas locales de validación
 
