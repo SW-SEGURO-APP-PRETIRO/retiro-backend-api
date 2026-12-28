@@ -28,6 +28,7 @@ Contrato: [`contracts/openapi-ms-identidades.yaml`](../../contracts/openapi-ms-i
 | `POST /api/v1/identidades/padres/` | `ADMIN_ESCOLAR` + `step_up` | Alta de un padre con cuenta: `multipart/form-data` con la foto del documento. Ver [Alta de padre y guardia](#alta-de-padre-y-guardia) |
 | `POST /api/v1/identidades/guardias/` | `ADMIN_ESCOLAR` + `step_up` | Alta de un guardia con cuenta, puerta y jornada |
 | `POST /api/v1/identidades/administradores/` | `ADMIN_ESCOLAR` + `step_up` | Alta de otro administrador escolar del mismo plantel, con cuenta. No abre una postulación |
+| `POST /api/v1/identidades/cuidadores-fijos/` | `ADMIN_ESCOLAR` + `step_up` | Cuenta del cuidador fijo. La llama `ms-cuidadores` al aprobarlo, con el JWT del administrador; responde `perfil_id` |
 | `GET /api/v1/identidades/membresias/<id>/` | `ADMIN_ESCOLAR` | Ver una |
 | `POST /api/v1/identidades/membresias/<id>/desactivar/` | `ADMIN_ESCOLAR` + `step_up` | Baja. Publica `membresia.desactivada` |
 | `POST /api/v1/identidades/membresias/<id>/reactivar/` | `ADMIN_ESCOLAR` + `step_up` | Reactivación |
@@ -105,6 +106,13 @@ vale para otro administrador del plantel (`/administradores/`), sin foto ni jorn
 Límite conocido: si se repite un alta ya guardada con la misma cédula pero con **otro correo**, responde 409, pero
 `ms-auth` ya creó una cuenta `PENDIENTE` para ese correo. Nadie puede ingresar con ella: no tiene clave ni perfil.
 Evitarlo exigiría saber el correo antes de llamar a `ms-auth`, y este servicio no lo guarda.
+
+Cuenta ya **activada**: `ms-auth` solo devuelve la misma cuenta mientras está `PENDIENTE`; después responde 409
+con su `usuario_id` en `error.detalles` (#105). Para el **cuidador fijo** (`ms-cuidadores` repite el alta si no
+recibió el `perfil_id`), si esa cuenta ya tiene el perfil con la misma cédula y los mismos datos, y la membresía
+`CUIDADOR_FIJO` activa en este plantel, se responde 200 con el mismo `perfil_id` y `clave_temporal: CUENTA_ACTIVA`:
+no se envía otra clave. Si algo no coincide, sigue el 409: el correo puede ser de otra persona. Para los demás roles,
+repetir un alta con la cuenta ya activa es 409.
 
 Variables: `MS_AUTH_URL`, `MS_AUTH_TIMEOUT_SECONDS`, `FERNET_KEY` o `FERNET_KEY_PATH`, y `MINIO_*` (ver
 [`.env.example`](.env.example)). Sin ellas, estas dos rutas responden 503 y el resto del servicio funciona igual.

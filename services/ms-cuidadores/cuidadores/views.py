@@ -204,14 +204,15 @@ class AutorizacionAprobarView(APIView):
             404: NO_ENCONTRADA,
             409: OpenApiResponse(
                 DetalleErrorSerializer,
-                "Ya fue resuelta, no hay cupo, la persona está bloqueada, sus datos están en conflicto o la firma no "
-                "es válida.",
+                "Ya fue resuelta, no hay cupo, la persona está bloqueada, sus datos están en conflicto "
+                "o la firma no es válida. También si quedó aprobada, pero el correo o la cédula del fijo ya "
+                "pertenecen a otra cuenta.",
             ),
             503: OpenApiResponse(DetalleErrorSerializer, "Quedó aprobada, pero no se pudo crear la cuenta del fijo."),
         },
     )
     def post(self, request, pk: int):
-        return _responder(request, autorizaciones.aprobar(request.user, pk, cuentas=puertos.cuentas()))
+        return _responder(request, autorizaciones.aprobar(request.user, pk, cuentas=puertos.cuentas(request.auth)))
 
 
 class AutorizacionRechazarView(APIView):

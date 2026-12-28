@@ -182,7 +182,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/DetalleError'
           description: Ya fue resuelta, no hay cupo, la persona está bloqueada, sus
-            datos están en conflicto o la firma no es válida.
+            datos están en conflicto o la firma no es válida. También si quedó aprobada,
+            pero el correo o la cédula del fijo ya pertenecen a otra cuenta.
         '503':
           content:
             application/json:

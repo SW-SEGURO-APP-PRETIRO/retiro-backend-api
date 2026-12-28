@@ -20,6 +20,17 @@ logger = logging.getLogger(__name__)
 RUTA = "/api/v1/auth/internos/cuentas/"
 
 
+class CorreoConCuenta(ConflictoMembresia):
+    """El correo ya tiene una cuenta. `usuario_id` es la de `ms-auth` (#105), o `None` si no la dice.
+
+    `ms-auth` no decide si es la misma persona: quien la usa compara cédula, rol y plantel.
+    """
+
+    def __init__(self, mensaje: str, usuario_id: int | None):
+        super().__init__(mensaje)
+        self.usuario_id = usuario_id
+
+
 class Cuentas(Protocol):
     def crear(self, correo: str) -> int:
         """`usuario_id` de una cuenta `PENDIENTE`. Repetirla antes de activar devuelve la misma."""
@@ -39,7 +50,7 @@ class CuentasHttp:
 
     def crear(self, correo: str) -> int:
         estado, datos = self._pedir(
-            self._url, {"correo": correo}, conflicto="El correo ya tiene una cuenta. Use otro correo."
+            self._url, {"correo": correo}, conflicto="El correo ya tiene una cuenta. Use otro correo.", con_cuenta=True
         )
         usuario_id = datos.get("usuario_id")
         # bool es subclase de int: True no es un id.
@@ -56,7 +67,7 @@ class CuentasHttp:
             logger.error("ms-auth respondió %s al activar la cuenta %s", estado, usuario_id)
             raise ServicioNoDisponible
 
-    def _pedir(self, url: str, cuerpo: dict, *, conflicto: str) -> tuple[int, dict]:
+    def _pedir(self, url: str, cuerpo: dict, *, conflicto: str, con_cuenta: bool = False) -> tuple[int, dict]:
         cabeceras = {"X-Internal-Service-Token": self._token, "Content-Type": "application/json"}
         try:
             r = self._http.request("POST", url, headers=cabeceras, body=json.dumps(cuerpo))
@@ -66,6 +77,8 @@ class CuentasHttp:
             logger.error("ms-auth no respondió: %s", type(exc).__name__)
             raise ServicioNoDisponible from exc
         if r.status == 409:
+            if con_cuenta:
+                raise CorreoConCuenta(conflicto, _cuenta_en_conflicto(r.data))
             raise ConflictoMembresia(conflicto)
         if r.status == 400:
             # Este servicio ya validó el correo con la misma regla: no debería pasar.
@@ -80,6 +93,17 @@ class CuentasHttp:
         if not isinstance(datos, dict):
             raise ServicioNoDisponible
         return r.status, datos
+
+
+def _cuenta_en_conflicto(cuerpo: bytes) -> int | None:
+    """`error.detalles.usuario_id` del 409 de `ms-auth`. Ante cualquier otra forma, `None`: sigue el 409."""
+    try:
+        datos = json.loads(cuerpo)
+        usuario_id = datos["error"]["detalles"]["usuario_id"]
+    except (ValueError, TypeError, KeyError):
+        return None
+    # bool es subclase de int: True no es un id.
+    return usuario_id if type(usuario_id) is int and usuario_id > 0 else None
 
 
 class CuentasSinConfigurar:

@@ -1,4 +1,7 @@
-"""Alta de padre, guardia y administrador adicional por el administrador escolar (BE-1.8 y BE-1.9)."""
+"""Alta de padre, guardia, administrador adicional y cuidador fijo por el administrador escolar.
+
+BE-1.8, BE-1.9 y, para el cuidador fijo, BE-2.4: esa alta la pide `ms-cuidadores` al aprobarlo.
+"""
 from drf_spectacular.utils import OpenApiResponse, OpenApiTypes, extend_schema, extend_schema_field
 from rest_framework import serializers, status
 from rest_framework.parsers import MultiPartParser
@@ -50,7 +53,12 @@ class AltaGuardiaSerializer(DatosPersonaSerializer):
 
 class AltaConCuentaSerializer(MembresiaSerializer):
     clave_temporal = serializers.ChoiceField(
-        choices=[ENVIADA], read_only=True, help_text="La clave sale solo por correo: nunca aparece en la respuesta."
+        choices=[ENVIADA, altas.CUENTA_ACTIVA],
+        read_only=True,
+        help_text=(
+            "La clave sale solo por correo: nunca aparece en la respuesta. `CUENTA_ACTIVA`: solo en el alta del "
+            "cuidador fijo repetida cuando su cuenta ya estaba activa; no se envió otra clave."
+        ),
     )
 
     class Meta(MembresiaSerializer.Meta):
@@ -61,7 +69,9 @@ class AltaConCuentaSerializer(MembresiaSerializer):
 RESPUESTAS = {
     201: OpenApiResponse(AltaConCuentaSerializer, "Cuenta, perfil y membresía creados; la clave salió por correo."),
     200: OpenApiResponse(
-        AltaConCuentaSerializer, "La misma alta ya estaba guardada con la cuenta pendiente: se reenvió la clave."
+        AltaConCuentaSerializer,
+        "La misma alta ya estaba guardada con la cuenta pendiente: se reenvió la clave. En el cuidador fijo, también "
+        "si la cuenta ya estaba activa: entonces no se envía clave (`clave_temporal: CUENTA_ACTIVA`).",
     ),
     400: DATOS_INVALIDOS,
     401: NO_AUTENTICADO,
@@ -141,8 +151,30 @@ class AltaAdministradorView(APIView):
         return _responder(membresia, creada)
 
 
+class AltaCuidadorFijoView(APIView):
+    @extend_schema(
+        operation_id="alta_cuidador_fijo",
+        tags=["Altas"],
+        summary="Crear la cuenta de un cuidador fijo aprobado",
+        description=DESCRIPCION + (
+            "La llama `ms-cuidadores` al aprobar al fijo, con el JWT del administrador que aprueba. "
+            "Sin foto ni jornada. Devuelve `perfil_id`, que `ms-cuidadores` guarda en el cuidador."
+        ),
+        request=DatosPersonaSerializer,
+        responses=RESPUESTAS,
+    )
+    def post(self, request):
+        datos = DatosPersonaSerializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        membresia, creada = altas.alta_cuidador_fijo(
+            request.user, ip_origen=ip_cliente(request), **datos.validated_data
+        )
+        return _responder(membresia, creada)
+
+
 def _responder(membresia, creada: bool) -> Response:
+    clave = getattr(membresia, "clave_temporal", ENVIADA)
     membresia = services.con_perfiles([membresia])[0]
-    membresia.clave_temporal = ENVIADA
+    membresia.clave_temporal = clave
     codigo = status.HTTP_201_CREATED if creada else status.HTTP_200_OK
     return Response(AltaConCuentaSerializer(membresia).data, status=codigo)

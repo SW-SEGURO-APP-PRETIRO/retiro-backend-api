@@ -21,7 +21,7 @@ def cuentas(monkeypatch):
             llamadas.append(datos)
             return PERFIL_FIJO
 
-    monkeypatch.setattr(puertos, "cuentas", lambda: Cuentas())
+    monkeypatch.setattr(puertos, "cuentas", lambda token: Cuentas())
     return llamadas
 
 

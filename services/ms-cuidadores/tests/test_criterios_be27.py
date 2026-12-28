@@ -52,7 +52,7 @@ def motivo(autorizacion_id):
 
 
 def test_cupo_de_5_y_la_pendiente_no_lo_ocupa(vinculados, monkeypatch):
-    monkeypatch.setattr(puertos, "cuentas", lambda: Cuentas())
+    monkeypatch.setattr(puertos, "cuentas", lambda token: Cuentas())
     pendiente = creada(padre().post(f"{URL}fijos/", alta_fijo(1), format="multipart"))
     temporales = [creada(padre().post(f"{URL}temporales/", alta_temporal(n), format="multipart")) for n in range(2, 7)]
 
@@ -186,7 +186,7 @@ AJENOS = {"institucion_id": OTRO_PLANTEL, "rol": "ADMIN_ESCOLAR", "usuario_id": 
 
 
 def test_el_body_no_cambia_el_plantel_el_rol_ni_el_usuario(vinculados, monkeypatch):
-    monkeypatch.setattr(puertos, "cuentas", lambda: Cuentas())
+    monkeypatch.setattr(puertos, "cuentas", lambda token: Cuentas())
     fijo = creada(padre().post(f"{URL}fijos/", alta_fijo(1, **AJENOS), format="multipart"))
     temporal = creada(padre().post(f"{URL}temporales/", alta_temporal(2, **AJENOS), format="multipart"))
     bloqueo = creada(cliente().post(BLOQUEOS, {"estudiante_id": 5, "cedula": cedula(3), "motivo": "x", **AJENOS},

@@ -36,7 +36,77 @@ paths:
               schema:
                 $ref: '#/components/schemas/AltaConCuenta'
           description: 'La misma alta ya estaba guardada con la cuenta pendiente:
-            se reenvió la clave.'
+            se reenvió la clave. En el cuidador fijo, también si la cuenta ya estaba
+            activa: entonces no se envía clave (`clave_temporal: CUENTA_ACTIVA`).'
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: 'No es un administrador escolar activo del plantel, o falta
+            `step_up: true`.'
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El correo ya tiene una cuenta, la cédula ya está registrada
+            o la cuenta ya tiene un rol activo.
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta ms-auth, MinIO o la llave de cifrado. Si el alta quedó
+            guardada sin enviar la clave, repetir la misma alta la envía.
+  /api/v1/identidades/cuidadores-fijos/:
+    post:
+      operationId: alta_cuidador_fijo
+      description: 'Exige `step_up: true`. Crea la cuenta en `ms-auth`, guarda perfil
+        y membresía en el plantel del token y pide a `ms-auth` que envíe la clave
+        temporal por correo. En el primer ingreso la cuenta debe cambiarla y enrolar
+        TOTP. La llama `ms-cuidadores` al aprobar al fijo, con el JWT del administrador
+        que aprueba. Sin foto ni jornada. Devuelve `perfil_id`, que `ms-cuidadores`
+        guarda en el cuidador.'
+      summary: Crear la cuenta de un cuidador fijo aprobado
+      tags:
+      - Altas
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DatosPersona'
+        required: true
+      security:
+      - BearerJWT: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AltaConCuenta'
+          description: Cuenta, perfil y membresía creados; la clave salió por correo.
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AltaConCuenta'
+          description: 'La misma alta ya estaba guardada con la cuenta pendiente:
+            se reenvió la clave. En el cuidador fijo, también si la cuenta ya estaba
+            activa: entonces no se envía clave (`clave_temporal: CUENTA_ACTIVA`).'
         '400':
           content:
             application/json:
@@ -103,7 +173,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/AltaConCuenta'
           description: 'La misma alta ya estaba guardada con la cuenta pendiente:
-            se reenvió la clave.'
+            se reenvió la clave. En el cuidador fijo, también si la cuenta ya estaba
+            activa: entonces no se envía clave (`clave_temporal: CUENTA_ACTIVA`).'
         '400':
           content:
             application/json:
@@ -572,7 +643,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/AltaConCuenta'
           description: 'La misma alta ya estaba guardada con la cuenta pendiente:
-            se reenvió la clave.'
+            se reenvió la clave. En el cuidador fijo, también si la cuenta ya estaba
+            activa: entonces no se envía clave (`clave_temporal: CUENTA_ACTIVA`).'
         '400':
           content:
             application/json:
@@ -728,9 +800,10 @@ components:
           - $ref: '#/components/schemas/ClaveTemporalEnum'
           readOnly: true
           description: |-
-            La clave sale solo por correo: nunca aparece en la respuesta.
+            La clave sale solo por correo: nunca aparece en la respuesta. `CUENTA_ACTIVA`: solo en el alta del cuidador fijo repetida cuando su cuenta ya estaba activa; no se envió otra clave.
 
             * `ENVIADA` - ENVIADA
+            * `CUENTA_ACTIVA` - CUENTA_ACTIVA
       required:
       - apellidos
       - asignada_en
@@ -874,8 +947,11 @@ components:
     ClaveTemporalEnum:
       enum:
       - ENVIADA
+      - CUENTA_ACTIVA
       type: string
-      description: '* `ENVIADA` - ENVIADA'
+      description: |-
+        * `ENVIADA` - ENVIADA
+        * `CUENTA_ACTIVA` - CUENTA_ACTIVA
     Contexto:
       type: object
       properties:
