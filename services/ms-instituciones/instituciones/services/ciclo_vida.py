@@ -456,6 +456,17 @@ def reactivar_institucion(
     return bloqueada
 
 
+CAMPOS_STEP_UP = frozenset(
+    {
+        "retencion_foto_entrega_dias",
+        "holgura_minutos",
+        "hora_apertura_qr",
+        "duracion_anticipada_minutos",
+        "margen_previo_minutos",
+    }
+)
+
+
 def actualizar_mi_institucion(
     institucion: Institucion,
     datos: dict,
@@ -463,7 +474,7 @@ def actualizar_mi_institucion(
     actor_id: int | None,
     ip_origen: str | None = None,
 ) -> Institucion:
-    requiere_step_up = bool({"retencion_foto_entrega_dias", "holgura_minutos"}.intersection(datos.keys()))
+    requiere_step_up = bool(CAMPOS_STEP_UP.intersection(datos.keys()))
     try:
         with transaction.atomic():
             for campo, valor in datos.items():

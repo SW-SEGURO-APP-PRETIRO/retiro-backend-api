@@ -36,7 +36,7 @@ Envía una clave temporal al correo y no la muestra en pantalla. Si falla a medi
 
 ## Qué falta
 
-- **Gateway:** sus rutas no están publicadas (#47).
+- **Invalidar los pases al bloquear una cuenta:** el aviso `cuenta.bloqueada` ya se envía, pero `ms-retiros` todavía no lo lee (#33).
 
 ## Administrar cuentas (BE-1.10)
 
@@ -86,7 +86,7 @@ El código está en `cuentas/sustitucion.py`. El nuevo se indica de una sola for
 - **Plantel sin aprobar:** 409. Si no, el nuevo entraría sin que nadie apruebe el plantel.
 - **Sesiones del anterior:** las cierra `membresia.desactivada`, que publica `ms-identidades`.
 
-Cada 409 lleva la causa en `error.detalles.motivo`; la lista está en el contrato. Necesita las rutas internas de la PR #106 en `ms-identidades`.
+Cada 409 lleva la causa en `error.detalles.motivo`; la lista está en el contrato. Usa las rutas internas de `ms-identidades`.
 
 ## Aviso `cuenta.bloqueada`
 

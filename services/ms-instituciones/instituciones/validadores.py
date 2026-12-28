@@ -1,10 +1,13 @@
-"""Validadores de dominio para ms-instituciones (RUC, cédula, zona horaria)."""
-import re
+"""Validadores de dominio para ms-instituciones (RUC, cédula, zona horaria, horario QR)."""
+from datetime import time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.core.exceptions import ValidationError
 
 from shared.contrasenas import validar_contrasena as validar_contrasena_postulacion  # noqa: F401
+
+HORA_APERTURA_QR_MIN = time(5, 0)
+HORA_APERTURA_QR_MAX = time(10, 0)
 
 
 def es_ruc_ec(valor: str) -> bool:
@@ -59,3 +62,16 @@ def validar_zona_horaria(valor: str) -> None:
         ZoneInfo(valor.strip())
     except (ZoneInfoNotFoundError, ValueError, KeyError) as exc:
         raise ValidationError("Zona horaria IANA inválida.", code="zona_horaria_invalida") from exc
+
+
+def validar_hora_apertura_qr(valor: time) -> None:
+    if not isinstance(valor, time) or valor.tzinfo is not None:
+        raise ValidationError(
+            "La hora de apertura del QR debe ser una hora local válida.",
+            code="hora_apertura_qr_invalida",
+        )
+    if not (HORA_APERTURA_QR_MIN <= valor <= HORA_APERTURA_QR_MAX):
+        raise ValidationError(
+            "La hora de apertura del QR debe estar entre 05:00 y 10:00.",
+            code="hora_apertura_qr_fuera_de_rango",
+        )
