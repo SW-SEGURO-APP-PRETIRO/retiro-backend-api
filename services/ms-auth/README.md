@@ -19,7 +19,7 @@ Para otros servicios, con `X-Internal-Service-Token` y sin pasar por el gateway:
 |---|---|---|
 | `postulantes/` | Datos y `password_hash` | `ms-instituciones` registra al primer administrador. Devuelve `usuario_id`. |
 | `postulantes/<institucion_id>/activar/`, `desactivar/` y `compensar/` | `institucion_id`, `usuario_id` | Aprobar, deshacer la aprobación o borrar la cuenta. |
-| `cuentas/` | `correo` | Crea una cuenta `PENDIENTE`. Devuelve `usuario_id`; 409 si el correo ya se usa. |
+| `cuentas/` | `correo` | Crea una cuenta `PENDIENTE`. Devuelve `usuario_id`. Si el correo ya se usa, 409 con `error.detalles.usuario_id`: la cuenta que lo tiene, para comprobar si es la misma alta repetida. `detalles` va vacío si es de un administrador del sistema. |
 | `cuentas/<usuario_id>/activar/` | `{}` | Envía la clave temporal y activa. Si la clave venció, envía otra. |
 
 Orden para dar de alta a un padre, guardia o cuidador fijo: `cuentas/`, guardar perfil y membresía en `ms-identidades`, y al final `activar/`. Así nadie recibe una clave de una cuenta incompleta.
@@ -36,7 +36,6 @@ Envía una clave temporal al correo y no la muestra en pantalla. Si falla a medi
 
 ## Qué falta
 
-- **Aviso de baja de membresía:** `ms-identidades` todavía no publica `membresia.desactivada` en `auth.revocaciones` (#15). Hasta entonces, quien pierde su membresía ya no renueva, pero su access vale hasta 15 minutos más.
 - **Gateway:** sus rutas no están publicadas (#47).
 
 ## Administrar cuentas (BE-1.10)
@@ -78,7 +77,7 @@ python manage.py consumir_revocaciones
 | Aviso | Lo publica | Qué cierra |
 |---|---|---|
 | `institucion.estado` con `revocar_tokens: true` | `ms-instituciones` | Los tokens de ese plantel. |
-| `membresia.desactivada` | `ms-identidades` (pendiente, #15) | Los tokens de esa cuenta en ese plantel. |
+| `membresia.desactivada` | `ms-identidades` (con reintento: `ms-identidades-worker`) | Los tokens de esa cuenta en ese plantel. |
 
 - **Volver a entrar no depende del aviso.** Antes de entregar un token, `tokens.py` mira si el plantel está en `instituciones_suspendidas` (Redis). Así, un aviso atrasado no abre ni bloquea un plantel. Si Redis no responde, 503.
 - **Ingreso simultáneo:** el token se anota primero y después se mira la suspensión. O el ingreso ve la suspensión, o el proceso ve el token.
@@ -143,3 +142,5 @@ Cada hecho de seguridad deja dos rastros (`cuentas/auditoria.py`):
 cd services/ms-auth
 python -m pytest
 ```
+
+Toda respuesta pública de cualquier prueba se compara con `contracts/auth.openapi.json` (`tests/contrato.py`): si una ruta responde algo que el contrato no dice, la prueba falla. Este contrato se escribe a mano y no se genera con `manage.py spectacular`; si cambias una ruta, un campo o un código de respuesta, actualízalo en el mismo cambio.

@@ -45,6 +45,10 @@ IF NULLIF(N'$(DB_AUDITORIA_PASSWORD)', N'') IS NULL
    OR N'$(DB_AUDITORIA_PASSWORD)' = N'$' + N'(DB_AUDITORIA_PASSWORD)'
     SET @missing = @missing + N' DB_AUDITORIA_PASSWORD';
 
+IF NULLIF(N'$(DB_AUDITORIA_MIGRATOR_PASSWORD)', N'') IS NULL
+   OR N'$(DB_AUDITORIA_MIGRATOR_PASSWORD)' = N'$' + N'(DB_AUDITORIA_MIGRATOR_PASSWORD)'
+    SET @missing = @missing + N' DB_AUDITORIA_MIGRATOR_PASSWORD';
+
 IF @missing <> N''
 BEGIN
     DECLARE @msg NVARCHAR(2048) = N'sql-init: faltan variables de entorno requeridas:' + @missing;
@@ -525,7 +529,7 @@ BEGIN
 END;
 GO
 
--- 9. ms-auditoria -> db_auditoria / usr_auditoria
+-- 9. ms-auditoria -> db_auditoria / usr_auditoria (minimos privilegios, sin db_owner) + usr_auditoria_migrator (solo migraciones, #38)
 USE [master];
 GO
 IF SUSER_ID(N'usr_auditoria') IS NULL
@@ -544,10 +548,43 @@ BEGIN
              CHECK_POLICY = ON,
              CHECK_EXPIRATION = OFF;
 END;
+IF SUSER_ID(N'usr_auditoria_migrator') IS NULL
+BEGIN
+    CREATE LOGIN [usr_auditoria_migrator]
+        WITH PASSWORD = N'$(DB_AUDITORIA_MIGRATOR_PASSWORD)',
+             DEFAULT_DATABASE = [db_auditoria],
+             CHECK_POLICY = ON,
+             CHECK_EXPIRATION = OFF;
+END
+ELSE
+BEGIN
+    ALTER LOGIN [usr_auditoria_migrator]
+        WITH PASSWORD = N'$(DB_AUDITORIA_MIGRATOR_PASSWORD)',
+             DEFAULT_DATABASE = [db_auditoria],
+             CHECK_POLICY = ON,
+             CHECK_EXPIRATION = OFF;
+END;
 GO
 
 USE [db_auditoria];
 GO
+IF DATABASE_PRINCIPAL_ID(N'usr_auditoria_migrator') IS NULL
+BEGIN
+    CREATE USER [usr_auditoria_migrator] FOR LOGIN [usr_auditoria_migrator] WITH DEFAULT_SCHEMA = [dbo];
+END
+ELSE
+BEGIN
+    ALTER USER [usr_auditoria_migrator] WITH LOGIN = [usr_auditoria_migrator], DEFAULT_SCHEMA = [dbo];
+END;
+IF NOT EXISTS (
+    SELECT 1
+    FROM sys.database_role_members AS drm
+    WHERE drm.role_principal_id = DATABASE_PRINCIPAL_ID(N'db_owner')
+      AND drm.member_principal_id = DATABASE_PRINCIPAL_ID(N'usr_auditoria_migrator')
+)
+BEGIN
+    ALTER ROLE [db_owner] ADD MEMBER [usr_auditoria_migrator];
+END;
 IF DATABASE_PRINCIPAL_ID(N'usr_auditoria') IS NULL
 BEGIN
     CREATE USER [usr_auditoria] FOR LOGIN [usr_auditoria] WITH DEFAULT_SCHEMA = [dbo];
@@ -556,14 +593,24 @@ ELSE
 BEGIN
     ALTER USER [usr_auditoria] WITH LOGIN = [usr_auditoria], DEFAULT_SCHEMA = [dbo];
 END;
-IF NOT EXISTS (
+IF EXISTS (
     SELECT 1
     FROM sys.database_role_members AS drm
     WHERE drm.role_principal_id = DATABASE_PRINCIPAL_ID(N'db_owner')
       AND drm.member_principal_id = DATABASE_PRINCIPAL_ID(N'usr_auditoria')
 )
 BEGIN
-    ALTER ROLE [db_owner] ADD MEMBER [usr_auditoria];
+    ALTER ROLE [db_owner] DROP MEMBER [usr_auditoria];
+END;
+GRANT SELECT, INSERT ON SCHEMA::[dbo] TO [usr_auditoria];
+IF OBJECT_ID(N'dbo.core_eventoauditoria', N'U') IS NOT NULL
+BEGIN
+    DENY UPDATE, DELETE, ALTER ON OBJECT::[dbo].[core_eventoauditoria] TO [usr_auditoria];
+END;
+IF OBJECT_ID(N'dbo.core_ultimoeventoconocido', N'U') IS NOT NULL
+BEGIN
+    GRANT UPDATE ON OBJECT::[dbo].[core_ultimoeventoconocido] TO [usr_auditoria];
+    DENY DELETE, ALTER ON OBJECT::[dbo].[core_ultimoeventoconocido] TO [usr_auditoria];
 END;
 IF EXISTS (
     SELECT 1
@@ -578,5 +625,5 @@ END;
 GO
 
 USE [master];
-PRINT N'sql-init: 9 bases de datos y 9 logins confinados verificados.';
+PRINT N'sql-init: 9 bases de datos y logins confinados verificados.';
 GO

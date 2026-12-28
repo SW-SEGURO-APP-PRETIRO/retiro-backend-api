@@ -1,0 +1,41 @@
+# Configuración de Prometheus para el ecosistema de 9 microservicios (BE-5.4, #48).
+# El scraping ocurre exclusivamente dentro de la red interna `backend_internal` (`/metrics` está bloqueado en Caddy).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: retiro-microservices
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["ms-auth:8000"]
+        labels:
+          service: ms-auth
+      - targets: ["ms-instituciones:8000"]
+        labels:
+          service: ms-instituciones
+      - targets: ["ms-identidades:8000"]
+        labels:
+          service: ms-identidades
+      - targets: ["ms-estudiantes:8000"]
+        labels:
+          service: ms-estudiantes
+      - targets: ["ms-cuidadores:8000"]
+        labels:
+          service: ms-cuidadores
+      - targets: ["ms-retiros:8000"]
+        labels:
+          service: ms-retiros
+      - targets: ["ms-notificaciones:8000"]
+        labels:
+          service: ms-notificaciones
+      - targets: ["ms-chat:8000"]
+        labels:
+          service: ms-chat
+      - targets: ["ms-auditoria:8000"]
+        labels:
+          service: ms-auditoria

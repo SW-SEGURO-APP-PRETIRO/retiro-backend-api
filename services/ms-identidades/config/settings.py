@@ -2,6 +2,7 @@ from pathlib import Path
 
 import environ
 
+from shared.django_settings import cargar_secreto_env, construir_base_datos_mssql
 from shared.registro import LOGGING  # noqa: F401
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -30,20 +31,9 @@ MIDDLEWARE = [
 ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
 
-DATABASES = {
-    "default": {
-        "ENGINE": "mssql",
-        "NAME": env("DB_NAME"),
-        "USER": env("DB_USER"),
-        "PASSWORD": env("DB_PASSWORD"),
-        "HOST": env("DB_HOST"),
-        "PORT": env("DB_PORT", default="1433"),
-        "OPTIONS": {
-            "driver": "ODBC Driver 18 for SQL Server",
-            "extra_params": "TrustServerCertificate=yes",
-        },
-    }
-}
+# TLS estricto por defecto: Encrypt=yes y TrustServerCertificate=no (DB_ENCRYPT,
+# DB_TRUST_SERVER_CERTIFICATE y DB_SERVER_CERTIFICATE). El Compose local confía en el certificado autofirmado.
+DATABASES = {"default": construir_base_datos_mssql(env)}
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ["identidades.authentication.BearerJWTAuthentication"],
@@ -66,14 +56,31 @@ SPECTACULAR_SETTINGS = {
     },
 }
 
-with open(env("JWT_PUBLIC_KEY_PATH")) as _f:
-    JWT_PUBLIC_KEY = _f.read()
+# Llega en JWT_PUBLIC_KEY o, si está vacía, en el archivo de JWT_PUBLIC_KEY_PATH (/run/secrets/... en Compose).
+JWT_PUBLIC_KEY = cargar_secreto_env(env, inline_var="JWT_PUBLIC_KEY", path_var="JWT_PUBLIC_KEY_PATH")
 
 REDIS_URL = env("REDIS_URL")
 RABBITMQ_URL = env("RABBITMQ_URL")
 
 # Abre las rutas `/internos/`. Vacío, no entra nadie.
 INTERNAL_SERVICE_TOKEN = env("INTERNAL_SERVICE_TOKEN", default="").strip()
+
+# Alta de padre y guardia (BE-1.8). Sin estas variables el alta responde 503 y no guarda nada; el
+# resto del servicio, y el worker de avisos, arrancan igual.
+MS_AUTH_URL = env("MS_AUTH_URL", default="").strip()
+# Activar la cuenta envía el correo con la clave dentro de la misma petición a ms-auth.
+MS_AUTH_TIMEOUT_SECONDS = env.float("MS_AUTH_TIMEOUT_SECONDS", default=10.0)
+# Cifra la foto del documento del padre. Variable o archivo (/run/secrets/fernet_key en Compose).
+FERNET_KEY = (
+    cargar_secreto_env(env, inline_var="FERNET_KEY", path_var="FERNET_KEY_PATH", strip_file=True)
+    if env("FERNET_KEY", default="").strip() or env("FERNET_KEY_PATH", default="").strip()
+    else ""
+)
+MINIO_ENDPOINT_URL = env("MINIO_ENDPOINT_URL", default="").strip()
+MINIO_ACCESS_KEY = env("MINIO_ACCESS_KEY", default="")
+MINIO_SECRET_KEY = env("MINIO_SECRET_KEY", default="")
+MINIO_BUCKET_DOCUMENTOS = env("MINIO_BUCKET_DOCUMENTOS", default="documentos-identidad")
+MINIO_REGION = env("MINIO_REGION", default="us-east-1")
 
 PAGINACION_TAMANO = env.int("PAGINACION_TAMANO", default=20)
 PAGINACION_MAXIMO = env.int("PAGINACION_MAXIMO", default=100)
@@ -82,4 +89,7 @@ LANGUAGE_CODE = "es"
 TIME_ZONE = "America/Guayaquil"
 USE_TZ = True
 
+from shared.metricas import configurar_metricas
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+configurar_metricas(INSTALLED_APPS, MIDDLEWARE)

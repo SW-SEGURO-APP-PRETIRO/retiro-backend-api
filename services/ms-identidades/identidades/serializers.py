@@ -55,9 +55,33 @@ class MembresiaSerializer(JornadaSerializer):
     # `perfil` lo asigna services.con_perfiles() antes de serializar.
     nombres = serializers.CharField(source="perfil.nombres", read_only=True, default="")
     apellidos = serializers.CharField(source="perfil.apellidos", read_only=True, default="")
+    perfil_id = serializers.IntegerField(
+        source="perfil.pk",
+        read_only=True,
+        default=None,
+        allow_null=True,
+        help_text="Es el `padre_perfil_id` que pide ms-estudiantes al vincular. Null si la cuenta no tiene perfil.",
+    )
 
     class Meta(JornadaSerializer.Meta):
-        fields = ["usuario_id", "nombres", "apellidos", *JornadaSerializer.Meta.fields]
+        fields = ["usuario_id", "perfil_id", "nombres", "apellidos", *JornadaSerializer.Meta.fields]
+        read_only_fields = fields
+
+
+class MembresiaEnPlantelSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = MembresiaInstitucion
+        fields = ["id", "institucion_id", "rol", "estado"]
+        read_only_fields = fields
+
+
+class PerfilEnPlantelSerializer(serializers.ModelSerializer):
+    # Sin cédula, teléfono ni foto: quien vincula a un padre solo necesita confirmar quién es.
+    membresia = MembresiaEnPlantelSerializer(read_only=True, help_text="La del plantel del token.")
+
+    class Meta:
+        model = PerfilPersona
+        fields = ["id", "usuario_id", "nombres", "apellidos", "membresia"]
         read_only_fields = fields
 
 

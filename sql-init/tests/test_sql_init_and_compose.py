@@ -66,6 +66,7 @@ def _build_base_secret_env() -> dict[str, str]:
     }
     for idx, (_, _, var_name) in enumerate(EXPECTED_DATABASES, start=1):
         env[var_name] = f"LocalUnitSecret!{idx}Aa"
+    env["DB_AUDITORIA_MIGRATOR_PASSWORD"] = "LocalUnitSecret!10Aa"
     return env
 
 
@@ -84,12 +85,17 @@ def test_init_sql_cubre_las_9_bases_y_9_logins_confinados():
     assert not re.search(r"\bALTER\s+SERVER\s+ROLE\b", sql, re.IGNORECASE)
     assert "THROW 50001" in sql
 
-    all_users = [usr for _, usr, _ in EXPECTED_DATABASES]
+    all_users = [usr for _, usr, _ in EXPECTED_DATABASES] + ["usr_auditoria_migrator"]
 
     # Las 9 bases se crean antes de cualquier bloque USE [db_...].
     first_db_use = re.search(r"USE\s+\[db_[a-z_]+\]\s*;", sql, re.IGNORECASE)
     assert first_db_use is not None
     create_phase = sql[: first_db_use.start()]
+
+    assert "N'$' + N'(DB_AUDITORIA_MIGRATOR_PASSWORD)'" in sql
+    assert "SUSER_ID(N'usr_auditoria_migrator')" in sql
+    assert "CREATE LOGIN [usr_auditoria_migrator]" in sql
+    assert "PASSWORD = N'$(DB_AUDITORIA_MIGRATOR_PASSWORD)'" in sql
 
     for db_name, usr_name, env_var in EXPECTED_DATABASES:
         assert f"N'$' + N'({env_var})'" in sql
@@ -108,11 +114,25 @@ def test_init_sql_cubre_las_9_bases_y_9_logins_confinados():
         section = section_match.group(1)
 
         assert f"CREATE USER [{usr_name}] FOR LOGIN [{usr_name}]" in section
-        assert f"ALTER ROLE [db_owner] ADD MEMBER [{usr_name}]" in section
         assert "REVOKE CONNECT FROM [guest]" in section
 
+        if db_name == "db_auditoria":
+            # #38: usr_auditoria nunca debe ser db_owner (impide TRUNCATE y DROP TRIGGER).
+            assert "ALTER ROLE [db_owner] ADD MEMBER [usr_auditoria]" not in section
+            assert "ALTER ROLE [db_owner] DROP MEMBER [usr_auditoria]" in section
+            assert "GRANT SELECT, INSERT ON SCHEMA::[dbo] TO [usr_auditoria];" in section
+            assert "DENY UPDATE, DELETE, ALTER ON OBJECT::[dbo].[core_eventoauditoria] TO [usr_auditoria];" in section
+            assert "GRANT UPDATE ON OBJECT::[dbo].[core_ultimoeventoconocido] TO [usr_auditoria];" in section
+            assert "DENY DELETE, ALTER ON OBJECT::[dbo].[core_ultimoeventoconocido] TO [usr_auditoria];" in section
+            assert "CREATE USER [usr_auditoria_migrator] FOR LOGIN [usr_auditoria_migrator]" in section
+            assert "ALTER ROLE [db_owner] ADD MEMBER [usr_auditoria_migrator]" in section
+            allowed_in_section = {usr_name, "usr_auditoria_migrator"}
+        else:
+            assert f"ALTER ROLE [db_owner] ADD MEMBER [{usr_name}]" in section
+            allowed_in_section = {usr_name}
+
         for other_user in all_users:
-            if other_user != usr_name:
+            if other_user not in allowed_in_section:
                 assert other_user not in section, (
                     f"El usuario {other_user} no debe aparecer dentro de {db_name}"
                 )
@@ -146,7 +166,7 @@ def test_sin_contrasenas_del_documento_de_arquitectura():
 
 def test_env_example_define_todas_las_variables_y_cumple_politica_sqlserver():
     env_map = _parse_env_file(ENV_EXAMPLE_PATH)
-    expected_db_vars = [var for _, _, var in EXPECTED_DATABASES]
+    expected_db_vars = [var for _, _, var in EXPECTED_DATABASES] + ["DB_AUDITORIA_MIGRATOR_PASSWORD"]
 
     for key in BASE_ENV_KEYS | set(expected_db_vars):
         assert key in env_map, f"Falta {key} en .env.example"
@@ -178,6 +198,7 @@ def test_run_init_sh_escapa_comillas_y_no_expone_secretos_en_argv_ni_logs(tmp_pa
     assert syntax_check.returncode == 0, syntax_check.stderr
 
     capture_file = tmp_path / "captured.json"
+    all_db_vars = [v for _, _, v in EXPECTED_DATABASES] + ["DB_AUDITORIA_MIGRATOR_PASSWORD"]
     fake_sqlcmd = _write_fake_sqlcmd(
         tmp_path,
         f"""#!/usr/bin/env python3
@@ -185,7 +206,7 @@ import json, os, sys
 entry = {{
     "argv": sys.argv[1:],
     "SQLCMDPASSWORD": os.environ.get("SQLCMDPASSWORD"),
-    "vars": {{k: os.environ.get(k) for k in {json.dumps([v for _, _, v in EXPECTED_DATABASES])}}},
+    "vars": {{k: os.environ.get(k) for k in {json.dumps(all_db_vars)}}},
 }}
 log_path = {json.dumps(str(capture_file))}
 entries = json.loads(open(log_path, encoding="utf-8").read()) if os.path.exists(log_path) else []
@@ -209,6 +230,7 @@ sys.exit(0)
         "DB_NOTIFICACIONES_PASSWORD": "Notif\"Quote'7!Gg",
         "DB_CHAT_PASSWORD": "Chat\\Backslash'8!Hh",
         "DB_AUDITORIA_PASSWORD": "Audit'Trail$VAR9!Ii",
+        "DB_AUDITORIA_MIGRATOR_PASSWORD": "Audit'Migrator$10!Jj",
     }
     env.update(special_passwords)
 
@@ -240,7 +262,10 @@ sys.exit(0)
             assert call["vars"][var_name] == raw_secret.replace("'", "''")
 
 
-@pytest.mark.parametrize("missing_var", ["MSSQL_SA_PASSWORD", "DB_AUTH_PASSWORD", "DB_AUDITORIA_PASSWORD"])
+@pytest.mark.parametrize(
+    "missing_var",
+    ["MSSQL_SA_PASSWORD", "DB_AUTH_PASSWORD", "DB_AUDITORIA_PASSWORD", "DB_AUDITORIA_MIGRATOR_PASSWORD"],
+)
 def test_run_init_sh_falla_si_falta_variable(tmp_path, missing_var):
     fake_sqlcmd = _write_fake_sqlcmd(tmp_path, "#!/bin/sh\nexit 0\n")
     env = _build_base_secret_env()
@@ -458,10 +483,17 @@ def test_compose_redes_internas_sin_puertos_redis_auth_y_secretos(tmp_path):
         assert not svc.get("ports"), f"{internal_svc} no debe publicar puertos en docker-compose.yml"
 
     minio_svc = services["minio"]
+    assert minio_svc["image"].startswith("pgsty/silo:RELEASE.")
+    assert not minio_svc["image"].endswith(":latest")
     assert minio_svc["environment"]["MINIO_REGION_NAME"] == "us-east-1"
+    minio_hc = " ".join(minio_svc["healthcheck"]["test"])
+    assert "silo healthcheck" in minio_hc
+    assert "ready" in minio_hc
 
     minio_init = services["minio-init"]
+    assert minio_init["image"] == minio_svc["image"]
     assert minio_init["restart"] == "no"
+    assert minio_init["depends_on"]["minio"]["condition"] == "service_healthy"
     assert "MC_HOST_local" in minio_init["environment"]
     assert "MINIO_REGION" in minio_init["environment"]
     assert "MINIO_BUCKET_DOCUMENTOS" in minio_init["environment"]
@@ -490,7 +522,7 @@ def test_compose_redes_internas_sin_puertos_redis_auth_y_secretos(tmp_path):
     assert env_base["JWT_PUBLIC_KEY_PATH"] == "/run/secrets/jwt_public_key"
     assert "REDIS_URL" in env_base
     assert "RABBITMQ_URL" in env_base
-    for secret_name in ("jwt_public_key", "jwt_private_key", "hmac_autorizaciones_key", "fernet_key"):
+    for secret_name in ("jwt_public_key", "jwt_private_key", "hmac_autorizaciones_key", "hmac_pases_key", "fernet_key"):
         assert secret_name in raw_compose["secrets"], f"Falta secreto top-level {secret_name}"
     for anchor_name in ("x-django-service-base", "x-django-worker-base"):
         assert raw_compose[anchor_name]["networks"] == ["backend_internal"]
@@ -740,6 +772,38 @@ def test_generar_secretos_locales_genera_llaves_validas_sin_imprimir_secretos(tm
     assert res_exists.returncode != 0
 
 
+def test_generar_secretos_locales_faltantes_no_toca_las_llaves_existentes(tmp_path):
+    script = REPO_ROOT / "scripts" / "generar_secretos_locales.py"
+
+    def generar(*extra):
+        return subprocess.run(
+            [os.sys.executable, str(script), "--dir", str(tmp_path), *extra],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    assert generar().returncode == 0
+    antes = {ruta.name: ruta.read_bytes() for ruta in tmp_path.iterdir()}
+    assert len(antes) == 5
+    assert antes["hmac_pases.key"] != antes["hmac_autorizaciones.key"]
+    assert len(antes["hmac_pases.key"]) >= 32
+
+    (tmp_path / "hmac_pases.key").unlink()
+    res = generar("--faltantes")
+    assert res.returncode == 0, res.stderr
+    despues = {ruta.name: ruta.read_bytes() for ruta in tmp_path.iterdir()}
+    nueva = despues.pop("hmac_pases.key")
+    assert nueva != antes.pop("hmac_pases.key")
+    assert despues == antes
+    assert nueva.decode() not in res.stdout + res.stderr
+
+    # Media pareja JWT: generar la otra mitad dejaría dos llaves que no corresponden.
+    (tmp_path / "jwt_public.pem").unlink()
+    assert generar("--faltantes").returncode != 0
+    assert not (tmp_path / "jwt_public.pem").exists()
+
+
 def test_sql_init_readme_usa_env_base_y_variables_documentadas():
     readme = README_PATH.read_text(encoding="utf-8")
     env_map = _parse_env_file(ENV_EXAMPLE_PATH)
@@ -801,6 +865,7 @@ def test_compose_registra_ms_instituciones_y_ms_estudiantes():
     assert est["depends_on"]["sql-init"]["condition"] == "service_completed_successfully"
     assert est["depends_on"]["redis"]["condition"] == "service_healthy"
     assert est["depends_on"]["rabbitmq"]["condition"] == "service_healthy"
+    assert est["depends_on"]["minio-init"]["condition"] == "service_completed_successfully"
 
 
 def test_compose_registra_ms_auth_y_ms_identidades():
@@ -810,7 +875,19 @@ def test_compose_registra_ms_auth_y_ms_identidades():
     assert set(ids["networks"].keys()) == {"backend_internal"}
     assert ids["environment"]["DB_NAME"] == "db_identidades"
     assert ids["environment"]["DB_USER"] == "usr_identidades"
-    assert [s["source"] for s in ids["secrets"]] == ["jwt_public_key"]
+    assert [s["source"] for s in ids["secrets"]] == ["jwt_public_key", "fernet_key"]
+    assert ids["environment"]["MS_AUTH_URL"] == "http://ms-auth:8000"
+    assert ids["environment"]["FERNET_KEY_PATH"] == "/run/secrets/fernet_key"
+    assert ids["environment"]["MINIO_ENDPOINT_URL"] == "http://minio:9000"
+    # El alta de padre guarda la foto en el bucket que crea minio-init. El depends_on propio reemplaza
+    # al de la base, así que debe repetir sus tres dependencias.
+    esperadas = {
+        "minio-init": "service_completed_successfully",
+        "sql-init": "service_completed_successfully",
+        "redis": "service_healthy",
+        "rabbitmq": "service_healthy",
+    }
+    assert {nombre: dep["condition"] for nombre, dep in ids["depends_on"].items()} == esperadas
 
     auth = services["ms-auth"]
     assert set(auth["networks"].keys()) == {"backend_internal", "edge"}
@@ -833,6 +910,49 @@ def test_compose_registra_ms_auth_y_ms_identidades():
     assert con_privada == ["ms-auth"]
 
 
+def test_compose_registra_ms_cuidadores():
+    services = _resolve_compose_config()["services"]
+
+    cui = services["ms-cuidadores"]
+    assert set(cui["networks"].keys()) == {"backend_internal"}
+    assert not cui.get("ports")
+    assert "http://localhost:8000/health" in " ".join(cui["healthcheck"]["test"])
+    assert cui["environment"]["DB_NAME"] == "db_cuidadores"
+    assert cui["environment"]["DB_USER"] == "usr_cuidadores"
+    assert [s["source"] for s in cui["secrets"]] == ["jwt_public_key", "fernet_key", "hmac_autorizaciones_key"]
+    assert cui["environment"]["FERNET_KEY_PATH"] == "/run/secrets/fernet_key"
+    assert cui["environment"]["HMAC_AUTORIZACIONES_KEY_PATH"] == "/run/secrets/hmac_autorizaciones_key"
+    assert cui["environment"]["MS_ESTUDIANTES_URL"] == "http://ms-estudiantes:8000"
+    assert cui["environment"]["INTERNAL_SERVICE_TOKEN"] == services["ms-auth"]["environment"]["INTERNAL_SERVICE_TOKEN"]
+
+    for nombre in ("ms-identidades", "ms-cuidadores"):
+        for variable in ("DB_ENCRYPT", "DB_TRUST_SERVER_CERTIFICATE"):
+            assert variable in services[nombre]["environment"], f"{nombre} no recibe {variable}"
+
+
+def test_compose_registra_ms_retiros_con_su_propia_llave_hmac():
+    services = _resolve_compose_config()["services"]
+
+    ret = services["ms-retiros"]
+    assert set(ret["networks"].keys()) == {"backend_internal"}
+    assert not ret.get("ports")
+    assert "http://localhost:8000/health" in " ".join(ret["healthcheck"]["test"])
+    assert ret["environment"]["DB_NAME"] == "db_retiros"
+    assert ret["environment"]["DB_USER"] == "usr_retiros"
+    assert ret["environment"]["HMAC_PASES_KEY_PATH"] == "/run/secrets/hmac_pases_key"
+    assert [s["source"] for s in ret["secrets"]] == ["jwt_public_key", "hmac_pases_key"]
+    for nombre in ("ms-cuidadores", "ms-estudiantes", "ms-instituciones"):
+        assert ret["environment"][f"{nombre.upper().replace('-', '_')}_URL"] == f"http://{nombre}:8000"
+    assert ret["environment"]["INTERNAL_SERVICE_TOKEN"] == services["ms-cuidadores"]["environment"]["INTERNAL_SERVICE_TOKEN"]
+
+    # Quien firma pases no firma autorizaciones, y al revés (decisión d).
+    def con(secreto):
+        return [n for n, svc in services.items() if any(s["source"] == secreto for s in svc.get("secrets", []))]
+
+    assert con("hmac_pases_key") == ["ms-retiros"]
+    assert con("hmac_autorizaciones_key") == ["ms-cuidadores"]
+
+
 def test_compose_registra_el_worker_de_ms_auth_sin_sus_secretos():
     services = _resolve_compose_config()["services"]
     worker, auth = services["ms-auth-worker"], services["ms-auth"]
@@ -848,3 +968,48 @@ def test_compose_registra_el_worker_de_ms_auth_sin_sus_secretos():
     for variable in ("JWT_PRIVATE_KEY_PATH", "FERNET_KEY_PATH"):
         assert worker["environment"][variable] == "/run/secrets/jwt_public_key"
     assert worker["environment"]["INTERNAL_SERVICE_TOKEN"] != auth["environment"]["INTERNAL_SERVICE_TOKEN"]
+
+
+def test_compose_registra_el_worker_de_avisos_de_ms_identidades():
+    services = _resolve_compose_config()["services"]
+    worker, ids = services["ms-identidades-worker"], services["ms-identidades"]
+    assert worker["command"] == ["python", "manage.py", "enviar_avisos"]
+    assert worker["restart"] == "unless-stopped"
+    assert set(worker["networks"].keys()) == {"backend_internal"} and not worker.get("ports")
+    # Espera a ms-identidades: sus migraciones crean la tabla de avisos.
+    assert worker["depends_on"]["ms-identidades"]["condition"] == "service_healthy"
+    assert {"sql-init", "rabbitmq"} <= set(worker["depends_on"])
+    # Lee los avisos de la misma base y los publica en el mismo RabbitMQ.
+    for variable in ("RABBITMQ_URL", "DB_NAME", "DB_USER", "DB_PASSWORD"):
+        assert worker["environment"][variable] == ids["environment"][variable]
+    # No atiende HTTP: no recibe el token interno.
+    assert "INTERNAL_SERVICE_TOKEN" not in worker["environment"]
+    assert [s["source"] for s in worker["secrets"]] == ["jwt_public_key"]
+    # Con TLS estricto por defecto (PR #92), sin estas variables no conectaría al SQL Server local.
+    tls = ("DB_ENCRYPT", "DB_TRUST_SERVER_CERTIFICATE", "DB_SERVER_CERTIFICATE")
+    for variable in tls:
+        assert worker["environment"][variable] == services["ms-auth-worker"]["environment"][variable]
+    assert worker["environment"]["PYTHONUNBUFFERED"] == "1"
+
+
+def test_compose_auditoria_separa_migrador_y_usuario_minimos_privilegios():
+    services = _resolve_compose_config()["services"]
+    assert "DB_AUDITORIA_MIGRATOR_PASSWORD" in services["sql-init"]["environment"]
+
+    migrator = services["ms-auditoria-migrate"]
+    api = services["ms-auditoria"]
+    worker = services["ms-auditoria-worker"]
+
+    assert migrator["restart"] == "no"
+    assert migrator["command"] == ["python", "manage.py", "migrate", "--noinput"]
+    assert migrator["environment"]["DB_NAME"] == "db_auditoria"
+    assert migrator["environment"]["DB_USER"] == "usr_auditoria_migrator"
+    assert migrator["environment"]["DB_PASSWORD"] != api["environment"]["DB_PASSWORD"]
+    assert set(migrator["networks"].keys()) == {"backend_internal"} and not migrator.get("ports")
+
+    assert "migrate" not in " ".join(api["command"])
+    for svc in (api, worker):
+        assert svc["environment"]["DB_NAME"] == "db_auditoria"
+        assert svc["environment"]["DB_USER"] == "usr_auditoria"
+        assert svc["depends_on"]["ms-auditoria-migrate"]["condition"] == "service_completed_successfully"
+        assert svc["depends_on"]["sql-init"]["condition"] == "service_completed_successfully"

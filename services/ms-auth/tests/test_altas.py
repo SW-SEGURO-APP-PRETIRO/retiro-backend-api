@@ -137,6 +137,41 @@ def test_la_clave_temporal_sale_solo_por_correo(interno, ingresar, reloj):
     assert clave_enviada() != clave and ingresar(clave=clave_enviada()).status_code == 200
 
 
+# --- El 409 dice qué cuenta usa ese correo, solo a otro servicio (#27) ---
+
+
+@pytest.mark.parametrize("estado", ["ACTIVA", "BLOQUEADA"])
+def test_repetir_un_alta_ya_activada_devuelve_el_id_en_el_conflicto(estado, cuenta, interno, caplog):
+    usuario, _ = cuenta(estado=estado)
+    antes = Usuario.objects.values().get()
+    respuesta = interno("cuentas", {"correo": CORREO.upper()})
+    assert respuesta.status_code == 409
+    error = respuesta.json()["error"]
+    assert (error["codigo"], error["detalles"]) == ("CONFLICTO", {"usuario_id": usuario.pk})
+    assert Usuario.objects.values().get() == antes and mail.outbox == []
+    assert CORREO not in respuesta.content.decode().lower() and CORREO not in caplog.text.lower()
+
+
+def test_el_conflicto_no_senala_a_un_administrador_del_sistema(cuenta, interno):
+    usuario, _ = cuenta()
+    Usuario.objects.filter(pk=usuario.pk).update(es_admin_sistema=True)
+    respuesta = interno("cuentas", {"correo": CORREO})
+    assert respuesta.status_code == 409 and respuesta.json()["error"]["detalles"] == {}
+
+
+def test_sin_el_token_interno_no_se_sabe_de_quien_es_el_correo(cuenta, interno):
+    cuenta()
+    for token in (None, "otro"):
+        respuesta = interno("cuentas", {"correo": CORREO}, token=token)
+        assert respuesta.status_code == 403 and "usuario_id" not in respuesta.content.decode()
+
+
+def test_el_conflicto_de_un_postulante_no_lleva_el_id(cuenta, interno):
+    cuenta()
+    respuesta = interno("postulantes", postulante())
+    assert respuesta.status_code == 409 and respuesta.json()["error"]["detalles"] == {}
+
+
 def test_activar_no_toca_una_cuenta_en_uso_ni_una_bloqueada(cuenta, interno, ingresar):
     usuario, codigo = cuenta()
     bloqueada, _ = cuenta(email="bloqueada@example.com", estado="BLOQUEADA")

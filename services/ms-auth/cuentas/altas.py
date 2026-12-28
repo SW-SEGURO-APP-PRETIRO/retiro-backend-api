@@ -88,7 +88,9 @@ def compensar_postulante(institucion_id: int, usuario_id: int | None) -> None:
 def crear_cuenta(correo: str, *, es_admin_sistema: bool = False) -> int:
     """Cuenta `PENDIENTE`, sin enviar nada. Repetirla antes de activar devuelve la misma.
 
-    Una cuenta que ya existe no cambia de tipo: pedirla como otro tipo es un conflicto.
+    Una cuenta que ya existe no cambia de tipo: pedirla como otro tipo es un conflicto. El conflicto
+    lleva el `usuario_id` que ya usa ese correo, para que `ms-identidades` compruebe si es la misma
+    alta repetida. Nunca lleva el de un administrador del sistema.
     """
     pendiente = Usuario.objects.filter(
         correo=normalizar_correo(correo),
@@ -100,13 +102,19 @@ def crear_cuenta(correo: str, *, es_admin_sistema: bool = False) -> int:
         return pendiente.pk
     # Nadie conoce esta clave: solo ocupa la columna hasta la activación.
     clave = make_password(secrets.token_urlsafe(32))
-    usuario = _crear(
-        correo=correo,
-        password_hash=clave,
-        contrasena_temporal=True,
-        expira_temporal=timezone.now(),
-        es_admin_sistema=es_admin_sistema,
-    )
+    try:
+        usuario = _crear(
+            correo=correo,
+            password_hash=clave,
+            contrasena_temporal=True,
+            expira_temporal=timezone.now(),
+            es_admin_sistema=es_admin_sistema,
+        )
+    except Conflicto as exc:
+        existente = Usuario.objects.filter(correo=normalizar_correo(correo), es_admin_sistema=False).first()
+        if existente is None or es_admin_sistema:
+            raise
+        raise Conflicto(usuario_id=existente.pk) from exc
     anotar("cuenta.creada", usuario.pk, motivo="admin_sistema" if es_admin_sistema else "clave_temporal")
     return usuario.pk
 

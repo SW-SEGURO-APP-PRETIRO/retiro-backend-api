@@ -285,8 +285,8 @@ def test_el_evento_llega_a_audit_events(admin, monkeypatch, django_capture_on_co
     monkeypatch.setattr(event_bus, "publicar", lambda cola, evento: enviados.append((cola, evento)))
     with django_capture_on_commit_callbacks(execute=True):
         desactivar_membresia(admin, membresia.pk)
-    [(cola, evento)] = enviados
-    assert cola == "audit.events"
+    # Las dos copias de revocación están en test_avisos.py.
+    [evento] = [evento for cola, evento in enviados if cola == "audit.events"]
     assert (evento["tipo"], evento["resultado"]) == ("membresia.desactivada", "EXITO")
     assert evento["institucion_id"] == PLANTEL
     assert evento["detalle"]["membresia_id"] == membresia.pk

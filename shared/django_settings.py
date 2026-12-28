@@ -3,6 +3,8 @@ from pathlib import Path
 
 import environ
 
+from shared.metricas import configurar_metricas
+
 
 def cargar_secreto_env(
     env: environ.Env,
@@ -105,4 +107,5 @@ def construir_configuracion_base(
         "USE_TZ": True,
         "DEFAULT_AUTO_FIELD": "django.db.models.BigAutoField",
     }
+    configurar_metricas(config["INSTALLED_APPS"], config["MIDDLEWARE"])
     return env, config
