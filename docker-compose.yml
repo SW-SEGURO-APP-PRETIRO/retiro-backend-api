@@ -55,6 +55,8 @@ secrets:
     file: ${JWT_PRIVATE_KEY_FILE:?Set JWT_PRIVATE_KEY_FILE in .env}
   hmac_autorizaciones_key:
     file: ${HMAC_AUTORIZACIONES_KEY_FILE:?Set HMAC_AUTORIZACIONES_KEY_FILE in .env}
+  hmac_pases_key:
+    file: ${HMAC_PASES_KEY_FILE:?Set HMAC_PASES_KEY_FILE in .env}
   fernet_key:
     file: ${FERNET_KEY_FILE:?Set FERNET_KEY_FILE in .env}
 
@@ -297,6 +299,37 @@ services:
       minio-init:
         condition: service_completed_successfully
 
+  # Reintenta los avisos `membresia.desactivada` que no salieron al dar la baja (#84).
+  ms-identidades-worker:
+    <<: *django-worker-base
+    build:
+      context: .
+      dockerfile: services/ms-identidades/Dockerfile
+    command: ["python", "manage.py", "enviar_avisos"]
+    depends_on:
+      sql-init:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      # Sus migraciones crean la tabla de avisos.
+      ms-identidades:
+        condition: service_healthy
+    environment:
+      <<: *django-env-base
+      SERVICE_NAME: ms-identidades
+      DJANGO_SECRET_KEY: ${MS_IDENTIDADES_SECRET_KEY:?Set MS_IDENTIDADES_SECRET_KEY in .env}
+      # Sin búfer: los mensajes del bucle salen enseguida en `docker logs`.
+      PYTHONUNBUFFERED: "1"
+      DB_HOST: sqlserver
+      DB_PORT: "1433"
+      DB_NAME: db_identidades
+      DB_USER: usr_identidades
+      DB_PASSWORD: ${DB_IDENTIDADES_PASSWORD:?Set DB_IDENTIDADES_PASSWORD in .env}
+      DB_ENCRYPT: ${DB_ENCRYPT:-true}
+      # Mismos valores que ms-identidades (PR #92): el SQL Server local usa un certificado autofirmado.
+      DB_TRUST_SERVER_CERTIFICATE: ${DB_TRUST_SERVER_CERTIFICATE:-true}
+      DB_SERVER_CERTIFICATE: ${DB_SERVER_CERTIFICATE:-}
+
   ms-auth:
     <<: *django-service-base
     build:
@@ -475,15 +508,51 @@ services:
     environment:
       <<: *ms-cuidadores-env
       RETENCION_INTERVALO_SEGUNDOS: ${RETENCION_INTERVALO_SEGUNDOS:-3600}
+      # Solo lo que usa: la base, MinIO y la llave HMAC, porque comprueba y actualiza la firma de lo que vence.
+      # No descifra fotos ni llama a otros servicios: sin la llave Fernet ni el token interno. settings.py exige
+      # una ruta para Fernet al arrancar; va una que no sirve, como en ms-auth-worker.
+      FERNET_KEY_PATH: /run/secrets/jwt_public_key
+      INTERNAL_SERVICE_TOKEN: ""
     secrets:
       - jwt_public_key
-      - fernet_key
       - hmac_autorizaciones_key
     depends_on:
       ms-cuidadores:
         condition: service_healthy
       minio-init:
         condition: service_completed_successfully
+
+  ms-retiros:
+    <<: *django-service-base
+    build:
+      context: .
+      dockerfile: services/ms-retiros/Dockerfile
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             exec python manage.py runserver 0.0.0.0:8000 --noreload"
+    environment:
+      <<: *django-env-base
+      SERVICE_NAME: ms-retiros
+      DJANGO_SECRET_KEY: ${MS_RETIROS_SECRET_KEY:?Set MS_RETIROS_SECRET_KEY in .env}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-false}
+      DB_HOST: sqlserver
+      DB_PORT: "1433"
+      DB_NAME: db_retiros
+      DB_USER: usr_retiros
+      DB_PASSWORD: ${DB_RETIROS_PASSWORD:?Set DB_RETIROS_PASSWORD in .env}
+      DB_ENCRYPT: ${DB_ENCRYPT:-true}
+      # SQL Server en Compose local usa certificado autofirmado; en producción fijar false + DB_SERVER_CERTIFICATE.
+      DB_TRUST_SERVER_CERTIFICATE: ${DB_TRUST_SERVER_CERTIFICATE:-true}
+      DB_SERVER_CERTIFICATE: ${DB_SERVER_CERTIFICATE:-}
+      HMAC_PASES_KEY_PATH: /run/secrets/hmac_pases_key
+      MS_CUIDADORES_URL: http://ms-cuidadores:8000
+      MS_ESTUDIANTES_URL: http://ms-estudiantes:8000
+      MS_INSTITUCIONES_URL: http://ms-instituciones:8000
+      DEPENDENCIAS_TIMEOUT_SECONDS: ${MS_RETIROS_DEPENDENCIAS_TIMEOUT_SECONDS:-5.0}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+    secrets:
+      - jwt_public_key
+      - hmac_pases_key
 
   ms-auditoria-migrate:
     <<: *django-worker-base

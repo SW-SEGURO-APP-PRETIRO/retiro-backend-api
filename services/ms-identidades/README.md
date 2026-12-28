@@ -51,14 +51,33 @@ Errores: `{"detalle": "..."}`, salvo los de datos, que van por campo: `{"rol": [
 
 ## Eventos
 
-Al confirmar una baja, publica en `audit.events` (con `shared.event_bus.publicar_evento_auditoria`):
+Al confirmar una baja, `membresia.desactivada` sale a tres colas.
+
+**Revocación**, una copia para `auth.revocaciones` (`ms-auth` cierra las sesiones de esa cuenta en ese
+plantel) y otra para `retiros.revocaciones` (`ms-retiros` invalida sus pases). Formato acordado en #41:
+
+```json
+{"event_id": "5f0c7c0e-...", "version": "1.0", "tipo": "membresia.desactivada",
+ "ocurrido_en": "2026-12-27T10:29:00-05:00", "institucion_id": 1, "actor_id": 10,
+ "membresia_id": 7, "usuario_id": 20, "perfil_id": 18, "rol": "GUARDIA"}
+```
+
+- Los ids van como números y no hay nombres, cédula ni correo.
+- Cada copia se guarda en `AvisoPendiente`, en la misma transacción que la baja: si la baja se
+  revierte, no sale nada. Al confirmarse, se envía enseguida y se borra.
+- Si RabbitMQ no responde, la baja se mantiene y el aviso espera. `python manage.py enviar_avisos`
+  lo reintenta cada 5 segundos (`--una-vez` envía lo pendiente y termina). En Compose corre como
+  `ms-identidades-worker`.
+- Un aviso puede llegar dos veces con el mismo `event_id`; el receptor descarta la repetida.
+
+**Auditoría**, en `audit.events` (con `shared.event_bus.publicar_evento_auditoria`):
 
 ```json
 {"tipo": "membresia.desactivada", "categoria": "OPERATIVA", "institucion_id": 1, "actor_id": 10,
  "resultado": "EXITO", "detalle": {"membresia_id": 7, "usuario_id": 20, "rol": "GUARDIA"}}
 ```
 
-Si RabbitMQ no responde, la baja se mantiene y el fallo queda en el log.
+Si RabbitMQ no responde, la baja se mantiene y el fallo de la auditoría queda en el log.
 
 ## Pendiente
 
