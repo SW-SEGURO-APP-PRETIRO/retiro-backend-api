@@ -1,7 +1,9 @@
+from datetime import time
+
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
-from instituciones.validadores import validar_ruc_ec, validar_zona_horaria
+from instituciones.validadores import validar_hora_apertura_qr, validar_ruc_ec, validar_zona_horaria
 
 
 class Institucion(models.Model):
@@ -33,6 +35,18 @@ class Institucion(models.Model):
     holgura_minutos = models.PositiveSmallIntegerField(
         default=30,
         validators=[MinValueValidator(15), MaxValueValidator(45)],
+    )
+    hora_apertura_qr = models.TimeField(
+        default=time(6, 0),
+        validators=[validar_hora_apertura_qr],
+    )
+    duracion_anticipada_minutos = models.PositiveSmallIntegerField(
+        default=20,
+        validators=[MinValueValidator(5), MaxValueValidator(30)],
+    )
+    margen_previo_minutos = models.PositiveSmallIntegerField(
+        default=15,
+        validators=[MinValueValidator(0), MaxValueValidator(30)],
     )
     creada_en = models.DateTimeField(auto_now_add=True)
     creada_por_id = models.BigIntegerField(null=True, blank=True)

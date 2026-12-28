@@ -1,4 +1,6 @@
 """Caso de uso: postulación pública de una nueva institución educativa."""
+from datetime import time
+
 from django.db import IntegrityError, transaction
 from django.views.decorators.debug import sensitive_variables
 
@@ -53,6 +55,9 @@ def registrar_institucion(
                 zona_horaria="America/Guayaquil",
                 retencion_foto_entrega_dias=90,
                 holgura_minutos=30,
+                hora_apertura_qr=time(6, 0),
+                duracion_anticipada_minutos=20,
+                margen_previo_minutos=15,
                 creada_por_id=actor_id,
             )
             institucion_id_local = institucion.pk

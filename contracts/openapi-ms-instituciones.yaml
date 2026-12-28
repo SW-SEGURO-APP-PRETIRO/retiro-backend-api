@@ -954,6 +954,16 @@ components:
         holgura_minutos:
           type: integer
           readOnly: true
+        hora_apertura_qr:
+          type: string
+          format: time
+          readOnly: true
+        duracion_anticipada_minutos:
+          type: integer
+          readOnly: true
+        margen_previo_minutos:
+          type: integer
+          readOnly: true
         creada_en:
           type: string
           format: date-time
@@ -976,9 +986,12 @@ components:
       - creada_en
       - creada_por_id
       - direccion
+      - duracion_anticipada_minutos
       - estado
       - holgura_minutos
+      - hora_apertura_qr
       - id
+      - margen_previo_minutos
       - motivo_estado
       - nombre
       - responsable
@@ -1050,6 +1063,17 @@ components:
           type: integer
           maximum: 45
           minimum: 15
+        hora_apertura_qr:
+          type: string
+          format: time
+        duracion_anticipada_minutos:
+          type: integer
+          maximum: 30
+          minimum: 5
+        margen_previo_minutos:
+          type: integer
+          maximum: 30
+          minimum: 0
     PatchedPuerta:
       type: object
       properties:

@@ -34,6 +34,7 @@ from instituciones.serializers import (
     RegistroInstitucionSerializer,
 )
 from instituciones.services import (
+    CAMPOS_STEP_UP,
     ConflictoInstitucionError,
     EstadoInstitucionInvalidoError,
     ProvisionadorCuentaError,
@@ -297,7 +298,7 @@ class ReactivarInstitucionView(APIView):
 class MiInstitucionView(APIView):
     """Consulta y actualización de la propia institución según el institucion_id del JWT."""
 
-    CAMPOS_STEP_UP = frozenset({"retencion_foto_entrega_dias", "holgura_minutos"})
+    CAMPOS_STEP_UP = CAMPOS_STEP_UP
 
     def get_permissions(self):
         if self.request.method == "PATCH":
@@ -336,7 +337,7 @@ class MiInstitucionView(APIView):
         if hasattr(request.data, "keys") and self.CAMPOS_STEP_UP.intersection(request.data.keys()):
             if not getattr(request.user, "step_up", False):
                 return Response(
-                    {"detalle": "Modificar retención u holgura exige reautenticación (step_up)."},
+                    {"detalle": "Modificar retención, holgura o parámetros de horario del QR exige reautenticación (step_up)."},
                     status=status.HTTP_403_FORBIDDEN,
                 )
 
