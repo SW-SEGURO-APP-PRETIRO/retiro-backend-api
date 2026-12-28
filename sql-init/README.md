@@ -25,24 +25,26 @@ Cada login:
 
 ## Aislamiento de red y montaje de secretos (`BE-5.2`)
 
-- **Redes:** `sqlserver`, `sql-init`, `redis`, `rabbitmq`, `minio`, `minio-init` y los microservicios residen únicamente en `backend_internal` (`internal: true`), sin puertos publicados al host. Solo `gateway` y `ms-auth` pertenecen también a `edge`. `gateway` expone `127.0.0.1:${GATEWAY_HOST_PORT:-8443}:443`; `ms-auth` no publica puertos y la usa para salir al servidor de correo.
+- **Redes:** `sqlserver`, `sql-init`, `redis`, `rabbitmq`, `minio`, `minio-init` y los microservicios residen únicamente en `backend_internal` (`internal: true`), sin puertos publicados al host. Solo `gateway` y `ms-auth` pertenecen también a `edge`. `gateway` expone `${GATEWAY_BIND_ADDRESS:-127.0.0.1}:${GATEWAY_HOST_PORT:-8443}:443` (loopback por defecto en local; `0.0.0.0:443` en producción); `ms-auth` no publica puertos y la usa para salir al servidor de correo.
 - **Herramientas locales opcionales:** si necesitas abrir SSMS/DBeaver o las consolas web de RabbitMQ/MinIO en tu máquina, levanta con el overlay opt-in (vinculado solo a `127.0.0.1`; puertos parametrizables mediante `DB_HOST_PORT`, `RABBITMQ_MGMT_HOST_PORT` y `MINIO_CONSOLE_HOST_PORT` en `.env`):
 
   ```bash
   docker compose -f docker-compose.yml -f docker-compose.local-tools.yml up -d
   ```
 
-- **Secretos criptográficos fuera del repo y de las bases:** las llaves se generan en una ruta ignorada por Git y `.dockerignore` (`./shared/keys/` por defecto o un directorio externo fuera del repositorio) y se montan con Docker Compose `secrets:` bajo `/run/secrets/<nombre>`:
+- **Secretos criptográficos y TLS de SQL Server fuera del repo y de las bases:** las llaves y certificados se generan en una ruta ignorada por Git y `.dockerignore` (`./shared/keys/` por defecto o un directorio externo fuera del repositorio) y se montan con Docker Compose `secrets:` bajo `/run/secrets/<nombre>` (y la CA pública de SQL Server como volumen `:ro` en `/usr/local/share/ca-certificates/retiro-sqlserver-ca.crt`):
 
-  | Secreto Compose | Variable de entorno | Ruta montada | Servicios autorizados |
+  | Secreto / archivo Compose | Variable de entorno | Ruta montada | Servicios autorizados |
   |---|---|---|---|
   | `jwt_public_key` | `JWT_PUBLIC_KEY_PATH` | `/run/secrets/jwt_public_key` | Todos los microservicios y workers (heredado por `*django-service-base`, `*django-worker-base` y `*django-env-base`) |
   | `jwt_private_key` | `JWT_PRIVATE_KEY_PATH` | `/run/secrets/jwt_private_key` | Solo `ms-auth` |
   | `fernet_key` | `FERNET_KEY_PATH` | `/run/secrets/fernet_key` | `ms-auth` (secreto TOTP) y servicios que cifran documentos/evidencias (`ms-identidades` para la foto del padre, `ms-estudiantes`, `ms-cuidadores`, y `ms-retiros` cuando guarde evidencias en BE-3.5) |
   | `hmac_autorizaciones_key` | `HMAC_AUTORIZACIONES_KEY_PATH` | `/run/secrets/hmac_autorizaciones_key` | Solo `ms-cuidadores` |
   | `hmac_pases_key` | `HMAC_PASES_KEY_PATH` | `/run/secrets/hmac_pases_key` | Solo `ms-retiros` (firma los pases QR) |
+  | `sqlserver_tls_cert` / `sqlserver_tls_key` | `SQLSERVER_TLS_CERT_FILE` / `SQLSERVER_TLS_KEY_FILE` | `/run/secrets/sqlserver_tls_*` | Solo `sqlserver` (configurados vía `sql-init/mssql.conf`) |
+  | `sqlserver_ca.pem` (CA pública) | `SQLSERVER_CA_CERT_FILE` | `/usr/local/share/ca-certificates/retiro-sqlserver-ca.crt` | Todos los microservicios, workers y `ms-auditoria-migrate` (heredado por `*django-service-base` y `*django-worker-base`; instalado por `shared/docker-entrypoint.sh`) |
 
-  > Importante: en YAML de Docker Compose, redefinir la lista `secrets:`, el mapa `environment:` o el mapa `depends_on:` en un servicio que hereda `<<: *django-service-base` **reemplaza** la clave heredada. Por ello, todo servicio que añada `fernet_key`, `hmac_autorizaciones_key`, `hmac_pases_key` o `jwt_private_key` debe incluir también `jwt_public_key` en su lista `secrets:`; todo servicio que defina `environment:` debe incluir `<<: *django-env-base` para heredar `JWT_PUBLIC_KEY_PATH`, `REDIS_URL` y `RABBITMQ_URL`; y todo servicio que necesite los buckets de almacenamiento de objetos (`ms-estudiantes`, `ms-retiros`) debe incluir `sql-init`, `redis`, `rabbitmq` y `minio-init` (`condition: service_completed_successfully`) en `depends_on:`.
+  > Importante: en YAML de Docker Compose, redefinir la lista `secrets:`, `volumes:`, el mapa `environment:` o el mapa `depends_on:` en un servicio que hereda `<<: *django-service-base` **reemplaza** la clave heredada. Por ello, todo servicio que añada `fernet_key`, `hmac_autorizaciones_key`, `hmac_pases_key` o `jwt_private_key` debe incluir también `jwt_public_key` en su lista `secrets:`; todo servicio que defina `volumes:` debe conservar el montaje `:ro` de `SQLSERVER_CA_CERT_FILE`; todo servicio que defina `environment:` debe incluir `<<: *django-env-base` para heredar `JWT_PUBLIC_KEY_PATH`, `REDIS_URL`, `RABBITMQ_URL` y las variables TLS de SQL Server; y todo servicio que necesite los buckets de almacenamiento de objetos (`ms-estudiantes`, `ms-retiros`) debe incluir `sql-init`, `redis`, `rabbitmq` y `minio-init` (`condition: service_completed_successfully`) en `depends_on:`.
 
 - **Almacenamiento de objetos S3 compatible (`minio` / `minio-init`):** ambos servicios usan la imagen fijada de `pgsty/silo` (fork comunitario mantenido de MinIO, compatible con S3, `MINIO_*`, consola web en `:9001` y cliente `mc`), dado que MinIO retiró `minio/minio` y `minio/mc` de Docker Hub.
 
@@ -54,15 +56,15 @@ Cada login:
    cp .env.example .env
    ```
 
-2. Generar las llaves locales (JWT RS256, Fernet y HMAC >= 32 bytes) sin imprimir su contenido:
+2. Generar las llaves locales (JWT RS256, Fernet, HMAC >= 32 bytes y certificados TLS de SQL Server) sin imprimir su contenido:
 
    ```bash
    python scripts/generar_secretos_locales.py
    ```
 
-   Si ya tienes llaves y se agregó una nueva (por ejemplo `hmac_pases.key`), usa `--faltantes`: crea solo las que no existen. `--force` las cambia todas y deja ilegible lo ya cifrado.
+   Si ya tienes llaves y se agregó una nueva (por ejemplo `hmac_pases.key` o el conjunto TLS de SQL Server), usa `--faltantes`: crea solo las que no existen. `--force` las cambia todas y deja ilegible lo ya cifrado.
 
-   Para guardarlas fuera del directorio del repositorio, pasa `--dir /ruta/externa/secretos` y actualiza las variables `*_KEY_FILE` en `.env`.
+   Para guardarlas fuera del directorio del repositorio, pasa `--dir /ruta/externa/secretos` y actualiza las variables `*_KEY_FILE` / `SQLSERVER_*_FILE` en `.env`.
 
 3. Levantar el stack base (`sqlserver`, `sql-init`, `redis`, `rabbitmq`, `minio`, `minio-init`, `gateway`):
 

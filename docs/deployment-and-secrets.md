@@ -23,14 +23,14 @@ Este documento define el procedimiento operativo reproducible para desplegar `re
    ```
 
 2. Reemplazar **todos** los valores de ejemplo en `.env` por secretos únicos generados aleatoriamente:
-   - **SQL Server (`MSSQL_SA_PASSWORD` y las 9 `DB_*_PASSWORD`):** mínimo 8 caracteres (recomendado ≥ 24) combinando mayúsculas, minúsculas, dígitos y símbolos, todos distintos entre sí.
+   - **SQL Server (`MSSQL_SA_PASSWORD` y las 10 `DB_*_PASSWORD`):** mínimo 8 caracteres (recomendado ≥ 24) combinando mayúsculas, minúsculas, dígitos y símbolos, todos distintos entre sí. Además de las 9 credenciales de servicio, incluye `DB_AUDITORIA_MIGRATOR_PASSWORD` (usuario `usr_auditoria_migrator`), usada únicamente por el contenedor one-shot `ms-auditoria-migrate` para aplicar migraciones DDL en `db_auditoria` mientras `usr_auditoria` opera sin `db_owner`.
    - **URIs (`REDIS_PASSWORD`, `RABBITMQ_DEFAULT_PASS`, `MINIO_ROOT_PASSWORD`):** evitar caracteres reservados de URL (`@ : / # ? %`) para no romper `REDIS_URL`, `RABBITMQ_URL` ni `MC_HOST_local`.
    - **Django (`MS_*_SECRET_KEY`):** una clave única de ≥ 50 caracteres por cada microservicio.
    - **`INTERNAL_SERVICE_TOKEN`:** mínimo 32 caracteres aleatorios (recomendado 64 hex); `ms-auth` y `ms-cuidadores` fallan al arrancar si tiene menos de 32 caracteres.
    - **Correo SMTP (`EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `PASSWORD_RESET_URL`):** siempre sobre TLS (`EMAIL_USE_TLS = True` no es desactivable). Si `EMAIL_HOST` queda vacío, `ms-auth` arranca pero el alta de cuentas y la recuperación devuelven `503`.
    - **Observabilidad (`GRAFANA_ADMIN_USER`, `GRAFANA_ADMIN_PASSWORD`):** obligatoria cuando se usa `docker-compose.observability.yml`.
 
-### 1.3 Generar llaves criptográficas fuera del repositorio
+### 1.3 Generar llaves criptográficas y TLS de SQL Server fuera del repositorio
 
 - **En desarrollo local:**
 
@@ -38,9 +38,13 @@ Este documento define el procedimiento operativo reproducible para desplegar `re
   python3 scripts/generar_secretos_locales.py
   ```
 
-  Crea `./shared/keys/{jwt_private.pem, jwt_public.pem, fernet.key, hmac_autorizaciones.key}` con permisos `0700` en la carpeta y `0600` en las llaves privadas/simétricas (`0644` en `jwt_public.pem`), sin imprimir nunca su contenido.
+  Crea en `./shared/keys/` (o solo los archivos nuevos usando `--faltantes` si ya existen llaves previas):
+  - `jwt_private.pem`, `jwt_public.pem`, `fernet.key`, `hmac_autorizaciones.key` y `hmac_pases.key`
+  - `sqlserver_ca.pem` (CA del proyecto), `sqlserver_ca.key` (clave privada de la CA; **nunca** se monta en contenedores), `sqlserver.pem` (certificado del servidor firmado por la CA con `CN=sqlserver` y `SAN=DNS:sqlserver, DNS:localhost`) y `sqlserver.key` (clave privada de `sqlserver`)
 
-- **En servidor/producción:** guardar las llaves fuera del árbol del repositorio y apuntar las rutas `*_KEY_FILE` en `.env`:
+  Asigna permisos `0700` a la carpeta, `0600` a las llaves privadas/simétricas y `0644` a claves/certificados públicos, sin imprimir nunca secretos.
+
+- **En servidor/producción:** guardar las llaves y certificados fuera del árbol del repositorio, mantener `sqlserver_ca.key` fuera de línea en una bóveda segura (nunca montarla en Compose) y apuntar las rutas en `.env`:
 
   ```bash
   python3 scripts/generar_secretos_locales.py --dir /etc/retiro-backend/secrets
@@ -50,7 +54,11 @@ Este documento define el procedimiento operativo reproducible para desplegar `re
   JWT_PUBLIC_KEY_FILE=/etc/retiro-backend/secrets/jwt_public.pem
   JWT_PRIVATE_KEY_FILE=/etc/retiro-backend/secrets/jwt_private.pem
   HMAC_AUTORIZACIONES_KEY_FILE=/etc/retiro-backend/secrets/hmac_autorizaciones.key
+  HMAC_PASES_KEY_FILE=/etc/retiro-backend/secrets/hmac_pases.key
   FERNET_KEY_FILE=/etc/retiro-backend/secrets/fernet.key
+  SQLSERVER_CA_CERT_FILE=/etc/retiro-backend/secrets/sqlserver_ca.pem
+  SQLSERVER_TLS_CERT_FILE=/etc/retiro-backend/secrets/sqlserver.pem
+  SQLSERVER_TLS_KEY_FILE=/etc/retiro-backend/secrets/sqlserver.key
   ```
 
 ### 1.4 Endurecimiento obligatorio en producción
@@ -61,15 +69,22 @@ Antes de exponer el gateway en un servidor público, configurar en `.env`:
 DJANGO_DEBUG=false
 DB_ENCRYPT=true
 DB_TRUST_SERVER_CERTIFICATE=false
-DB_SERVER_CERTIFICATE=/ruta/al/certificado-ca-sqlserver.pem
+DB_SERVER_CERTIFICATE=
 
 GATEWAY_SITE_ADDRESS=api.tudominio.edu.ec
 GATEWAY_TLS=admin@tudominio.edu.ec
+GATEWAY_BIND_ADDRESS=0.0.0.0
 GATEWAY_HOST_PORT=443
 ```
 
+Cómo funciona la validación TLS hacia SQL Server:
+- El servicio `sqlserver` monta `sqlserver.pem` y `sqlserver.key` como secretos de Compose y los carga mediante `sql-init/mssql.conf` (`network.tlscert`, `network.tlskey`, `tlsprotocols = 1.2`, `forceencryption = 1`) usando `sql-init/start-sqlserver.sh` (que aplica permisos `0600` para el usuario `mssql` y suelta privilegios antes de iniciar `sqlservr`).
+- Todos los microservicios, workers y `ms-auditoria-migrate` montan `sqlserver_ca.pem` en `/usr/local/share/ca-certificates/retiro-sqlserver-ca.crt` (solo lectura) y su entrypoint compartido (`shared/docker-entrypoint.sh`) la instala en el almacén de confianza del contenedor (`update-ca-certificates`) al arrancar.
+- Dejar `DB_SERVER_CERTIFICATE` **vacía** junto con `DB_ENCRYPT=true` y `DB_TRUST_SERVER_CERTIFICATE=false`: el atributo `ServerCertificate` del driver ODBC 18 espera el certificado exacto del servidor con `Encrypt=strict` (no una CA); con `Encrypt=yes;TrustServerCertificate=no` el driver verifica la cadena contra la CA instalada en el almacén del sistema y exige que el nombre del host (`sqlserver`) coincida con el certificado. **Nunca** usar `DB_TRUST_SERVER_CERTIFICATE=true` en producción porque omite la comprobación de identidad del servidor.
+
 Controles de red obligatorios:
-- Abrir en el firewall del host **únicamente el puerto `443/tcp`** (y `80/tcp` si Caddy usa reto ACME HTTP-01).
+- En local `.env.example` mantiene `GATEWAY_BIND_ADDRESS=127.0.0.1` y `GATEWAY_HOST_PORT=8443`; en producción fijar `GATEWAY_BIND_ADDRESS=0.0.0.0` y `GATEWAY_HOST_PORT=443` para que el gateway escuche fuera de loopback.
+- Abrir en el firewall del host **únicamente el puerto `443/tcp`**. Compose no publica el puerto `80` (`auto_https disable_redirects` en `gateway/Caddyfile`), por lo que Caddy obtiene y renueva el certificado ACME por el puerto `443` mediante el reto **TLS-ALPN-01**.
 - Mantener `sqlserver`, `redis`, `rabbitmq`, `minio`, todos los microservicios y workers exclusivamente en `backend_internal` (`internal: true`), **sin** cargar `docker-compose.local-tools.yml` en producción.
 - Confirmar que el gateway Caddy bloquea `/api/v1/*/internos/*` y `/metrics*` con `403`, exige `TLS 1.3` (`protocols tls1.3`), envía `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` y aplica rate limiting (`gateway/Caddyfile`).
 
@@ -93,7 +108,7 @@ Controles de red obligatorios:
    docker compose -f docker-compose.yml -f docker-compose.observability.yml up -d
    ```
 
-4. Verificar contenedores `healthy` y terminación correcta de `sql-init` y `minio-init`:
+4. Verificar contenedores `healthy` y terminación correcta de `sql-init`, `ms-auditoria-migrate` y `minio-init`:
 
    ```bash
    docker compose ps
@@ -125,11 +140,14 @@ Controles de red obligatorios:
 |---|---|---|---|
 | `jwt_private_key` | Archivo montado `/run/secrets/jwt_private_key` | Solo `ms-auth` | Git, imagen Docker, BD, logs |
 | `jwt_public_key` | Archivo montado `/run/secrets/jwt_public_key` | Todos los microservicios y workers | — (clave pública; igual fuera de Git por higiene) |
-| `fernet_key` | Archivo montado `/run/secrets/fernet_key` | `ms-auth` (TOTP), `ms-estudiantes`, `ms-cuidadores`, `ms-retiros` | Git, imagen Docker, BD, logs |
-| `hmac_autorizaciones_key` | Archivo montado `/run/secrets/hmac_autorizaciones_key` | `ms-cuidadores`, `ms-retiros` | Git, imagen Docker, BD, logs |
+| `fernet_key` | Archivo montado `/run/secrets/fernet_key` | `ms-auth` (TOTP), `ms-identidades` (foto de padre), `ms-estudiantes`, `ms-cuidadores` (y `ms-retiros` en `BE-3.5`) | Git, imagen Docker, BD, logs |
+| `hmac_autorizaciones_key` | Archivo montado `/run/secrets/hmac_autorizaciones_key` | Solo `ms-cuidadores` | Git, imagen Docker, BD, logs |
+| `hmac_pases_key` | Archivo montado `/run/secrets/hmac_pases_key` | Solo `ms-retiros` (firma de pases QR) | Git, imagen Docker, BD, logs |
+| `sqlserver_tls_key` / `sqlserver_tls_cert` | Secretos Compose `/run/secrets/sqlserver_tls_*` | Solo `sqlserver` (copiados a `/tmp/sqlserver-tls/` en arranque) | Git, imagen Docker, volumen `sqlserver_data`, logs |
+| `sqlserver_ca.pem` / `sqlserver_ca.key` | `sqlserver_ca.pem` montado `:ro` en `/usr/local/share/ca-certificates/retiro-sqlserver-ca.crt`; `sqlserver_ca.key` fuera de Compose | Todos los microservicios, workers y `ms-auditoria-migrate` (solo `.pem`) | Nunca montar `sqlserver_ca.key` en contenedores ni versionar en Git |
 | `INTERNAL_SERVICE_TOKEN` | Variable `.env` (≥ 32 chars) | `ms-auth`, `ms-instituciones`, `ms-identidades`, `ms-cuidadores`, `ms-retiros` | Git, gateway, frontend/móvil |
 | `MS_*_SECRET_KEY` (9) | Variables `.env` | Cada microservicio respectivo | Compartir entre servicios o Git |
-| `MSSQL_SA_PASSWORD` y `DB_*_PASSWORD` (9) | Variables `.env` | `sqlserver`, `sql-init` y cada microservicio en su propia BD | Git, logs, `argv` (`SQLCMDPASSWORD` por env) |
+| `MSSQL_SA_PASSWORD` y `DB_*_PASSWORD` (10) | Variables `.env` | `sqlserver`, `sql-init`, cada microservicio en su propia BD y `ms-auditoria-migrate` (`DB_AUDITORIA_MIGRATOR_PASSWORD` / `usr_auditoria_migrator`) | Git, logs, `argv` (`SQLCMDPASSWORD` por env) |
 | `REDIS_PASSWORD` | Variable `.env` | `redis` (vía `/tmp/redis.conf` modo `0600`) y microservicios | `argv` de procesos, Git |
 | `RABBITMQ_DEFAULT_PASS` | Variable `.env` | `rabbitmq`, microservicios y workers | Git, logs |
 | `MINIO_ROOT_PASSWORD` | Variable `.env` | `minio`, `minio-init` (`MC_HOST_local`), servicios con fotos/evidencias | `argv` de `mc`, Git |
@@ -139,15 +157,19 @@ Controles de red obligatorios:
 
 ### 2.2 Procedimientos de rotación
 
-1. **Contraseñas de base de datos por microservicio (`DB_*_PASSWORD`):**
-   - Actualizar la variable `DB_<SERVICIO>_PASSWORD` en `.env`.
+1. **Contraseñas de base de datos por microservicio y migrador (`DB_*_PASSWORD`, 10 variables):**
+   - Actualizar la variable `DB_<SERVICIO>_PASSWORD` (o `DB_AUDITORIA_MIGRATOR_PASSWORD`) en `.env`.
    - Ejecutar la inicialización idempotente (aplica `ALTER LOGIN` sin borrar datos):
      ```bash
      docker compose run --rm sql-init
      ```
-   - Recrear el servicio (y sus workers, si tiene):
+   - Recrear el servicio afectado (y sus workers, si tiene):
      ```bash
      docker compose up -d --force-recreate <servicio> [<servicio>-worker]
+     ```
+   - Si se rotó `DB_AUDITORIA_MIGRATOR_PASSWORD` (`usr_auditoria_migrator`), comprobar la conexión ejecutando el contenedor one-shot de migración después de `sql-init`:
+     ```bash
+     docker compose run --rm ms-auditoria-migrate
      ```
 
 2. **Par de llaves JWT RS256 (`jwt_private.pem` / `jwt_public.pem`):**
@@ -155,28 +177,36 @@ Controles de red obligatorios:
    - Reemplazar los archivos apuntados por `JWT_PRIVATE_KEY_FILE` y `JWT_PUBLIC_KEY_FILE`.
    - Recrear `ms-auth` y todos los servicios consumidores:
      ```bash
-     docker compose up -d --force-recreate ms-auth ms-instituciones ms-identidades ms-estudiantes ms-cuidadores ms-auditoria ms-notificaciones
+     docker compose up -d --force-recreate ms-auth ms-auth-worker ms-instituciones ms-identidades ms-identidades-worker ms-estudiantes ms-cuidadores ms-retiros ms-auditoria ms-auditoria-worker ms-notificaciones ms-notificaciones-worker ms-alertas-worker
      ```
    - **Impacto esperado:** todos los `access` y `refresh` firmados con la clave anterior quedan rechazados de inmediato; los usuarios deberán volver a autenticarse. En caso de compromiso de `jwt_private.pem`, ejecutar esta rotación inmediatamente.
 
 3. **Token interno entre microservicios (`INTERNAL_SERVICE_TOKEN`):**
    - Generar un nuevo valor aleatorio de ≥ 32 bytes (`python3 -c "import secrets; print(secrets.token_hex(32))"`).
    - Actualizar `INTERNAL_SERVICE_TOKEN` en `.env`.
-   - Recrear simultáneamente los servicios que lo intercambian (`ms-auth`, `ms-instituciones`, `ms-identidades`, `ms-cuidadores`, y `ms-retiros` cuando exista) en una ventana breve de mantenimiento.
+   - Recrear simultáneamente los servicios que lo intercambian (`ms-auth`, `ms-instituciones`, `ms-identidades`, `ms-cuidadores`, `ms-retiros`) en una ventana breve de mantenimiento.
 
 4. **Llave Fernet (`fernet.key`):**
-   - **Precaución crítica:** `fernet.key` cifra secretos TOTP en `db_auth`, correos temporales en `PropuestaFijo` (`db_cuidadores`) y fotografías/evidencias en MinIO/S3 (`ms-estudiantes`, `ms-cuidadores`, `ms-retiros`). **Nunca** sobrescribir `fernet.key` directamente sin re-cifrar antes los registros y objetos existentes, pues se volverían ilegibles.
+   - **Precaución crítica:** `fernet.key` cifra secretos TOTP en `db_auth`, correos temporales en `PropuestaFijo` (`db_cuidadores`) y fotografías/evidencias en MinIO/S3 (`ms-identidades`, `ms-estudiantes`, `ms-cuidadores`, `ms-retiros`). **Nunca** sobrescribir `fernet.key` directamente sin re-cifrar antes los registros y objetos existentes, pues se volverían ilegibles.
    - Procedimiento seguro: respaldar la llave actual en bóveda cifrada -> ejecutar un proceso de re-cifrado con `cryptography.fernet.MultiFernet([Fernet(nueva), Fernet(anterior)])` sobre secretos TOTP, propuestas activas y objetos en `documentos-identidad`/`evidencias-retiro` -> reemplazar el archivo `FERNET_KEY_FILE` por la nueva llave -> recrear los servicios consumidores -> verificar lectura de prueba antes de destruir la llave anterior.
 
-5. **Clave HMAC de autorizaciones (`hmac_autorizaciones.key`):**
-   - **Precaución crítica:** firma las filas de `AutorizacionCuidador` y las huellas de correo en `PropuestaFijo`.
-   - Procedimiento seguro: entrar en ventana de mantenimiento -> re-calcular las firmas HMAC vigentes con la nueva clave (≥ 32 bytes) dentro de una transacción verificada -> actualizar `HMAC_AUTORIZACIONES_KEY_FILE` -> recrear `ms-cuidadores` (y `ms-retiros`) -> ejecutar verificación de integridad.
+5. **Claves HMAC (`hmac_autorizaciones.key` y `hmac_pases.key`):**
+   - **Precaución crítica:** `hmac_autorizaciones.key` firma las filas de `AutorizacionCuidador` y las huellas de correo en `PropuestaFijo` (solo `ms-cuidadores`); `hmac_pases.key` firma los pases QR emitidos por `ms-retiros`.
+   - Procedimiento seguro para `hmac_autorizaciones.key`: entrar en ventana de mantenimiento -> re-calcular las firmas HMAC vigentes con la nueva clave (≥ 32 bytes) dentro de una transacción verificada -> actualizar `HMAC_AUTORIZACIONES_KEY_FILE` -> recrear `ms-cuidadores` -> ejecutar verificación de integridad.
+   - Procedimiento seguro para `hmac_pases.key`: rotar fuera del horario de retiro (o tras vencer los pases vigentes), reemplazar `HMAC_PASES_KEY_FILE` y recrear `ms-retiros`.
 
-6. **Credenciales de infraestructura (`REDIS_PASSWORD`, `RABBITMQ_DEFAULT_PASS`, `MINIO_ROOT_PASSWORD`, `EMAIL_HOST_PASSWORD`, `MS_*_SECRET_KEY`, `GRAFANA_ADMIN_PASSWORD`):**
+6. **Certificado TLS de SQL Server (`sqlserver.pem` / `sqlserver.key`) y CA (`sqlserver_ca.pem`):**
+   - **Rotación rutinaria del certificado del servidor (misma CA):** emitir un nuevo par `sqlserver.pem`/`sqlserver.key` firmado por `sqlserver_ca.key` con `CN=sqlserver` y `SAN=DNS:sqlserver, DNS:localhost`, reemplazar los archivos apuntados por `SQLSERVER_TLS_CERT_FILE` y `SQLSERVER_TLS_KEY_FILE` (modo `0644`/`0600`) y recrear `sqlserver`:
+     ```bash
+     docker compose up -d --force-recreate sqlserver
+     ```
+   - **Rotación de la CA del proyecto:** concatenar temporalmente la CA anterior y la nueva en `SQLSERVER_CA_CERT_FILE`, recrear todos los microservicios y workers para que instalen ambas CAs en su almacén, luego reemplazar `sqlserver.pem`/`sqlserver.key` firmados por la nueva CA, recrear `sqlserver` y finalmente retirar la CA anterior de `SQLSERVER_CA_CERT_FILE` y recrear los servicios.
+
+7. **Credenciales de infraestructura (`REDIS_PASSWORD`, `RABBITMQ_DEFAULT_PASS`, `MINIO_ROOT_PASSWORD`, `EMAIL_HOST_PASSWORD`, `MS_*_SECRET_KEY`, `GRAFANA_ADMIN_PASSWORD`):**
    - Actualizar el secreto en `.env` y recrear el servicio de infraestructura afectado junto con los microservicios dependientes (`docker compose up -d --force-recreate`).
    - En RabbitMQ/MinIO con volúmenes persistentes existentes, actualizar también la contraseña del usuario en el volumen (`rabbitmqctl change_password` / credenciales de Silo-MinIO) antes de recrear clientes.
 
-7. **Respuesta ante exposición accidental de un secreto:**
+8. **Respuesta ante exposición accidental de un secreto:**
    - Revocar y rotar el secreto expuesto de inmediato (no basta con borrarlo del último commit).
    - Auditar la bitácora técnica (`GET /api/v1/auditoria/`) y los logs del gateway.
    - Verificar que `gitleaks` en CI pase en verde tras limpiar el historial si aplica.
@@ -201,13 +231,13 @@ Controles de red obligatorios:
 
 | Paquete legado en `src/apps/` | Reemplazo objetivo | Estado en `main` | Puerta de integración requerida antes de borrar | ¿Listo para retirar hoy? |
 |---|---|---|---|---|
-| `src/apps/instituciones/` | `services/ms-instituciones/` | Servicio + OpenAPI + Compose listos | Fusionar `#47` (Caddy) y cerrar `#18` (`BE-1.7`) con pruebas de integración auth/identidades/instituciones | **No** (espera `#18` y prueba integrada tras `#47`) |
-| `src/apps/autenticacion/` | `services/ms-auth/` | Servicio + worker + Compose listos | Cerrar `#18` (`BE-1.7`) y `#84` (revocación completa con `ms-identidades`) | **No** (espera `#18` y `#84`) |
-| `src/apps/cuentas/` | `services/ms-identidades/` + `services/ms-estudiantes/` | Ambos servicios en `main` (PRs `#90`, `#91`, `#94` pendientes en `ms-identidades`) | Cerrar `#15`, `#18`, `#19`, `#20`, `#21` y `#30` (`BE-2.7`) | **No** (comparte dominio con `ms-identidades` y `ms-estudiantes`) |
-| `src/apps/cuidadores/` | `services/ms-cuidadores/` | Servicio + OpenAPI listos (PR `#92` pendiente para Compose) | Fusionar `#92` (`#45`), cerrar `#30` (`BE-2.7`) y conectar almacén MinIO/cuentas | **No** (espera `#92` y `#30`) |
-| `src/apps/retiros/` | `services/ms-retiros/` | Servicio aún no implementado (`#31`–`#37`) | Implementar `ms-retiros` y cerrar `#37` (`BE-3.7`) | **No** (bloqueado por `BE-3.*`) |
+| `src/apps/instituciones/` | `services/ms-instituciones/` | Servicio + OpenAPI + Compose + pruebas `BE-1.7` (`#96`) en `main`; Caddy fusionado (`#97`) | Cerrar `#16` y `#18` (`BE-1.7`) con prueba integrada auth/identidades/instituciones a través del gateway | **No** (espera cierre de `#16` y `#18`) |
+| `src/apps/autenticacion/` | `services/ms-auth/` | Servicio + worker + Compose + pruebas `BE-1.7` (`#103`) en `main` | Cerrar `#18` (`BE-1.7`) y prueba integrada completa con `ms-identidades` | **No** (espera cierre de `#18`) |
+| `src/apps/cuentas/` | `services/ms-identidades/` + `services/ms-estudiantes/` | Ambos servicios + `ms-identidades-worker` en `main` (`#90`, `#91`, `#94`, `#95`); PRs `#101` (`#20`) y `#106` (`#21`) en curso | Cerrar `#18`, `#20`, `#21` y pruebas integradas del dominio | **No** (espera `#20`, `#21` y cierre de `#18`) |
+| `src/apps/cuidadores/` | `services/ms-cuidadores/` | Servicio + OpenAPI + Compose en `main` (`#92`); PR `#102` (`#27`) en curso | Cerrar `#27`, `#28`, `#29` y pruebas integradas con `ms-estudiantes`/`ms-auth` | **No** (espera `#27`–`#29`) |
+| `src/apps/retiros/` | `services/ms-retiros/` | Emisión de pases QR (`#31`, `#104`) en `main` | Completar `#32`–`#36` y cerrar `#37` (`BE-3.7`) | **No** (bloqueado por `#32`–`#37`) |
 | `src/apps/chat/` | `services/ms-notificaciones/` + `services/ms-chat/` | `ms-notificaciones` existe; `ms-chat` aún no existe (`#42`–`#43`) | Implementar `ms-chat` (`#42`), extraer chat (`#43`) y cerrar `#44` (`BE-4.7`) | **No** (bloqueado por `BE-4.5`–`BE-4.7`) |
-| `src/apps/auditoria/` | `services/ms-auditoria/` | Servicio + worker + Compose listos | Cerrar observaciones finales de `#38`, `#39` y `#44` | **No** (espera cierre de `#38`, `#39`, `#44`) |
+| `src/apps/auditoria/` | `services/ms-auditoria/` | Servicio + worker + `ms-auditoria-migrate` (`#100`) en `main` | Cerrar observaciones finales de `#38`, `#39` y `#44` | **No** (espera cierre de `#38`, `#39`, `#44`) |
 | `src/apps/panel_escolar/` | Repositorio `retiro-admin-web` (Vue 3) | Migración web en curso (`WEB-3.*`) | Superar pruebas de integración web (`WEB-4.1`, `WEB-4.2`) | **No** (referencia funcional para web) |
 | `src/apps/panel_sistema/` | Repositorio `retiro-admin-web` (Vue 3) | Migración web en curso (`WEB-2.*`) | Superar pruebas de integración web (`WEB-4.1`, `WEB-4.2`) | **No** (referencia funcional para web) |
 
