@@ -1,20 +1,27 @@
 """Rutas para otros microservicios. El gateway no debe publicarlas."""
-from drf_spectacular.utils import OpenApiResponse, extend_schema
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
+from rest_framework.generics import GenericAPIView
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from identidades import internos
 from identidades.authentication import TokenServicioInterno
+from identidades.models import MembresiaInstitucion
 from identidades.serializers import (
+    BuscarMembresiasSerializer,
     ContextoSerializer,
     CrearPerfilSerializer,
     DetalleErrorSerializer,
+    MembresiaInternaSerializer,
     PadreEnPlantelConsultaSerializer,
     PadreInternoSerializer,
     PerfilCreadoSerializer,
+    SustitucionSerializer,
+    SustituirAdministradorSerializer,
 )
-from identidades.views import DATOS_INVALIDOS
+from identidades.views import DATOS_INVALIDOS, PaginacionMembresias
 
 SIN_TOKEN = OpenApiResponse(DetalleErrorSerializer, "Falta `X-Internal-Service-Token` o no es válido.")
 SIN_PERFIL = OpenApiResponse(DetalleErrorSerializer, "La cuenta no tiene perfil registrado.")
@@ -103,3 +110,70 @@ class PerfilView(InternaView):
     def delete(self, request, usuario_id: int):
         internos.eliminar_perfil(usuario_id)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class MembresiasInternasView(GenericAPIView):
+    """Para `ms-auth`: filtra las cuentas por rol o plantel (`GET /api/v1/auth/cuentas/`)."""
+
+    authentication_classes = [TokenServicioInterno]
+    serializer_class = MembresiaInternaSerializer
+    pagination_class = PaginacionMembresias
+    queryset = MembresiaInstitucion.objects.none()
+
+    @extend_schema(
+        operation_id="buscar_membresias_interno",
+        tags=["Internos"],
+        summary="Buscar membresías por rol, plantel, estado o cuentas",
+        description="Todos los filtros son opcionales y se combinan. Sin datos personales.",
+        parameters=[BuscarMembresiasSerializer, OpenApiParameter("page", int), OpenApiParameter("page_size", int)],
+        responses={
+            200: MembresiaInternaSerializer(many=True),
+            400: DATOS_INVALIDOS,
+            401: SIN_TOKEN,
+            404: OpenApiResponse(DetalleErrorSerializer, "La página pedida no existe."),
+        },
+    )
+    def get(self, request):
+        # Un filtro vacío (`?rol=`) no se ignora: devolvería todo a quien quiso filtrar.
+        vacios = {
+            campo: ["No puede estar vacío."] for campo, valor in request.query_params.items() if not valor.strip()
+        }
+        if vacios:
+            raise ValidationError(vacios)
+        filtros = BuscarMembresiasSerializer(data=request.query_params)
+        filtros.is_valid(raise_exception=True)
+        datos = dict(filtros.validated_data)
+        if "usuario_id" in datos:
+            datos["usuario_ids"] = datos.pop("usuario_id")
+        pagina = self.paginate_queryset(internos.buscar_membresias(**datos))
+        return self.get_paginated_response(MembresiaInternaSerializer(pagina, many=True).data)
+
+
+class SustituirAdministradorView(InternaView):
+    @extend_schema(
+        operation_id="sustituir_administrador_interno",
+        tags=["Internos"],
+        summary="Sustituir a un administrador escolar",
+        description=(
+            "En una sola transacción activa al nuevo (crea o reactiva su membresía) y da de baja al anterior, "
+            "con los mismos avisos que `desactivar/`: `ms-auth` cierra sus sesiones. Lo pide `ms-auth` para "
+            "el `ADMIN_SISTEMA`, que ya exigió `step_up`."
+        ),
+        request=SustituirAdministradorSerializer,
+        responses={
+            200: SustitucionSerializer,
+            400: DATOS_INVALIDOS,
+            401: SIN_TOKEN,
+            404: OpenApiResponse(DetalleErrorSerializer, "La cuenta nueva no tiene perfil."),
+            409: OpenApiResponse(
+                DetalleErrorSerializer,
+                "El anterior no es administrador activo del plantel, el nuevo tiene otro rol activo o es un "
+                "`ADMIN_SISTEMA`, o son la misma cuenta.",
+            ),
+        },
+    )
+    def post(self, request):
+        datos = SustituirAdministradorSerializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        nueva, anterior = internos.sustituir_administrador(**datos.validated_data)
+        return Response(SustitucionSerializer({"nueva": nueva, "anterior": anterior}).data)
