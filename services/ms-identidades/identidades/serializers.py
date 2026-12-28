@@ -85,6 +85,20 @@ class PerfilEnPlantelSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class PadreEnPlantelConsultaSerializer(serializers.Serializer):
+    institucion_id = serializers.IntegerField(min_value=1, max_value=ID_MAXIMO)
+
+
+class PadreInternoSerializer(serializers.ModelSerializer):
+    # Con cédula: `ms-cuidadores` la necesita para el pase del titular y para comprobar bloqueos.
+    perfil_id = serializers.IntegerField(source="pk", read_only=True)
+
+    class Meta:
+        model = PerfilPersona
+        fields = ["perfil_id", "usuario_id", "cedula", "nombres", "apellidos"]
+        read_only_fields = fields
+
+
 class MiPerfilSerializer(serializers.ModelSerializer):
     # Sin `foto_documento_key`: es la ubicación del objeto cifrado.
     membresia = JornadaSerializer(

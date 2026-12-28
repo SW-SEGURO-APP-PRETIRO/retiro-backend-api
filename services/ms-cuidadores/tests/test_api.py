@@ -466,8 +466,7 @@ def test_revocar_publica_el_evento(monkeypatch, django_capture_on_commit_callbac
 # --- Pase del propio padre (ruta interna) ---
 
 INTERNA = "/api/v1/cuidadores/internos/titulares/"
-TITULAR = {"institucion_id": PLANTEL, "estudiante_id": 5, "perfil_id": PADRE, "cedula": cedula(50),
-           "nombres": "Luis", "apellidos": "Mena"}
+TITULAR = {"institucion_id": PLANTEL, "estudiante_id": 5, "perfil_id": PADRE}
 
 
 def interno(token=None):
@@ -476,7 +475,7 @@ def interno(token=None):
     return api
 
 
-def test_ms_estudiantes_crea_el_pase_del_padre_sin_duplicar():
+def test_ms_estudiantes_crea_el_pase_del_padre_sin_duplicar(padres):
     primera = interno().post(INTERNA, TITULAR, format="json")
     assert primera.status_code == 200, primera.json()
     cuerpo = primera.json()
@@ -505,6 +504,8 @@ def test_el_token_de_servicio_no_abre_las_demas_rutas():
     assert interno().get(URL).status_code == 401
 
 
-def test_la_ruta_interna_valida_los_datos():
-    respuesta = interno().post(INTERNA, {**TITULAR, "cedula": "1700000000"}, format="json")
-    assert (respuesta.status_code, list(respuesta.json())) == (400, ["cedula"])
+@pytest.mark.parametrize("campo", ["institucion_id", "estudiante_id", "perfil_id"])
+def test_la_ruta_interna_valida_los_datos(campo, padres):
+    respuesta = interno().post(INTERNA, {**TITULAR, campo: 0}, format="json")
+    assert (respuesta.status_code, list(respuesta.json())) == (400, [campo])
+    assert padres.consultas == []

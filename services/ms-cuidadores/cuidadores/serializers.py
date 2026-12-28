@@ -45,9 +45,6 @@ class TitularSerializer(serializers.Serializer):
     institucion_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1)
     estudiante_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1)
     perfil_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1)
-    cedula = serializers.CharField(max_length=10)
-    nombres = serializers.CharField(max_length=100)
-    apellidos = serializers.CharField(max_length=100)
 
 
 class RechazoSerializer(serializers.Serializer):

@@ -276,21 +276,31 @@ class TitularInternoView(APIView):
         tags=["Internos"],
         summary="Crear el pase del propio padre al quedar vigente su vínculo",
         description=(
-            "Solo para ms-estudiantes, con `X-Internal-Service-Token`. Crea el cuidador `es_titular` y su "
-            "autorización aprobada, fuera del cupo y sin otra cuenta. Repetir la llamada devuelve el mismo pase."
+            "Solo para ms-estudiantes, con `X-Internal-Service-Token`, cuando el vínculo del padre queda vigente. "
+            "Crea el cuidador `es_titular` y su autorización aprobada, fuera del cupo y sin otra cuenta. La cédula "
+            "y los nombres se leen de ms-identidades, nunca del cuerpo. Repetir la llamada devuelve el mismo pase."
         ),
         request=TitularSerializer,
         responses={
             200: AutorizacionDetalleSerializer,
             400: DATOS_INVALIDOS,
             401: OpenApiResponse(DetalleErrorSerializer, "Falta el token de servicio o no es válido."),
-            409: OpenApiResponse(DetalleErrorSerializer, "El padre está bloqueado para ese estudiante."),
+            409: OpenApiResponse(
+                DetalleErrorSerializer,
+                "El perfil no es padre activo del plantel en ms-identidades, o está bloqueado para ese estudiante.",
+            ),
+            503: OpenApiResponse(DetalleErrorSerializer, "ms-identidades no respondió: se puede reintentar."),
         },
     )
     def post(self, request):
         datos = TitularSerializer(data=request.data)
         datos.is_valid(raise_exception=True)
-        return _responder(request, autorizaciones.autorizar_titular(**datos.validated_data))
+        padre = puertos.padres().datos_padre(
+            institucion_id=datos.validated_data["institucion_id"], perfil_id=datos.validated_data["perfil_id"]
+        )
+        if padre is None:
+            raise autorizaciones.ConflictoAutorizacion("El perfil no es un padre activo de este plantel.")
+        return _responder(request, autorizaciones.autorizar_titular(**datos.validated_data, **padre))
 
 
 class VerificacionInternaView(APIView):

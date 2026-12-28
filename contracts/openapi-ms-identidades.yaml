@@ -209,6 +209,57 @@ paths:
                 $ref: '#/components/schemas/DetalleError'
           description: Falta ms-auth, MinIO o la llave de cifrado. Si el alta quedó
             guardada sin enviar la clave, repetir la misma alta la envía.
+  /api/v1/identidades/internos/padres/{perfil_id}/:
+    get:
+      operationId: padre_en_plantel_interno
+      description: Para `ms-cuidadores`, al crear el pase del propio padre (`es_titular`).
+        Solo responde si el perfil tiene la membresía `PADRE` activa en `institucion_id`;
+        si no, 404 sin decir por qué.
+      summary: Datos de un padre activo del plantel
+      parameters:
+      - in: query
+        name: institucion_id
+        schema:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        required: true
+      - in: path
+        name: perfil_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Internos
+      security:
+      - TokenServicioInterno: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PadreInterno'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta `X-Internal-Service-Token` o no es válido.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El perfil no existe o no es padre activo de ese plantel.
   /api/v1/identidades/internos/perfiles/:
     post:
       operationId: crear_perfil_interno
@@ -1240,6 +1291,30 @@ components:
       - membresia
       - nombres
       - telefono
+      - usuario_id
+    PadreInterno:
+      type: object
+      properties:
+        perfil_id:
+          type: integer
+          readOnly: true
+        usuario_id:
+          type: integer
+          readOnly: true
+        cedula:
+          type: string
+          readOnly: true
+        nombres:
+          type: string
+          readOnly: true
+        apellidos:
+          type: string
+          readOnly: true
+      required:
+      - apellidos
+      - cedula
+      - nombres
+      - perfil_id
       - usuario_id
     PaginatedMembresiaList:
       type: object

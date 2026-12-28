@@ -949,3 +949,24 @@ def test_compose_auditoria_separa_migrador_y_usuario_minimos_privilegios():
         assert svc["environment"]["DB_USER"] == "usr_auditoria"
         assert svc["depends_on"]["ms-auditoria-migrate"]["condition"] == "service_completed_successfully"
         assert svc["depends_on"]["sql-init"]["condition"] == "service_completed_successfully"
+
+
+def test_compose_programa_la_retencion_de_fotos_de_ms_cuidadores():
+    services = _resolve_compose_config()["services"]
+    cron, api = services["ms-cuidadores-retencion"], services["ms-cuidadores"]
+
+    orden = " ".join(cron["command"])
+    assert "python manage.py aplicar_retencion ||" in orden and "while true" in orden
+    assert "sleep $${RETENCION_INTERVALO_SEGUNDOS}" in orden
+    assert cron["environment"]["RETENCION_INTERVALO_SEGUNDOS"] == "3600"
+    # La misma base, el mismo MinIO y las mismas llaves que la API: borra lo que ella guardó.
+    entorno = {k: v for k, v in cron["environment"].items() if k != "RETENCION_INTERVALO_SEGUNDOS"}
+    assert entorno == api["environment"]
+    assert [s["source"] for s in cron["secrets"]] == [s["source"] for s in api["secrets"]]
+    assert cron["build"] == api["build"]
+    assert cron["restart"] == "unless-stopped"
+    assert set(cron["networks"]) == {"backend_internal"} and not cron.get("ports")
+    assert {nombre: dep["condition"] for nombre, dep in cron["depends_on"].items()} == {
+        "ms-cuidadores": "service_healthy",
+        "minio-init": "service_completed_successfully",
+    }
