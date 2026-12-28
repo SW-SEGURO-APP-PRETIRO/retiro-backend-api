@@ -4,6 +4,143 @@ info:
   version: 0.1.0
   description: Perfiles civiles y membresías por plantel.
 paths:
+  /api/v1/identidades/administradores/:
+    post:
+      operationId: alta_administrador
+      description: 'Exige `step_up: true`. Crea la cuenta en `ms-auth`, guarda perfil
+        y membresía en el plantel del token y pide a `ms-auth` que envíe la clave
+        temporal por correo. En el primer ingreso la cuenta debe cambiarla y enrolar
+        TOTP. El plantel es el del token: no se abre una postulación nueva. Sin foto
+        ni jornada.'
+      summary: Dar de alta a otro administrador escolar del plantel
+      tags:
+      - Altas
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DatosPersona'
+        required: true
+      security:
+      - BearerJWT: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AltaConCuenta'
+          description: Cuenta, perfil y membresía creados; la clave salió por correo.
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AltaConCuenta'
+          description: 'La misma alta ya estaba guardada con la cuenta pendiente:
+            se reenvió la clave. En el cuidador fijo, también si la cuenta ya estaba
+            activa: entonces no se envía clave (`clave_temporal: CUENTA_ACTIVA`).'
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: 'No es un administrador escolar activo del plantel, o falta
+            `step_up: true`.'
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El correo ya tiene una cuenta, la cédula ya está registrada
+            o la cuenta ya tiene un rol activo.
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta ms-auth, MinIO o la llave de cifrado. Si el alta quedó
+            guardada sin enviar la clave, repetir la misma alta la envía.
+  /api/v1/identidades/cuidadores-fijos/:
+    post:
+      operationId: alta_cuidador_fijo
+      description: 'Exige `step_up: true`. Crea la cuenta en `ms-auth`, guarda perfil
+        y membresía en el plantel del token y pide a `ms-auth` que envíe la clave
+        temporal por correo. En el primer ingreso la cuenta debe cambiarla y enrolar
+        TOTP. La llama `ms-cuidadores` al aprobar al fijo, con el JWT del administrador
+        que aprueba. Sin foto ni jornada. Devuelve `perfil_id`, que `ms-cuidadores`
+        guarda en el cuidador.'
+      summary: Crear la cuenta de un cuidador fijo aprobado
+      tags:
+      - Altas
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DatosPersona'
+        required: true
+      security:
+      - BearerJWT: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AltaConCuenta'
+          description: Cuenta, perfil y membresía creados; la clave salió por correo.
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AltaConCuenta'
+          description: 'La misma alta ya estaba guardada con la cuenta pendiente:
+            se reenvió la clave. En el cuidador fijo, también si la cuenta ya estaba
+            activa: entonces no se envía clave (`clave_temporal: CUENTA_ACTIVA`).'
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: 'No es un administrador escolar activo del plantel, o falta
+            `step_up: true`.'
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El correo ya tiene una cuenta, la cédula ya está registrada
+            o la cuenta ya tiene un rol activo.
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta ms-auth, MinIO o la llave de cifrado. Si el alta quedó
+            guardada sin enviar la clave, repetir la misma alta la envía.
   /api/v1/identidades/guardias/:
     post:
       operationId: alta_guardia
@@ -36,7 +173,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/AltaConCuenta'
           description: 'La misma alta ya estaba guardada con la cuenta pendiente:
-            se reenvió la clave.'
+            se reenvió la clave. En el cuidador fijo, también si la cuenta ya estaba
+            activa: entonces no se envía clave (`clave_temporal: CUENTA_ACTIVA`).'
         '400':
           content:
             application/json:
@@ -205,6 +343,57 @@ paths:
               schema:
                 $ref: '#/components/schemas/DetalleError'
           description: La página pedida no existe.
+  /api/v1/identidades/internos/padres/{perfil_id}/:
+    get:
+      operationId: padre_en_plantel_interno
+      description: Para `ms-cuidadores`, al crear el pase del propio padre (`es_titular`).
+        Solo responde si el perfil tiene la membresía `PADRE` activa en `institucion_id`;
+        si no, 404 sin decir por qué.
+      summary: Datos de un padre activo del plantel
+      parameters:
+      - in: query
+        name: institucion_id
+        schema:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        required: true
+      - in: path
+        name: perfil_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Internos
+      security:
+      - TokenServicioInterno: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PadreInterno'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta `X-Internal-Service-Token` o no es válido.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El perfil no existe o no es padre activo de ese plantel.
   /api/v1/identidades/internos/perfiles/:
     post:
       operationId: crear_perfil_interno
@@ -639,7 +828,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/AltaConCuenta'
           description: 'La misma alta ya estaba guardada con la cuenta pendiente:
-            se reenvió la clave.'
+            se reenvió la clave. En el cuidador fijo, también si la cuenta ya estaba
+            activa: entonces no se envía clave (`clave_temporal: CUENTA_ACTIVA`).'
         '400':
           content:
             application/json:
@@ -795,9 +985,10 @@ components:
           - $ref: '#/components/schemas/ClaveTemporalEnum'
           readOnly: true
           description: |-
-            La clave sale solo por correo: nunca aparece en la respuesta.
+            La clave sale solo por correo: nunca aparece en la respuesta. `CUENTA_ACTIVA`: solo en el alta del cuidador fijo repetida cuando su cuenta ya estaba activa; no se envió otra clave.
 
             * `ENVIADA` - ENVIADA
+            * `CUENTA_ACTIVA` - CUENTA_ACTIVA
       required:
       - apellidos
       - asignada_en
@@ -941,8 +1132,11 @@ components:
     ClaveTemporalEnum:
       enum:
       - ENVIADA
+      - CUENTA_ACTIVA
       type: string
-      description: '* `ENVIADA` - ENVIADA'
+      description: |-
+        * `ENVIADA` - ENVIADA
+        * `CUENTA_ACTIVA` - CUENTA_ACTIVA
     Contexto:
       type: object
       properties:
@@ -994,6 +1188,34 @@ components:
       - nombres
       - rol
       - usuario_id
+    DatosPersona:
+      type: object
+      description: El plantel sale del token. `institucion_id`, `rol` o `usuario_id`
+        en el cuerpo se ignoran.
+      properties:
+        correo:
+          type: string
+          format: email
+          description: Ahí llega la clave temporal. No se guarda aquí.
+          maxLength: 254
+        cedula:
+          type: string
+          maxLength: 10
+        nombres:
+          type: string
+          maxLength: 100
+        apellidos:
+          type: string
+          maxLength: 100
+        telefono:
+          type: string
+          default: ''
+          maxLength: 15
+      required:
+      - apellidos
+      - cedula
+      - correo
+      - nombres
     DetalleError:
       type: object
       properties:
@@ -1227,6 +1449,30 @@ components:
       - membresia
       - nombres
       - telefono
+      - usuario_id
+    PadreInterno:
+      type: object
+      properties:
+        perfil_id:
+          type: integer
+          readOnly: true
+        usuario_id:
+          type: integer
+          readOnly: true
+        cedula:
+          type: string
+          readOnly: true
+        nombres:
+          type: string
+          readOnly: true
+        apellidos:
+          type: string
+          readOnly: true
+      required:
+      - apellidos
+      - cedula
+      - nombres
+      - perfil_id
       - usuario_id
     PaginatedMembresiaInternaList:
       type: object

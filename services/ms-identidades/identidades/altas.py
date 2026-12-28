@@ -1,4 +1,7 @@
-"""Alta de padre y de guardia con cuenta propia y clave temporal por correo (BE-1.8).
+"""Alta de padre, guardia y administrador escolar adicional, con cuenta propia y clave temporal por correo.
+
+BE-1.8 (padre y guardia) y BE-1.9 (otro `ADMIN_ESCOLAR` del mismo plantel, sin abrir una postulación).
+El cuidador fijo (BE-2.4) usa la misma alta: la pide `ms-cuidadores` al aprobarlo, con el JWT del administrador.
 
 1. Se valida todo antes de tocar otro servicio: permiso con `step_up`, datos, jornada y foto.
 2. `ms-auth` crea la cuenta `PENDIENTE` (nadie puede ingresar con ella).
@@ -33,6 +36,8 @@ from shared.event_bus import publicar_evento_auditoria
 from shared.fotos_documento import FotoDocumentoInvalidaError, cifrar_foto_documento
 
 EVENTO_CREADA = "membresia.creada"
+# Valor de `clave_temporal` en la respuesta cuando no se envió clave porque la cuenta ya estaba activa.
+CUENTA_ACTIVA = "CUENTA_ACTIVA"
 PREFIJO_FOTO = "identidades/padres/"
 
 logger = logging.getLogger(__name__)
@@ -67,13 +72,35 @@ def alta_guardia(
     return _alta(actor, rol=Rol.GUARDIA, correo=correo, persona=persona, jornada=jornada, ip_origen=ip_origen)
 
 
+
+def alta_administrador(actor, *, correo: str, ip_origen: str | None = None, **persona):
+    """Otro administrador del plantel del actor (BE-1.9). No pasa por `ms-instituciones`: el plantel
+    ya está aprobado, y la cuenta nace con clave temporal, no con la que eligió un postulante.
+    """
+    return _alta(actor, rol=Rol.ADMIN_ESCOLAR, correo=correo, persona=persona, ip_origen=ip_origen)
+
+
+
+def alta_cuidador_fijo(actor, *, correo: str, ip_origen: str | None = None, **persona):
+    """Cuenta del cuidador fijo que el colegio acaba de aprobar en `ms-cuidadores` (BE-2.4).
+
+    Sin foto: la del documento del fijo ya la guarda `ms-cuidadores`. Repetirla con los mismos
+    datos devuelve la misma membresía y reenvía la clave; con otro correo o la cédula de otra
+    persona, 409.
+    """
+    return _alta(actor, rol=Rol.CUIDADOR_FIJO, correo=correo, persona=persona, ip_origen=ip_origen)
+
+
 def _alta(actor, *, rol, correo, persona, jornada=None, foto=None, ip_origen=None):
     """Devuelve `(membresia, creada)`. `creada` es False cuando solo se reenvió la clave."""
     jornada = jornada or {}
     _exigir_permiso(actor)
     foto_cifrada = _validar(actor, rol, persona, jornada, foto)
 
-    usuario_id = cuentas_auth.cuentas().crear(correo)
+    try:
+        usuario_id = cuentas_auth.cuentas().crear(correo)
+    except cuentas_auth.CorreoConCuenta as exc:
+        return _cuenta_ya_activa(actor, rol, persona, exc), False
     perfil = PerfilPersona.objects.filter(usuario_id=usuario_id).first()
     if perfil is None:
         membresia = _guardar(actor, usuario_id, rol, persona, jornada, foto_cifrada, ip_origen)
@@ -176,6 +203,26 @@ def _alta_repetida(actor, perfil: PerfilPersona, rol, persona, jornada) -> Membr
     }
     if guardados != {**persona, **_jornada_en_tabla(jornada)}:
         raise ConflictoMembresia("Esta alta ya está guardada con otros datos. Repítala con los mismos datos.")
+    return membresia
+
+
+def _cuenta_ya_activa(actor, rol, persona, conflicto) -> MembresiaInstitucion:
+    """El fijo ya tiene su cuenta activa: `ms-cuidadores` repite el alta porque no recibió el `perfil_id`.
+
+    Solo para `CUIDADOR_FIJO`, como se acordó en #27: esa cuenta debe tener el perfil con la misma cédula y
+    los mismos datos, y la membresía `CUIDADOR_FIJO` activa en este plantel. No se reenvía la clave: la
+    cuenta ya la usó o la tiene vigente. Si algo no coincide, sigue el 409: el correo puede ser de otra persona.
+    """
+    if rol != Rol.CUIDADOR_FIJO or conflicto.usuario_id is None:
+        raise conflicto
+    perfil = PerfilPersona.objects.filter(usuario_id=conflicto.usuario_id).first()
+    if perfil is None:
+        raise conflicto
+    membresia = _alta_repetida(actor, perfil, rol, persona, {})
+    membresia.clave_temporal = CUENTA_ACTIVA
+    logger.info(
+        "Alta de fijo repetida con la cuenta ya activa. cuenta=%s membresia=%s", perfil.usuario_id, membresia.pk
+    )
     return membresia
 
 

@@ -15,6 +15,8 @@ from identidades.serializers import (
     CrearPerfilSerializer,
     DetalleErrorSerializer,
     MembresiaInternaSerializer,
+    PadreEnPlantelConsultaSerializer,
+    PadreInternoSerializer,
     PerfilCreadoSerializer,
     SustitucionSerializer,
     SustituirAdministradorSerializer,
@@ -41,6 +43,30 @@ class ContextoView(InternaView):
     def get(self, request, usuario_id: int):
         perfil, membresias = internos.contexto(usuario_id)
         return Response(ContextoSerializer({"perfil_id": perfil.pk, "membresias": membresias}).data)
+
+
+class PadreInternoView(InternaView):
+    @extend_schema(
+        operation_id="padre_en_plantel_interno",
+        tags=["Internos"],
+        summary="Datos de un padre activo del plantel",
+        description=(
+            "Para `ms-cuidadores`, al crear el pase del propio padre (`es_titular`). Solo responde si el perfil "
+            "tiene la membresía `PADRE` activa en `institucion_id`; si no, 404 sin decir por qué."
+        ),
+        parameters=[PadreEnPlantelConsultaSerializer],
+        responses={
+            200: PadreInternoSerializer,
+            400: DATOS_INVALIDOS,
+            401: SIN_TOKEN,
+            404: OpenApiResponse(DetalleErrorSerializer, "El perfil no existe o no es padre activo de ese plantel."),
+        },
+    )
+    def get(self, request, perfil_id: int):
+        consulta = PadreEnPlantelConsultaSerializer(data=request.query_params)
+        consulta.is_valid(raise_exception=True)
+        perfil = internos.padre_en_plantel(perfil_id, consulta.validated_data["institucion_id"])
+        return Response(PadreInternoSerializer(perfil).data)
 
 
 class PerfilesView(InternaView):

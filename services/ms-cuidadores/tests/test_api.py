@@ -347,7 +347,7 @@ def test_el_padre_solicita_un_fijo_y_el_colegio_lo_aprueba(vinculados, almacen, 
     assert cuerpo["correo_registrado"] is None and cuerpo["datos_en_conflicto"] is None
     assert len(almacen.objetos) == 1 and len(vinculados) == 1  # con el JWT del padre
 
-    monkeypatch.setattr(puertos, "cuentas", lambda: Cuentas())
+    monkeypatch.setattr(puertos, "cuentas", lambda token: Cuentas())
     aprobada = cliente().post(f"{URL}{cuerpo['id']}/aprobar/")
     assert aprobada.status_code == 200, aprobada.json()
     assert (aprobada.json()["estado"], aprobada.json()["vigente"]) == ("APROBADA", True)
@@ -362,11 +362,11 @@ def test_el_padre_crea_un_temporal(vinculados):
 
 def test_si_falla_la_cuenta_responde_503_y_queda_aprobada(vinculados, monkeypatch):
     pk = padre().post(f"{URL}fijos/", alta_fijo(), format="multipart").json()["id"]
-    monkeypatch.setattr(puertos, "cuentas", lambda: Cuentas(falla=True))
+    monkeypatch.setattr(puertos, "cuentas", lambda token: Cuentas(falla=True))
     respuesta = cliente().post(f"{URL}{pk}/aprobar/")
     assert respuesta.status_code == 503
     assert "quedó aprobada" in respuesta.json()["detalle"]
-    monkeypatch.setattr(puertos, "cuentas", lambda: Cuentas())
+    monkeypatch.setattr(puertos, "cuentas", lambda token: Cuentas())
     assert cliente().post(f"{URL}{pk}/aprobar/").status_code == 200
     assert cliente().post(f"{URL}{pk}/aprobar/").status_code == 409
 
@@ -466,8 +466,7 @@ def test_revocar_publica_el_evento(monkeypatch, django_capture_on_commit_callbac
 # --- Pase del propio padre (ruta interna) ---
 
 INTERNA = "/api/v1/cuidadores/internos/titulares/"
-TITULAR = {"institucion_id": PLANTEL, "estudiante_id": 5, "perfil_id": PADRE, "cedula": cedula(50),
-           "nombres": "Luis", "apellidos": "Mena"}
+TITULAR = {"institucion_id": PLANTEL, "estudiante_id": 5, "perfil_id": PADRE}
 
 
 def interno(token=None):
@@ -476,7 +475,7 @@ def interno(token=None):
     return api
 
 
-def test_ms_estudiantes_crea_el_pase_del_padre_sin_duplicar():
+def test_ms_estudiantes_crea_el_pase_del_padre_sin_duplicar(padres):
     primera = interno().post(INTERNA, TITULAR, format="json")
     assert primera.status_code == 200, primera.json()
     cuerpo = primera.json()
@@ -505,6 +504,8 @@ def test_el_token_de_servicio_no_abre_las_demas_rutas():
     assert interno().get(URL).status_code == 401
 
 
-def test_la_ruta_interna_valida_los_datos():
-    respuesta = interno().post(INTERNA, {**TITULAR, "cedula": "1700000000"}, format="json")
-    assert (respuesta.status_code, list(respuesta.json())) == (400, ["cedula"])
+@pytest.mark.parametrize("campo", ["institucion_id", "estudiante_id", "perfil_id"])
+def test_la_ruta_interna_valida_los_datos(campo, padres):
+    respuesta = interno().post(INTERNA, {**TITULAR, campo: 0}, format="json")
+    assert (respuesta.status_code, list(respuesta.json())) == (400, [campo])
+    assert padres.consultas == []

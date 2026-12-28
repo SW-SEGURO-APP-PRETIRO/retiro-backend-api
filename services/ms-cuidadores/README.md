@@ -101,7 +101,7 @@ Contrato: [`contracts/openapi-ms-cuidadores.yaml`](../../contracts/openapi-ms-cu
 | `POST /api/v1/cuidadores/bloqueos/<id>/levantar/` | `ADMIN_ESCOLAR` + `step_up` |
 | `GET /api/v1/cuidadores/conflictos/` y `GET .../conflictos/<id>/` | `ADMIN_ESCOLAR`. El detalle incluye los dos correos. |
 | `POST /api/v1/cuidadores/conflictos/<id>/resolver/` | `ADMIN_ESCOLAR` + `step_up`. Cuerpo: `{"aceptar": true}` o `false`. |
-| `POST /api/v1/cuidadores/internos/titulares/` | Solo `ms-estudiantes`, con `X-Internal-Service-Token`. Crea el pase del propio padre. |
+| `POST /api/v1/cuidadores/internos/titulares/` | Solo `ms-estudiantes`, con `X-Internal-Service-Token`, al quedar vigente el vínculo: `{institucion_id, estudiante_id, perfil_id}`. Crea el pase del propio padre; la cédula y los nombres los lee de `ms-identidades` (`internos/padres/<perfil_id>/`). 409 si no es padre activo del plantel. |
 | `GET /api/v1/cuidadores/internos/autorizaciones/<id>/verificacion/?institucion_id=` | Solo `ms-retiros`, con `X-Internal-Service-Token`. Dice si puede retirar hoy y por qué. |
 
 El listado admite los filtros `estado`, `tipo` y `estudiante_id`; 20 por página, máximo 100.
@@ -113,7 +113,17 @@ Todos fallan cerrados: si no responden, no se concede nada y la respuesta es 503
 - **Vínculos:** `GET /api/v1/estudiantes/relaciones-padre-estudiante/?estudiante_id=` en
   `MS_ESTUDIANTES_URL`, con el JWT del padre. Representa si hay un vínculo vigente con ese plantel,
   ese perfil y ese estudiante. Sin `MS_ESTUDIANTES_URL`, nadie representa a nadie.
-- **Almacén de fotos** y **cuentas del fijo:** sin conectar; responden 503 hasta BE-5.2 y `ms-auth`.
+- **Cuentas del fijo:** al aprobar, `POST /api/v1/identidades/cuidadores-fijos/` en `MS_IDENTIDADES_URL`,
+  con el JWT del administrador que aprueba (`ADMIN_ESCOLAR` + `step_up`). `ms-identidades` crea la cuenta en
+  `ms-auth`, el perfil y la membresía `CUIDADOR_FIJO`, y envía la clave temporal por correo. Solo se acepta un
+  `perfil_id` entero positivo, con el rol y el plantel esperados. Si no responde, 503 y la autorización queda
+  aprobada: repetir la aprobación reintenta solo la cuenta. Si el correo o la cédula ya son de otra cuenta, 409.
+  Sin `MS_IDENTIDADES_URL`, 503.
+  Si la cuenta se creó y activó pero la respuesta con el `perfil_id` no llegó, repetir la aprobación lo recupera:
+  `ms-identidades` reconoce la misma alta y devuelve el mismo `perfil_id` sin enviar otra clave.
+- **Almacén de fotos:** MinIO/S3 con `MINIO_ENDPOINT_URL`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`,
+  `MINIO_BUCKET_DOCUMENTOS` y `MINIO_REGION`; el bucket lo crea `minio-init` en Compose. Las fotos van cifradas con
+  Fernet y la clave del objeto no revela la cédula. Sin `MINIO_ENDPOINT_URL`, registrar un cuidador responde 503.
 - **Rutas internas:** exigen `INTERNAL_SERVICE_TOKEN`, de al menos 32 caracteres. Vacío: nadie entra.
 
 ## Eventos

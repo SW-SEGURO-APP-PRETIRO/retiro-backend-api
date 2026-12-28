@@ -8,10 +8,11 @@ from identidades.views import (
     MiPerfilView,
     PerfilEnPlantelView,
 )
-from identidades.views_altas import AltaGuardiaView, AltaPadreView
+from identidades.views_altas import AltaAdministradorView, AltaCuidadorFijoView, AltaGuardiaView, AltaPadreView
 from identidades.views_internas import (
     ContextoView,
     MembresiasInternasView,
+    PadreInternoView,
     PerfilesView,
     PerfilView,
     SustituirAdministradorView,
@@ -37,6 +38,7 @@ urlpatterns = [
     path(f"{INTERNOS}usuarios/<int:usuario_id>/contexto/", ContextoView.as_view(), name="contexto-interno"),
     path(f"{INTERNOS}perfiles/", PerfilesView.as_view(), name="perfiles-internos"),
     path(f"{INTERNOS}perfiles/<int:usuario_id>/", PerfilView.as_view(), name="perfil-interno"),
+    path(f"{INTERNOS}padres/<int:perfil_id>/", PadreInternoView.as_view(), name="padre-interno"),
     path(f"{INTERNOS}membresias/", MembresiasInternasView.as_view(), name="membresias-internas"),
     path(
         f"{INTERNOS}administradores/sustituir/",
@@ -45,4 +47,6 @@ urlpatterns = [
     ),
     path("api/v1/identidades/padres/", AltaPadreView.as_view(), name="alta-padre"),
     path("api/v1/identidades/guardias/", AltaGuardiaView.as_view(), name="alta-guardia"),
+    path("api/v1/identidades/administradores/", AltaAdministradorView.as_view(), name="alta-administrador"),
+    path("api/v1/identidades/cuidadores-fijos/", AltaCuidadorFijoView.as_view(), name="alta-cuidador-fijo"),
 ]

@@ -10,8 +10,17 @@ from rest_framework.test import APIClient
 
 from identidades import almacen, cuentas_auth, internos
 from identidades.models import AvisoPendiente, MembresiaInstitucion
-from tests.conftest import OTRO_PLANTEL, PLANTEL, cedula, crear_membresia, crear_perfil
-from tests.test_altas import CUENTA, AlmacenEspia, CuentasDoble, alta_de_guardia, alta_de_padre
+from tests.conftest import (
+    CUENTA,
+    OTRO_PLANTEL,
+    PLANTEL,
+    AlmacenEspia,
+    CuentasDoble,
+    cedula,
+    crear_membresia,
+    crear_perfil,
+)
+from tests.test_altas import alta_de_guardia, alta_de_padre
 from tests.test_api import cliente as cliente_jwt
 from tests.test_api import redis_falso
 

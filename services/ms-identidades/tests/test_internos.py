@@ -203,3 +203,76 @@ def test_tras_la_baja_puede_recibir_otro_rol(admin):
     crear_perfil(20)
     crear_membresia(20, "PADRE", OTRO_PLANTEL, estado="INACTIVA")
     assert alta_membresia(admin, usuario_id=20, rol="CUIDADOR_FIJO").estado == "ACTIVA"
+
+
+# --- Padre titular (#28): lo consulta ms-cuidadores ---
+
+
+def padre_interno(api, perfil_id, institucion_id=PLANTEL):
+    return api.get(f"{BASE}padres/{perfil_id}/", {"institucion_id": institucion_id})
+
+
+def test_un_padre_activo_del_plantel_entrega_solo_los_datos_del_pase(interno):
+    perfil = crear_perfil(12, telefono="0991234567", foto_documento_key="documentos/12.bin")
+    crear_membresia(12, "PADRE")
+    respuesta = padre_interno(interno, perfil.pk)
+    assert respuesta.status_code == 200
+    assert respuesta.json() == {
+        "perfil_id": perfil.pk, "usuario_id": 12, "cedula": cedula(12), "nombres": "Ana", "apellidos": "Pérez",
+    }
+
+
+@pytest.mark.parametrize(
+    "membresias",
+    [
+        [],
+        [("PADRE", OTRO_PLANTEL, "ACTIVA")],
+        [("PADRE", PLANTEL, "INACTIVA")],
+        [("PADRE", PLANTEL, "INACTIVA"), ("PADRE", OTRO_PLANTEL, "ACTIVA")],
+        [("GUARDIA", PLANTEL, "ACTIVA")],
+        [("CUIDADOR_FIJO", PLANTEL, "ACTIVA")],
+        [("ADMIN_ESCOLAR", PLANTEL, "ACTIVA")],
+    ],
+)
+def test_quien_no_es_padre_activo_del_plantel_responde_igual_que_uno_inexistente(membresias, interno):
+    perfil = crear_perfil(12)
+    for rol, plantel, estado in membresias:
+        jornada = {"puerta_id": 1, "hora_inicio": "07:00", "hora_fin": "13:00", "dias_semana": "1,2,3,4,5"}
+        crear_membresia(12, rol, plantel, estado=estado, **(jornada if rol == "GUARDIA" else {}))
+    respuesta = padre_interno(interno, perfil.pk)
+    inexistente = padre_interno(interno, perfil.pk + 999)
+    assert (respuesta.status_code, inexistente.status_code) == (404, 404)
+    assert respuesta.json() == inexistente.json()
+    assert cedula(12) not in respuesta.content.decode()
+
+
+@pytest.mark.parametrize("consulta", [{}, {"institucion_id": ""}, {"institucion_id": "0"},
+                                      {"institucion_id": "-1"}, {"institucion_id": "uno"},
+                                      {"institucion_id": str(2**63)}])
+def test_sin_plantel_valido_es_400(consulta, interno):
+    perfil = crear_perfil(12)
+    crear_membresia(12, "PADRE")
+    respuesta = interno.get(f"{BASE}padres/{perfil.pk}/", consulta)
+    assert respuesta.status_code == 400 and list(respuesta.json()) == ["institucion_id"]
+
+
+@pytest.mark.parametrize("perfil_id", [0, 2**63 - 1, 2**63, 10**30])
+def test_un_perfil_id_fuera_de_rango_es_404(perfil_id, interno):
+    assert padre_interno(interno, perfil_id).status_code == 404
+
+
+@pytest.mark.parametrize("token", [None, "", "otro-token"])
+def test_los_datos_del_padre_exigen_el_token_de_servicio(token):
+    perfil = crear_perfil(12)
+    crear_membresia(12, "PADRE")
+    api = APIClient()
+    if token is not None:
+        api.credentials(HTTP_X_INTERNAL_SERVICE_TOKEN=token)
+    respuesta = padre_interno(api, perfil.pk)
+    assert respuesta.status_code == 401 and cedula(12) not in respuesta.content.decode()
+
+
+def test_el_jwt_de_una_persona_no_entrega_los_datos_del_padre(admin):
+    perfil = crear_perfil(12)
+    crear_membresia(12, "PADRE")
+    assert padre_interno(cliente_jwt(), perfil.pk).status_code == 401
