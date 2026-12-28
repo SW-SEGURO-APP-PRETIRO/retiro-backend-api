@@ -9,6 +9,9 @@ x-django-env-base: &django-env-base
   JWT_PUBLIC_KEY_PATH: /run/secrets/jwt_public_key
   REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}@redis:6379/0
   RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:?Set RABBITMQ_DEFAULT_USER in .env}:${RABBITMQ_DEFAULT_PASS:?Set RABBITMQ_DEFAULT_PASS in .env}@rabbitmq:5672/
+  DB_ENCRYPT: ${DB_ENCRYPT:-true}
+  DB_TRUST_SERVER_CERTIFICATE: ${DB_TRUST_SERVER_CERTIFICATE:-false}
+  DB_SERVER_CERTIFICATE: ${DB_SERVER_CERTIFICATE:-}
 
 x-django-service-base: &django-service-base
   restart: unless-stopped
@@ -17,6 +20,8 @@ x-django-service-base: &django-service-base
   environment: *django-env-base
   secrets:
     - jwt_public_key
+  volumes:
+    - ${SQLSERVER_CA_CERT_FILE:?Set SQLSERVER_CA_CERT_FILE in .env}:/usr/local/share/ca-certificates/retiro-sqlserver-ca.crt:ro
   depends_on:
     sql-init:
       condition: service_completed_successfully
@@ -33,6 +38,8 @@ x-django-worker-base: &django-worker-base
   environment: *django-env-base
   secrets:
     - jwt_public_key
+  volumes:
+    - ${SQLSERVER_CA_CERT_FILE:?Set SQLSERVER_CA_CERT_FILE in .env}:/usr/local/share/ca-certificates/retiro-sqlserver-ca.crt:ro
   depends_on:
     sql-init:
       condition: service_completed_successfully
@@ -59,18 +66,30 @@ secrets:
     file: ${HMAC_PASES_KEY_FILE:?Set HMAC_PASES_KEY_FILE in .env}
   fernet_key:
     file: ${FERNET_KEY_FILE:?Set FERNET_KEY_FILE in .env}
+  sqlserver_tls_cert:
+    file: ${SQLSERVER_TLS_CERT_FILE:?Set SQLSERVER_TLS_CERT_FILE in .env}
+  sqlserver_tls_key:
+    file: ${SQLSERVER_TLS_KEY_FILE:?Set SQLSERVER_TLS_KEY_FILE in .env}
 
 services:
   sqlserver:
     image: mcr.microsoft.com/mssql/server:2022-latest
+    user: "0:0"
+    entrypoint: ["/bin/sh", "/sql-init/start-sqlserver.sh"]
+    command: ["/opt/mssql/bin/sqlservr"]
     networks:
       - backend_internal
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env}
       MSSQL_PID: Developer
+    secrets:
+      - sqlserver_tls_cert
+      - sqlserver_tls_key
     volumes:
       - sqlserver_data:/var/opt/mssql
+      - ./sql-init/start-sqlserver.sh:/sql-init/start-sqlserver.sh:ro
+      - ./sql-init/mssql.conf:/var/opt/mssql/mssql.conf:ro
     healthcheck:
       test: ["CMD-SHELL", "SQLCMDPASSWORD=\"$$MSSQL_SA_PASSWORD\" /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -Q \"SELECT 1\" || exit 1"]
       interval: 10s
@@ -204,7 +223,7 @@ services:
       - edge
       - backend_internal
     ports:
-      - "127.0.0.1:${GATEWAY_HOST_PORT:-8443}:443"
+      - "${GATEWAY_BIND_ADDRESS:-127.0.0.1}:${GATEWAY_HOST_PORT:-8443}:443"
     environment:
       GATEWAY_SITE_ADDRESS: ${GATEWAY_SITE_ADDRESS:-localhost}
       GATEWAY_TLS: ${GATEWAY_TLS:-internal}
@@ -245,10 +264,6 @@ services:
       DB_NAME: db_instituciones
       DB_USER: usr_instituciones
       DB_PASSWORD: ${DB_INSTITUCIONES_PASSWORD:?Set DB_INSTITUCIONES_PASSWORD in .env}
-      DB_ENCRYPT: ${DB_ENCRYPT:-true}
-      # SQL Server en Compose local usa certificado autofirmado; en producción fijar false + DB_SERVER_CERTIFICATE.
-      DB_TRUST_SERVER_CERTIFICATE: ${DB_TRUST_SERVER_CERTIFICATE:-true}
-      DB_SERVER_CERTIFICATE: ${DB_SERVER_CERTIFICATE:-}
       MS_AUTH_URL: http://ms-auth:8000
       MS_AUTH_TIMEOUT_SECONDS: ${MS_AUTH_TIMEOUT_SECONDS:-5.0}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
@@ -270,10 +285,6 @@ services:
       SERVICE_NAME: ms-identidades
       DJANGO_SECRET_KEY: ${MS_IDENTIDADES_SECRET_KEY:?Set MS_IDENTIDADES_SECRET_KEY in .env}
       DJANGO_DEBUG: ${DJANGO_DEBUG:-false}
-      DB_ENCRYPT: ${DB_ENCRYPT:-true}
-      # SQL Server en Compose local usa certificado autofirmado; en producción fijar false + DB_SERVER_CERTIFICATE.
-      DB_TRUST_SERVER_CERTIFICATE: ${DB_TRUST_SERVER_CERTIFICATE:-true}
-      DB_SERVER_CERTIFICATE: ${DB_SERVER_CERTIFICATE:-}
       DB_HOST: sqlserver
       DB_PORT: "1433"
       DB_NAME: db_identidades
@@ -325,10 +336,6 @@ services:
       DB_NAME: db_identidades
       DB_USER: usr_identidades
       DB_PASSWORD: ${DB_IDENTIDADES_PASSWORD:?Set DB_IDENTIDADES_PASSWORD in .env}
-      DB_ENCRYPT: ${DB_ENCRYPT:-true}
-      # Mismos valores que ms-identidades (PR #92): el SQL Server local usa un certificado autofirmado.
-      DB_TRUST_SERVER_CERTIFICATE: ${DB_TRUST_SERVER_CERTIFICATE:-true}
-      DB_SERVER_CERTIFICATE: ${DB_SERVER_CERTIFICATE:-}
 
   ms-auth:
     <<: *django-service-base
@@ -352,10 +359,6 @@ services:
       DB_NAME: db_auth
       DB_USER: usr_auth
       DB_PASSWORD: ${DB_AUTH_PASSWORD:?Set DB_AUTH_PASSWORD in .env}
-      DB_ENCRYPT: ${DB_ENCRYPT:-true}
-      # SQL Server en Compose local usa certificado autofirmado; en producción fijar false + DB_SERVER_CERTIFICATE.
-      DB_TRUST_SERVER_CERTIFICATE: ${DB_TRUST_SERVER_CERTIFICATE:-true}
-      DB_SERVER_CERTIFICATE: ${DB_SERVER_CERTIFICATE:-}
       JWT_PRIVATE_KEY_PATH: /run/secrets/jwt_private_key
       FERNET_KEY_PATH: /run/secrets/fernet_key
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
@@ -388,9 +391,6 @@ services:
       DB_NAME: db_auth
       DB_USER: usr_auth
       DB_PASSWORD: ${DB_AUTH_PASSWORD:?Set DB_AUTH_PASSWORD in .env}
-      DB_ENCRYPT: ${DB_ENCRYPT:-true}
-      DB_TRUST_SERVER_CERTIFICATE: ${DB_TRUST_SERVER_CERTIFICATE:-true}
-      DB_SERVER_CERTIFICATE: ${DB_SERVER_CERTIFICATE:-}
       # Este proceso no firma, no cifra ni atiende HTTP. `settings.py` exige estos tres datos para
       # arrancar: van con valores que no sirven, para no repartir los secretos a otro contenedor.
       JWT_PRIVATE_KEY_PATH: /run/secrets/jwt_public_key
@@ -415,10 +415,6 @@ services:
       DB_NAME: db_estudiantes
       DB_USER: usr_estudiantes
       DB_PASSWORD: ${DB_ESTUDIANTES_PASSWORD:?Set DB_ESTUDIANTES_PASSWORD in .env}
-      DB_ENCRYPT: ${DB_ENCRYPT:-true}
-      # SQL Server en Compose local usa certificado autofirmado; en producción fijar false + DB_SERVER_CERTIFICATE.
-      DB_TRUST_SERVER_CERTIFICATE: ${DB_TRUST_SERVER_CERTIFICATE:-true}
-      DB_SERVER_CERTIFICATE: ${DB_SERVER_CERTIFICATE:-}
       FERNET_KEY_PATH: /run/secrets/fernet_key
       MINIO_ENDPOINT_URL: http://minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in .env}
@@ -466,10 +462,6 @@ services:
       DB_NAME: db_cuidadores
       DB_USER: usr_cuidadores
       DB_PASSWORD: ${DB_CUIDADORES_PASSWORD:?Set DB_CUIDADORES_PASSWORD in .env}
-      DB_ENCRYPT: ${DB_ENCRYPT:-true}
-      # SQL Server en Compose local usa certificado autofirmado; en producción fijar false + DB_SERVER_CERTIFICATE.
-      DB_TRUST_SERVER_CERTIFICATE: ${DB_TRUST_SERVER_CERTIFICATE:-true}
-      DB_SERVER_CERTIFICATE: ${DB_SERVER_CERTIFICATE:-}
       FERNET_KEY_PATH: /run/secrets/fernet_key
       HMAC_AUTORIZACIONES_KEY_PATH: /run/secrets/hmac_autorizaciones_key
       MS_ESTUDIANTES_URL: http://ms-estudiantes:8000
@@ -543,10 +535,6 @@ services:
       DB_NAME: db_retiros
       DB_USER: usr_retiros
       DB_PASSWORD: ${DB_RETIROS_PASSWORD:?Set DB_RETIROS_PASSWORD in .env}
-      DB_ENCRYPT: ${DB_ENCRYPT:-true}
-      # SQL Server en Compose local usa certificado autofirmado; en producción fijar false + DB_SERVER_CERTIFICATE.
-      DB_TRUST_SERVER_CERTIFICATE: ${DB_TRUST_SERVER_CERTIFICATE:-true}
-      DB_SERVER_CERTIFICATE: ${DB_SERVER_CERTIFICATE:-}
       HMAC_PASES_KEY_PATH: /run/secrets/hmac_pases_key
       MS_CUIDADORES_URL: http://ms-cuidadores:8000
       MS_ESTUDIANTES_URL: http://ms-estudiantes:8000

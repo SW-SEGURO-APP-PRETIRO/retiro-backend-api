@@ -31,14 +31,29 @@ EXPECTED_WS_ROUTES = [
 ]
 
 
-def _resolve_compose() -> dict:
+def _resolve_compose(extra_env: dict[str, str] | None = None) -> dict:
     clean_env = {
         k: v
         for k, v in os.environ.items()
         if not k.startswith(
-            ("MSSQL_SA_PASSWORD", "DB_", "REDIS_", "RABBITMQ_", "MINIO_", "JWT_", "HMAC_", "FERNET_", "MS_", "INTERNAL_")
+            (
+                "MSSQL_SA_PASSWORD",
+                "DB_",
+                "REDIS_",
+                "RABBITMQ_",
+                "MINIO_",
+                "JWT_",
+                "HMAC_",
+                "FERNET_",
+                "MS_",
+                "INTERNAL_",
+                "GATEWAY_",
+                "SQLSERVER_",
+            )
         )
     }
+    if extra_env:
+        clean_env.update(extra_env)
     res = subprocess.run(
         ["docker", "compose", "--env-file", str(ENV_EXAMPLE_PATH), "config"],
         cwd=REPO_ROOT,
@@ -113,7 +128,17 @@ def test_compose_gateway_usa_build_local_healthcheck_y_redes_aisladas():
     assert set(gw["networks"].keys()) == {"edge", "backend_internal"}
     assert len(gw["ports"]) == 1
     assert gw["ports"][0]["host_ip"] == "127.0.0.1"
+    assert gw["ports"][0]["published"] == "8443"
     assert gw["build"]["dockerfile"] == "Dockerfile"
     assert Path(gw["build"]["context"]).name == "gateway"
     assert "healthcheck" in gw
     assert "https://localhost/health" in " ".join(gw["healthcheck"]["test"])
+
+
+def test_compose_gateway_permite_exponer_en_produccion_con_gateway_bind_address():
+    parsed = _resolve_compose({"GATEWAY_BIND_ADDRESS": "0.0.0.0", "GATEWAY_HOST_PORT": "443"})
+    gw = parsed["services"]["gateway"]
+    assert len(gw["ports"]) == 1
+    assert gw["ports"][0]["host_ip"] == "0.0.0.0"
+    assert gw["ports"][0]["published"] == "443"
+    assert gw["ports"][0]["target"] == 443

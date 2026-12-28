@@ -38,7 +38,11 @@ BASE_ENV_KEYS = {
     "RABBITMQ_DEFAULT_PASS",
     "MINIO_ROOT_USER",
     "MINIO_ROOT_PASSWORD",
+    "GATEWAY_BIND_ADDRESS",
     "GATEWAY_HOST_PORT",
+    "SQLSERVER_CA_CERT_FILE",
+    "SQLSERVER_TLS_CERT_FILE",
+    "SQLSERVER_TLS_KEY_FILE",
 }
 
 
@@ -431,6 +435,8 @@ def _clean_compose_env() -> dict[str, str]:
         "FERNET_",
         "MS_",
         "INTERNAL_",
+        "GATEWAY_",
+        "SQLSERVER_",
     )
     return {
         k: v
@@ -725,7 +731,9 @@ def test_servicios_base_env_example_alineados_con_compose_y_secretos():
 
 def test_generar_secretos_locales_genera_llaves_validas_sin_imprimir_secretos(tmp_path):
     import jwt
+    from cryptography import x509
     from cryptography.fernet import Fernet
+    from cryptography.hazmat.primitives.asymmetric import padding
 
     script = REPO_ROOT / "scripts" / "generar_secretos_locales.py"
     target_dir = tmp_path / "keys"
@@ -742,16 +750,26 @@ def test_generar_secretos_locales_genera_llaves_validas_sin_imprimir_secretos(tm
     public_pem = (target_dir / "jwt_public.pem").read_bytes()
     fernet_key = (target_dir / "fernet.key").read_bytes().strip()
     hmac_key = (target_dir / "hmac_autorizaciones.key").read_bytes().strip()
+    sql_ca_cert_pem = (target_dir / "sqlserver_ca.pem").read_bytes()
+    sql_ca_key_pem = (target_dir / "sqlserver_ca.key").read_bytes()
+    sql_srv_cert_pem = (target_dir / "sqlserver.pem").read_bytes()
+    sql_srv_key_pem = (target_dir / "sqlserver.key").read_bytes()
 
     assert len(hmac_key) >= 32
     assert b"BEGIN PRIVATE KEY" in private_pem
     assert b"BEGIN PUBLIC KEY" in public_pem
+    assert b"BEGIN CERTIFICATE" in sql_ca_cert_pem
+    assert b"BEGIN CERTIFICATE" in sql_srv_cert_pem
+    assert b"BEGIN PRIVATE KEY" in sql_ca_key_pem
+    assert b"BEGIN PRIVATE KEY" in sql_srv_key_pem
 
     # Ningún valor secreto debe aparecer en stdout ni stderr.
     combined = res.stdout + "\n" + res.stderr
     assert private_pem.decode("utf-8") not in combined
     assert fernet_key.decode("utf-8") not in combined
     assert hmac_key.decode("utf-8") not in combined
+    assert sql_ca_key_pem.decode("utf-8") not in combined
+    assert sql_srv_key_pem.decode("utf-8") not in combined
 
     # Par RSA válido para RS256.
     token = jwt.encode({"sub": "1", "rol": "ADMIN_SISTEMA"}, private_pem, algorithm="RS256")
@@ -761,6 +779,23 @@ def test_generar_secretos_locales_genera_llaves_validas_sin_imprimir_secretos(tm
     # Llave Fernet válida para cifrar/descifrar.
     cipher = Fernet(fernet_key)
     assert cipher.decrypt(cipher.encrypt(b"evidencia")) == b"evidencia"
+
+    # Certificado de SQL Server firmado por la CA del proyecto con SAN=sqlserver.
+    ca_cert = x509.load_pem_x509_certificate(sql_ca_cert_pem)
+    srv_cert = x509.load_pem_x509_certificate(sql_srv_cert_pem)
+    assert ca_cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca is True
+    assert srv_cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca is False
+    assert srv_cert.issuer == ca_cert.subject
+    san_dns = srv_cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(
+        x509.DNSName
+    )
+    assert "sqlserver" in san_dns
+    ca_cert.public_key().verify(
+        srv_cert.signature,
+        srv_cert.tbs_certificate_bytes,
+        padding.PKCS1v15(),
+        srv_cert.signature_hash_algorithm,
+    )
 
     # Sin --force no sobrescribe archivos existentes.
     res_exists = subprocess.run(
@@ -785,7 +820,7 @@ def test_generar_secretos_locales_faltantes_no_toca_las_llaves_existentes(tmp_pa
 
     assert generar().returncode == 0
     antes = {ruta.name: ruta.read_bytes() for ruta in tmp_path.iterdir()}
-    assert len(antes) == 5
+    assert len(antes) == 9
     assert antes["hmac_pases.key"] != antes["hmac_autorizaciones.key"]
     assert len(antes["hmac_pases.key"]) >= 32
 
@@ -797,6 +832,23 @@ def test_generar_secretos_locales_faltantes_no_toca_las_llaves_existentes(tmp_pa
     assert nueva != antes.pop("hmac_pases.key")
     assert despues == antes
     assert nueva.decode() not in res.stdout + res.stderr
+
+    # Si falta todo el bloque TLS de SQL Server, --faltantes lo crea sin tocar el resto.
+    tls_files = ("sqlserver_ca.pem", "sqlserver_ca.key", "sqlserver.pem", "sqlserver.key")
+    previos_no_tls = {k: v for k, v in despues.items() if k not in tls_files}
+    for nombre in tls_files:
+        (tmp_path / nombre).unlink()
+    res_tls = generar("--faltantes")
+    assert res_tls.returncode == 0, res_tls.stderr
+    for nombre, contenido in previos_no_tls.items():
+        assert (tmp_path / nombre).read_bytes() == contenido
+    for nombre in tls_files:
+        assert (tmp_path / nombre).exists()
+
+    # Conjunto TLS incompleto debe fallar en --faltantes.
+    (tmp_path / "sqlserver.key").unlink()
+    assert generar("--faltantes").returncode != 0
+    assert not (tmp_path / "sqlserver.key").exists()
 
     # Media pareja JWT: generar la otra mitad dejaría dos llaves que no corresponden.
     (tmp_path / "jwt_public.pem").unlink()
@@ -1055,3 +1107,76 @@ def test_compose_programa_la_retencion_de_fotos_de_ms_cuidadores():
         "ms-cuidadores": "service_healthy",
         "minio-init": "service_completed_successfully",
     }
+
+
+def test_sqlserver_tls_usa_certificado_de_ca_y_contenedores_confian_en_la_ca():
+    mssql_conf_path = SQL_INIT_DIR / "mssql.conf"
+    start_script_path = SQL_INIT_DIR / "start-sqlserver.sh"
+    entrypoint_path = REPO_ROOT / "shared" / "docker-entrypoint.sh"
+
+    mssql_conf = mssql_conf_path.read_text(encoding="utf-8")
+    assert "\r\n" not in mssql_conf
+    assert "[network]" in mssql_conf
+    assert "tlscert = /tmp/sqlserver-tls/sqlserver.pem" in mssql_conf
+    assert "tlskey = /tmp/sqlserver-tls/sqlserver.key" in mssql_conf
+    assert "forceencryption = 1" in mssql_conf
+
+    for script_path in (start_script_path, entrypoint_path):
+        assert "\r\n" not in script_path.read_text(encoding="utf-8")
+        syntax = subprocess.run(["/bin/sh", "-n", str(script_path)], capture_output=True, text=True, check=False)
+        assert syntax.returncode == 0, syntax.stderr
+
+    parsed = _resolve_compose_config()
+    services = parsed["services"]
+
+    sqlserver = services["sqlserver"]
+    assert sqlserver["entrypoint"] == ["/bin/sh", "/sql-init/start-sqlserver.sh"]
+    assert [s["source"] for s in sqlserver["secrets"]] == ["sqlserver_tls_cert", "sqlserver_tls_key"]
+    assert any(
+        isinstance(vol, dict) and vol.get("target") == "/var/opt/mssql/mssql.conf" and vol.get("read_only") is True
+        for vol in sqlserver["volumes"]
+    )
+    assert any(
+        isinstance(vol, dict) and vol.get("target") == "/sql-init/start-sqlserver.sh" and vol.get("read_only") is True
+        for vol in sqlserver["volumes"]
+    )
+
+    django_services = [
+        nombre
+        for nombre in services
+        if nombre.startswith("ms-")
+    ]
+    assert "ms-auditoria-migrate" in django_services
+    assert "ms-auditoria-worker" in django_services
+    assert "ms-notificaciones-worker" in django_services
+    assert "ms-alertas-worker" in django_services
+    assert "ms-auth-worker" in django_services
+    assert "ms-identidades-worker" in django_services
+
+    for nombre in django_services:
+        svc = services[nombre]
+        env = svc["environment"]
+        assert env["DB_ENCRYPT"] == "true", f"{nombre} debe activar DB_ENCRYPT=true"
+        assert env["DB_TRUST_SERVER_CERTIFICATE"] == "false", (
+            f"{nombre} debe validar el certificado de SQL Server (DB_TRUST_SERVER_CERTIFICATE=false)"
+        )
+        assert env["DB_SERVER_CERTIFICATE"] == "", f"{nombre} debe dejar DB_SERVER_CERTIFICATE vacía"
+        assert any(
+            isinstance(vol, dict)
+            and vol.get("target") == "/usr/local/share/ca-certificates/retiro-sqlserver-ca.crt"
+            and vol.get("read_only") is True
+            for vol in svc.get("volumes", [])
+        ), f"{nombre} debe montar la CA de SQL Server en /usr/local/share/ca-certificates/"
+
+    for dockerfile in sorted((REPO_ROOT / "services").glob("*/Dockerfile")):
+        content = dockerfile.read_text(encoding="utf-8")
+        assert "ca-certificates" in content, f"{dockerfile.relative_to(REPO_ROOT)} debe instalar ca-certificates"
+        assert 'ENTRYPOINT ["/app/shared/docker-entrypoint.sh"]' in content, (
+            f"{dockerfile.relative_to(REPO_ROOT)} debe usar shared/docker-entrypoint.sh"
+        )
+
+    for settings_py in sorted((REPO_ROOT / "services").glob("*/config/settings.py")):
+        content = settings_py.read_text(encoding="utf-8")
+        assert "TrustServerCertificate=yes" not in content, (
+            f"{settings_py.relative_to(REPO_ROOT)} no debe fijar TrustServerCertificate=yes"
+        )

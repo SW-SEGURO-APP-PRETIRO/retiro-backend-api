@@ -14,6 +14,7 @@ La arquitectura, los requisitos funcionales y de seguridad, y el modelo objetivo
 - [Modelo de datos objetivo](docs/database-model.md)
 - [Contrato JWT](contracts/jwt.md)
 - [OpenAPI de `/api/v1/auth/*`](contracts/auth.openapi.json)
+- [Despliegue, rotación de secretos y retiro de `src/`](docs/deployment-and-secrets.md)
 - [Plantilla Django para nuevos servicios](services/_plantilla/README.md)
 
 ## Estado de implementación

@@ -13,10 +13,19 @@ La [arquitectura](microservices-architecture.md), los [requisitos del sistema](s
 - [Contrato JWT](../contracts/jwt.md): emisión y validación de tokens entre servicios.
 - [OpenAPI de autenticación](../contracts/auth.openapi.json): rutas `/api/v1/auth/*` alineadas con ese contrato. Las implementa `ms-auth`.
 
+## Operación, infraestructura y despliegue
+
+- [Despliegue reproducible, rotación de secretos y retiro de `src/`](deployment-and-secrets.md) (`BE-5.5`)
+- [Inicialización de bases de datos (`sql-init`), redes internas y llaves](../sql-init/README.md) (`BE-5.1`, `BE-5.2`)
+- [API Gateway Caddy (TLS 1.3, WSS, cabeceras y rate limiting)](../gateway/README.md) (`BE-5.3`)
+- [Observabilidad (`/metrics`, Prometheus y Grafana)](../observability/README.md) (`BE-5.4`)
+
 ## Componentes backend
 
 - El [README raíz](../README.md#iniciar-un-microservicio) explica cómo iniciar un microservicio y trabajar en su issue.
 - [Plantilla de microservicio](../services/_plantilla/README.md)
+- [ms-auth](../services/ms-auth/README.md)
+- [ms-identidades](../services/ms-identidades/README.md)
 - [ms-auditoria](../services/ms-auditoria/README.md)
 - [ms-notificaciones](../services/ms-notificaciones/README.md)
 - [ms-instituciones](../services/ms-instituciones/README.md)

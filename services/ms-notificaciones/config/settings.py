@@ -2,6 +2,8 @@ from pathlib import Path
 
 import environ
 
+from shared.django_settings import construir_base_datos_mssql
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 env = environ.Env()
@@ -40,20 +42,8 @@ TEMPLATES = [
     },
 ]
 
-DATABASES = {
-    "default": {
-        "ENGINE": "mssql",
-        "NAME": env("DB_NAME"),
-        "USER": env("DB_USER"),
-        "PASSWORD": env("DB_PASSWORD"),
-        "HOST": env("DB_HOST"),
-        "PORT": env("DB_PORT", default="1433"),
-        "OPTIONS": {
-            "driver": "ODBC Driver 18 for SQL Server",
-            "extra_params": "TrustServerCertificate=yes",
-        },
-    }
-}
+# TLS estricto por defecto: Encrypt=yes y TrustServerCertificate=no.
+DATABASES = {"default": construir_base_datos_mssql(env)}
 
 # RS-01: hash de contraseñas con Argon2id (solo lo usa ms-auth, pero vive en la plantilla
 # para que cualquier servicio que guarde una contraseña lo tenga disponible igual).
