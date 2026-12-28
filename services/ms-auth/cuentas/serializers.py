@@ -2,7 +2,10 @@ import re
 
 from rest_framework import serializers
 
+from cuentas.identidades import MAX_ID
 from cuentas.models import Usuario
+from shared.jwt_plazos import ROLES_CERRADOS
+from shared.validadores import validar_cedula_ec
 
 
 class Estricto(serializers.Serializer):
@@ -71,22 +74,25 @@ class ConfirmacionRecuperacionSerializer(Estricto):
     nueva_contrasena = Texto()
 
 
-class PostulanteSerializer(Estricto):
-    institucion_id = serializers.IntegerField(min_value=1)
+class _DatosPersona(Estricto):
     correo = serializers.EmailField(max_length=254)
     cedula = serializers.CharField(max_length=10)
     nombres = serializers.CharField(max_length=100)
     apellidos = serializers.CharField(max_length=100)
     # `ms-instituciones` acepta 20 caracteres con separadores; `ms-identidades` guarda 15.
     telefono = serializers.CharField(max_length=20, allow_blank=True)
-    password_hash = Texto(max_length=255)
-    contrasena_temporal = serializers.BooleanField()
 
     def validate_telefono(self, valor):
         limpio = re.sub(r"[\s().-]", "", valor)
         if len(limpio) > 15:
             raise serializers.ValidationError("El teléfono tiene demasiados dígitos.")
         return limpio
+
+
+class PostulanteSerializer(_DatosPersona):
+    institucion_id = serializers.IntegerField(min_value=1)
+    password_hash = Texto(max_length=255)
+    contrasena_temporal = serializers.BooleanField()
 
     def validate_contrasena_temporal(self, valor):
         if valor:
@@ -110,7 +116,32 @@ class VacioSerializer(Estricto):
 
 
 class FiltroCuentasSerializer(Estricto):
-    """Pedir `rol` o `institucion_id` da 400: ignorarlos mostraría cuentas que no son del filtro."""
+    """Un filtro vacío (`?rol=`) da 400: DRF lo trata como ausente y saldrían todas las cuentas."""
 
     estado = serializers.ChoiceField(Usuario.Estado.choices, required=False)
+    rol = serializers.ChoiceField(sorted(ROLES_CERRADOS), required=False)
+    institucion_id = serializers.IntegerField(min_value=1, max_value=MAX_ID, required=False)
     pagina = serializers.IntegerField(min_value=1, required=False)
+
+    def to_internal_value(self, data):
+        if any(not valor.strip() for valor in data.values()):
+            raise serializers.ValidationError({"detalle": ["Un filtro no puede ir vacío."]})
+        return super().to_internal_value(data)
+
+
+class PersonaNuevaSerializer(_DatosPersona):
+    # La misma regla de `ms-identidades`: así el error es un 400 y no crea ninguna cuenta.
+    cedula = serializers.CharField(max_length=10, validators=[validar_cedula_ec])
+
+
+class SustitucionSerializer(Estricto):
+    """El nuevo administrador va de una sola forma: una cuenta que ya existe o los datos de la persona."""
+
+    institucion_id = serializers.IntegerField(min_value=1, max_value=MAX_ID)
+    nuevo_usuario_id = serializers.IntegerField(min_value=1, max_value=MAX_ID, required=False)
+    persona = PersonaNuevaSerializer(required=False)
+
+    def validate(self, datos):
+        if ("nuevo_usuario_id" in datos) == ("persona" in datos):
+            raise serializers.ValidationError("Envíe `nuevo_usuario_id` o `persona`, no los dos.")
+        return datos

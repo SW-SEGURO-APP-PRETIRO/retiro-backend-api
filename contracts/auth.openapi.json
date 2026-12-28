@@ -392,7 +392,7 @@
           "cuentas"
         ],
         "summary": "Listar las cuentas de la plataforma",
-        "description": "Solo `ADMIN_SISTEMA`. Además de la firma, comprueba que el access no esté revocado y que su cuenta siga activa. De una clave temporal pendiente muestra cuándo vence, nunca la clave. Veinte cuentas por página; una página posterior a la última devuelve la última. Todavía no filtra por rol ni por institución, que viven en `ms-identidades`: enviar esos filtros responde 400.",
+        "description": "Solo `ADMIN_SISTEMA`. Además de la firma, comprueba que el access no esté revocado y que su cuenta siga activa. De una clave temporal pendiente muestra cuándo vence, nunca la clave. Veinte cuentas por página; una página posterior a la última devuelve la última. `rol` e `institucion_id` se buscan en `ms-identidades` y solo cuentan las membresías activas; `total` y `paginas` ya incluyen todos los filtros. `ADMIN_SISTEMA` no pertenece a ningún plantel: con `institucion_id` la lista sale vacía. Un filtro vacío responde 400, y también uno por rol o institución que abarque más de 5000 membresías: hay que agregar la institución. Si `ms-identidades` no responde, 503: nunca una lista sin filtrar o incompleta.",
         "security": [
           {
             "bearerAccess": []
@@ -404,6 +404,23 @@
             "in": "query",
             "schema": {
               "$ref": "#/components/schemas/EstadoCuenta"
+            }
+          },
+          {
+            "name": "rol",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["ADMIN_SISTEMA", "ADMIN_ESCOLAR", "PADRE", "GUARDIA", "CUIDADOR_FIJO"]
+            }
+          },
+          {
+            "name": "institucion_id",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
             }
           },
           {
@@ -564,6 +581,72 @@
           },
           "409": {
             "$ref": "#/components/responses/CuentaEnConflicto"
+          },
+          "401": {
+            "$ref": "#/components/responses/TokenInvalido"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServicioNoDisponible"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/cuentas/{usuario_id}/sustituir/": {
+      "post": {
+        "operationId": "sustituirAdministradorEscolar",
+        "tags": [
+          "cuentas"
+        ],
+        "summary": "Sustituir a un administrador escolar",
+        "description": "Solo `ADMIN_SISTEMA` con `step_up`. `usuario_id` es el administrador que sale. El nuevo llega como una cuenta que ya existe (`nuevo_usuario_id`) o como los datos de una persona (`persona`): entonces crea su cuenta y le envía una clave temporal, que esta respuesta no muestra. El anterior sale solo cuando el nuevo ya puede ingresar, y la baja cierra sus sesiones. Con 503 pueden quedar los dos activos, nunca ninguno: repetir la misma petición completa lo que faltó. Repetir una sustitución ya hecha responde 200 y, si la clave temporal del nuevo venció, le envía otra. En un 409, `detalles.motivo` dice la causa.",
+        "security": [
+          {
+            "bearerAccess": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "usuario_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Sustitucion"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaSustitucion"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/SolicitudInvalida"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermisoDenegado"
+          },
+          "404": {
+            "$ref": "#/components/responses/CuentaNoEncontrada"
+          },
+          "409": {
+            "$ref": "#/components/responses/SustitucionEnConflicto"
           },
           "401": {
             "$ref": "#/components/responses/TokenInvalido"
@@ -796,6 +879,16 @@
             }
           }
         }
+      },
+      "SustitucionEnConflicto": {
+        "description": "No se hizo la sustitución. `persona_en_conflicto`: la cédula es de otra cuenta, o ese correo ya tiene otra cédula u otro rol. `cuenta_nueva_pendiente`: esa cuenta nunca se activó.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorSustitucion"
+            }
+          }
+        }
       }
     },
     "schemas": {
@@ -834,12 +927,18 @@
       "Error": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["error"],
+        "required": [
+          "error"
+        ],
         "properties": {
           "error": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["codigo", "mensaje", "detalles"],
+            "required": [
+              "codigo",
+              "mensaje",
+              "detalles"
+            ],
             "properties": {
               "codigo": {
                 "type": "string",
@@ -944,7 +1043,13 @@
           },
           "rol": {
             "type": "string",
-            "enum": ["ADMIN_SISTEMA", "ADMIN_ESCOLAR", "PADRE", "GUARDIA", "CUIDADOR_FIJO"]
+            "enum": [
+              "ADMIN_SISTEMA",
+              "ADMIN_ESCOLAR",
+              "PADRE",
+              "GUARDIA",
+              "CUIDADOR_FIJO"
+            ]
           },
           "institucion_id": {
             "type": "integer",
@@ -1167,7 +1272,10 @@
       "RespuestaIngreso": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["datos", "mensaje"],
+        "required": [
+          "datos",
+          "mensaje"
+        ],
         "properties": {
           "datos": {
             "$ref": "#/components/schemas/ResultadoIngreso"
@@ -1198,7 +1306,10 @@
       "RespuestaAccess": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["datos", "mensaje"],
+        "required": [
+          "datos",
+          "mensaje"
+        ],
         "properties": {
           "datos": {
             "$ref": "#/components/schemas/DatosAccess"
@@ -1229,7 +1340,10 @@
       "RespuestaStepUp": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["datos", "mensaje"],
+        "required": [
+          "datos",
+          "mensaje"
+        ],
         "properties": {
           "datos": {
             "$ref": "#/components/schemas/DatosStepUp"
@@ -1256,7 +1370,10 @@
       "RespuestaEnrolamiento": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["datos", "mensaje"],
+        "required": [
+          "datos",
+          "mensaje"
+        ],
         "properties": {
           "datos": {
             "$ref": "#/components/schemas/DatosEnrolado"
@@ -1273,7 +1390,10 @@
       "RespuestaVacia": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["datos", "mensaje"],
+        "required": [
+          "datos",
+          "mensaje"
+        ],
         "properties": {
           "datos": {
             "$ref": "#/components/schemas/DatosVacios"
@@ -1419,6 +1539,136 @@
           },
           "mensaje": {
             "type": "string"
+          }
+        }
+      },
+      "PersonaNueva": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["correo", "cedula", "nombres", "apellidos", "telefono"],
+        "properties": {
+          "correo": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 254
+          },
+          "cedula": {
+            "type": "string",
+            "pattern": "^[0-9]{10}$"
+          },
+          "nombres": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "apellidos": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "telefono": {
+            "type": "string",
+            "maxLength": 20,
+            "description": "Puede ir vacío. Hasta 15 dígitos sin contar los separadores."
+          }
+        }
+      },
+      "Sustitucion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["institucion_id"],
+        "description": "Lleva `nuevo_usuario_id` o `persona`, no los dos.",
+        "properties": {
+          "institucion_id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "nuevo_usuario_id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "persona": {
+            "$ref": "#/components/schemas/PersonaNueva"
+          }
+        },
+        "oneOf": [
+          {
+            "required": ["nuevo_usuario_id"]
+          },
+          {
+            "required": ["persona"]
+          }
+        ]
+      },
+      "DatosSustitucion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["institucion_id", "anterior_usuario_id", "nuevo_usuario_id"],
+        "properties": {
+          "institucion_id": {
+            "type": "integer"
+          },
+          "anterior_usuario_id": {
+            "type": "integer"
+          },
+          "nuevo_usuario_id": {
+            "type": "integer"
+          }
+        }
+      },
+      "RespuestaSustitucion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "datos",
+          "mensaje"
+        ],
+        "properties": {
+          "datos": {
+            "$ref": "#/components/schemas/DatosSustitucion"
+          },
+          "mensaje": {
+            "type": "string"
+          }
+        }
+      },
+      "ErrorSustitucion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "codigo",
+              "mensaje",
+              "detalles"
+            ],
+            "properties": {
+              "codigo": {
+                "type": "string",
+                "enum": ["CONFLICTO"]
+              },
+              "mensaje": {
+                "type": "string"
+              },
+              "detalles": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["motivo"],
+                "properties": {
+                  "motivo": {
+                    "type": "string",
+                    "enum": ["sustitucion_en_curso", "plantel_sin_aprobar", "misma_cuenta", "anterior_no_es_administrador", "cuenta_con_otro_rol", "cuenta_nueva_bloqueada", "cuenta_nueva_pendiente", "persona_en_conflicto"]
+                  }
+                }
+              }
+            }
           }
         }
       }

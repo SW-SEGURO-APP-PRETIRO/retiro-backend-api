@@ -142,7 +142,10 @@ def test_lista_por_estado_y_por_paginas(administrador, listar, cuenta):
 
 
 @pytest.mark.parametrize(
-    "filtro", [{"rol": "PADRE"}, {"institucion_id": 7}, {"estado": "OTRO"}, {"pagina": 0}, {"pagina": "x"}]
+    "filtro", [
+        {"rol": "OTRO"}, {"institucion_id": 0}, {"institucion_id": "x"}, {"institucion_id": 2**63}, {"estado": "OTRO"},
+        {"pagina": 0}, {"pagina": "x"}, {"rol": ""}, {"institucion_id": ""}, {"estado": " "}, {"plantel": 7},
+    ]
 )
 def test_un_filtro_que_no_se_puede_cumplir_no_se_ignora(filtro, administrador, listar):
     _, normal, _ = administrador()

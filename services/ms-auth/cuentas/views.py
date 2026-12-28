@@ -4,7 +4,7 @@ from rest_framework.decorators import api_view, authentication_classes, permissi
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from cuentas import administracion, services
+from cuentas import administracion, services, sustitucion
 from cuentas import serializers as s
 from cuentas.autenticacion import AccessVigente, EsAdminSistema
 from cuentas.errores import AutenticacionFallida, ReautenticacionFallida, SesionInvalida
@@ -151,3 +151,9 @@ class DesbloquearCuentaView(_DeAdminSistema):
         self.leer(s.VacioSerializer, request.data)
         administracion.desbloquear(request.user, usuario_id)
         return self.responder({}, "Cuenta desbloqueada.")
+
+
+class SustituirAdministradorView(_DeAdminSistema):
+    def post(self, request, usuario_id):
+        datos = self.leer(s.SustitucionSerializer, request.data)
+        return self.responder(sustitucion.sustituir(request.user, usuario_id, **datos), "Administrador sustituido.")

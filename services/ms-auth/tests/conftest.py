@@ -20,8 +20,17 @@ class RedisFalso:
     def __init__(self):
         self.datos = {}
 
-    def set(self, clave, valor, ex):
+    def set(self, clave, valor, ex, nx=False):
+        if nx and self.exists(clave):
+            return None
         self.datos[clave] = (valor, time.time() + ex)
+        return True
+
+    def eval(self, guion, claves, clave, valor):
+        """Solo conoce un guion: borrar una clave si todavía guarda ese valor."""
+        assert "'del'" in guion and claves == 1
+        if self.get(clave) == valor:
+            del self.datos[clave]
 
     def get(self, clave):
         valor, vence = self.datos.get(clave, (None, 0))

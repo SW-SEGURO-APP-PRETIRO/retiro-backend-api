@@ -1,13 +1,14 @@
 """Consulta, bloqueo y desbloqueo de cuentas por un `ADMIN_SISTEMA` (BE-1.10).
 
-El rol y el plantel de cada cuenta viven en `ms-identidades`: aquí solo se filtra por estado.
+El rol y el plantel de cada cuenta viven en `ms-identidades`: para filtrar por ellos se le piden los ids.
+La sustitución de un administrador escolar está en `sustitucion.py`.
 """
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 
-from cuentas import services, sesiones
+from cuentas import identidades, services, sesiones
 from cuentas.auditoria import anotar
 from cuentas.errores import (
     Conflicto,
@@ -20,6 +21,8 @@ from cuentas.models import Usuario
 
 Estado = Usuario.Estado
 POR_PAGINA = 20
+# SQL Server admite 2100 parámetros por consulta.
+LOTE_IDS = 1_000
 
 
 def autorizar(access: dict, *, step_up: bool) -> None:
@@ -30,10 +33,22 @@ def autorizar(access: dict, *, step_up: bool) -> None:
         raise ReautenticacionRequerida
 
 
-def listar(*, estado: str | None = None, pagina: int = 1) -> dict:
+def listar(
+    *, estado: str | None = None, rol: str | None = None, institucion_id: int | None = None, pagina: int = 1
+) -> dict:
+    """El rol y el plantel son los vigentes: una membresía inactiva no cuenta.
+
+    Primero se cruzan todos los ids con el estado de la cuenta y después se divide en páginas. Al
+    revés, los totales serían los de `ms-identidades` y habría páginas con menos cuentas o vacías.
+    """
     cuentas = Usuario.objects.order_by("pk")
     if estado:
         cuentas = cuentas.filter(estado_cuenta=estado)
+    if rol == identidades.ADMIN_SISTEMA:
+        # Rol global: está en `db_auth` y no pertenece a ningún plantel.
+        cuentas = cuentas.none() if institucion_id else cuentas.filter(es_admin_sistema=True)
+    elif rol or institucion_id:
+        cuentas = _con_membresia(cuentas, rol, institucion_id)
     paginas = Paginator(cuentas, POR_PAGINA)
     actual = paginas.get_page(pagina)
     return {
@@ -44,18 +59,28 @@ def listar(*, estado: str | None = None, pagina: int = 1) -> dict:
     }
 
 
+def _con_membresia(cuentas: QuerySet, rol: str | None, institucion_id: int | None) -> list[Usuario]:
+    encontradas = identidades.identidades().membresias(rol=rol, institucion_id=institucion_id)
+    ids = sorted({membresia.usuario_id for membresia in encontradas})
+    # Para una cuenta `ADMIN_SISTEMA` manda ese rol, igual que al ingresar.
+    cuentas = cuentas.filter(es_admin_sistema=False)
+    return [
+        usuario for i in range(0, len(ids), LOTE_IDS) for usuario in cuentas.filter(pk__in=ids[i:i + LOTE_IDS])
+    ]
+
+
 def bloquear(access: dict, usuario_id: int) -> None:
     actor_id = int(access["sub"])
     if usuario_id == actor_id:
         anotar("cuenta.bloqueada", usuario_id, fallo=True, motivo="cuenta_propia", actor_id=actor_id)
         raise Conflicto
-    services.bloquear_cuenta(usuario_id, actor_id=actor_id, comprobar=lambda: _bloquear_filas(access, usuario_id))
+    services.bloquear_cuenta(usuario_id, actor_id=actor_id, comprobar=lambda: bloquear_filas(access, usuario_id))
 
 
 def desbloquear(access: dict, usuario_id: int) -> None:
     """Devuelve la cuenta al estado que tenía: una `PENDIENTE` no se activa por esta vía."""
     with transaction.atomic():
-        usuario = _bloquear_filas(access, usuario_id).get(usuario_id)
+        usuario = bloquear_filas(access, usuario_id).get(usuario_id)
         if usuario is None:
             raise CuentaNoEncontrada
         if usuario.estado_cuenta != Estado.BLOQUEADA:
@@ -68,7 +93,7 @@ def desbloquear(access: dict, usuario_id: int) -> None:
         anotar("cuenta.desbloqueada", usuario_id, actor_id=int(access["sub"]))
 
 
-def _bloquear_filas(access: dict, usuario_id: int) -> dict[int, Usuario]:
+def bloquear_filas(access: dict, usuario_id: int) -> dict[int, Usuario]:
     """Bloquea en la base la fila de quien actúa y la otra, y comprueba otra vez al administrador.
 
     Como quien actúa sigue activo y no puede bloquearse a sí mismo, siempre queda un `ADMIN_SISTEMA`:
