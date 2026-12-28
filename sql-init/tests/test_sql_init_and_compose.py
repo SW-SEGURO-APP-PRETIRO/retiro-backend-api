@@ -912,6 +912,8 @@ def test_compose_registra_ms_instituciones_y_ms_estudiantes():
     assert est["environment"]["MINIO_ENDPOINT_URL"] == "http://minio:9000"
     assert est["environment"]["MS_INSTITUCIONES_URL"] == "http://ms-instituciones:8000"
     assert est["environment"]["MS_IDENTIDADES_URL"] == "http://ms-identidades:8000"
+    assert est["environment"]["MS_CUIDADORES_URL"] == "http://ms-cuidadores:8000"
+    assert est["environment"]["INTERNAL_SERVICE_TOKEN"] == services["ms-cuidadores"]["environment"]["INTERNAL_SERVICE_TOKEN"]
     assert [s["source"] for s in est["secrets"]] == ["jwt_public_key", "fernet_key"]
     assert "http://localhost:8000/health" in " ".join(est["healthcheck"]["test"])
     assert est["depends_on"]["sql-init"]["condition"] == "service_completed_successfully"
@@ -977,6 +979,19 @@ def test_compose_registra_ms_cuidadores():
     assert cui["environment"]["MS_ESTUDIANTES_URL"] == "http://ms-estudiantes:8000"
     assert cui["environment"]["INTERNAL_SERVICE_TOKEN"] == services["ms-auth"]["environment"]["INTERNAL_SERVICE_TOKEN"]
 
+    # Las fotos van al mismo MinIO y bucket que las de ms-identidades, y ese bucket lo crea minio-init.
+    ids = services["ms-identidades"]["environment"]
+    for variable in (
+        "MINIO_ENDPOINT_URL", "MINIO_ACCESS_KEY", "MINIO_SECRET_KEY", "MINIO_BUCKET_DOCUMENTOS", "MINIO_REGION",
+    ):
+        assert cui["environment"][variable] == ids[variable], variable
+    assert {nombre: dep["condition"] for nombre, dep in cui["depends_on"].items()} == {
+        "sql-init": "service_completed_successfully",
+        "redis": "service_healthy",
+        "rabbitmq": "service_healthy",
+        "minio-init": "service_completed_successfully",
+    }
+
     for nombre in ("ms-identidades", "ms-cuidadores"):
         for variable in ("DB_ENCRYPT", "DB_TRUST_SERVER_CERTIFICATE"):
             assert variable in services[nombre]["environment"], f"{nombre} no recibe {variable}"
@@ -1002,7 +1017,8 @@ def test_compose_registra_ms_retiros_con_su_propia_llave_hmac():
         return [n for n, svc in services.items() if any(s["source"] == secreto for s in svc.get("secrets", []))]
 
     assert con("hmac_pases_key") == ["ms-retiros"]
-    assert con("hmac_autorizaciones_key") == ["ms-cuidadores"]
+    # El worker de retención es parte de ms-cuidadores: comprueba y actualiza la firma de lo que vence.
+    assert con("hmac_autorizaciones_key") == ["ms-cuidadores", "ms-cuidadores-retencion"]
 
 
 def test_compose_registra_el_worker_de_ms_auth_sin_sus_secretos():
@@ -1065,6 +1081,32 @@ def test_compose_auditoria_separa_migrador_y_usuario_minimos_privilegios():
         assert svc["environment"]["DB_USER"] == "usr_auditoria"
         assert svc["depends_on"]["ms-auditoria-migrate"]["condition"] == "service_completed_successfully"
         assert svc["depends_on"]["sql-init"]["condition"] == "service_completed_successfully"
+
+
+def test_compose_programa_la_retencion_de_fotos_de_ms_cuidadores():
+    services = _resolve_compose_config()["services"]
+    cron, api = services["ms-cuidadores-retencion"], services["ms-cuidadores"]
+
+    orden = " ".join(cron["command"])
+    assert "python manage.py aplicar_retencion ||" in orden and "while true" in orden
+    assert "sleep $${RETENCION_INTERVALO_SEGUNDOS}" in orden
+    assert cron["environment"]["RETENCION_INTERVALO_SEGUNDOS"] == "3600"
+    # La misma base, el mismo MinIO y la misma llave HMAC que la API: borra y vence lo que ella guardó.
+    propias = {"RETENCION_INTERVALO_SEGUNDOS", "FERNET_KEY_PATH", "INTERNAL_SERVICE_TOKEN"}
+    entorno = {k: v for k, v in cron["environment"].items() if k not in propias}
+    assert entorno == {k: v for k, v in api["environment"].items() if k not in propias}
+    assert cron["environment"]["HMAC_AUTORIZACIONES_KEY_PATH"] == api["environment"]["HMAC_AUTORIZACIONES_KEY_PATH"]
+    # Sin la llave Fernet ni el token interno: no descifra fotos ni llama a otros servicios.
+    assert [s["source"] for s in cron["secrets"]] == ["jwt_public_key", "hmac_autorizaciones_key"]
+    assert cron["environment"]["FERNET_KEY_PATH"] == "/run/secrets/jwt_public_key"
+    assert cron["environment"]["INTERNAL_SERVICE_TOKEN"] == ""
+    assert cron["build"] == api["build"]
+    assert cron["restart"] == "unless-stopped"
+    assert set(cron["networks"]) == {"backend_internal"} and not cron.get("ports")
+    assert {nombre: dep["condition"] for nombre, dep in cron["depends_on"].items()} == {
+        "ms-cuidadores": "service_healthy",
+        "minio-init": "service_completed_successfully",
+    }
 
 
 def test_sqlserver_tls_usa_certificado_de_ca_y_contenedores_confian_en_la_ca():
@@ -1138,4 +1180,3 @@ def test_sqlserver_tls_usa_certificado_de_ca_y_contenedores_confian_en_la_ca():
         assert "TrustServerCertificate=yes" not in content, (
             f"{settings_py.relative_to(REPO_ROOT)} no debe fijar TrustServerCertificate=yes"
         )
-

@@ -19,7 +19,7 @@ from identidades.errores import ServicioNoDisponible
 from identidades.models import MembresiaInstitucion, PerfilPersona
 from identidades.services import ConflictoMembresia
 from shared.fotos_documento import MAX_FOTO_BYTES, descifrar_foto_documento
-from tests.conftest import OTRO_PLANTEL, PLANTEL, cedula, crear_membresia, crear_perfil
+from tests.conftest import CUENTA, OTRO_PLANTEL, PLANTEL, cedula, crear_membresia, crear_perfil
 from tests.test_api import cliente, redis_falso  # noqa: F401
 
 pytestmark = pytest.mark.django_db
@@ -29,67 +29,7 @@ __all__ = ["redis_falso"]
 PADRES = "/api/v1/identidades/padres/"
 GUARDIAS = "/api/v1/identidades/guardias/"
 CORREO = "nuevo.padre@example.com"
-CUENTA = 500
 MARCA = "ubicacion-secreta"
-
-
-# --- Dobles ---
-
-
-class CuentasDoble:
-    def __init__(self):
-        self.llamadas = []
-        self.fallos = {}
-        self.usuario_id = CUENTA
-        self.al_activar = None
-
-    def crear(self, correo):
-        self.llamadas.append(("crear", correo))
-        if "crear" in self.fallos:
-            raise self.fallos["crear"]
-        return self.usuario_id
-
-    def activar(self, usuario_id):
-        self.llamadas.append(("activar", usuario_id))
-        if self.al_activar:
-            self.al_activar(usuario_id)
-        if "activar" in self.fallos:
-            raise self.fallos["activar"]
-
-
-class AlmacenEspia(almacen.AlmacenEnMemoria):
-    def __init__(self):
-        super().__init__()
-        self.guardadas, self.eliminadas = [], []
-
-    def guardar(self, clave, datos):
-        self.guardadas.append(clave)
-        super().guardar(clave, datos)
-
-    def eliminar(self, clave):
-        self.eliminadas.append(clave)
-        super().eliminar(clave)
-
-
-@pytest.fixture(autouse=True)
-def dobles():
-    yield
-    cuentas_auth.usar(None)
-    almacen.usar(None)
-
-
-@pytest.fixture
-def auth():
-    doble = CuentasDoble()
-    cuentas_auth.usar(doble)
-    return doble
-
-
-@pytest.fixture
-def fotos():
-    doble = AlmacenEspia()
-    almacen.usar(doble)
-    return doble
 
 
 # --- Datos ---
@@ -514,13 +454,6 @@ def test_el_guardia_no_necesita_fernet_ni_almacen(admin, auth, settings):
 
 
 # --- Auditoría ---
-
-
-@pytest.fixture
-def eventos(monkeypatch):
-    publicados = []
-    monkeypatch.setattr(altas, "publicar_evento_auditoria", lambda **evento: publicados.append(evento))
-    return publicados
 
 
 @pytest.mark.parametrize("enviar, rol", [(alta_de_padre, "PADRE"), (alta_de_guardia, "GUARDIA")])

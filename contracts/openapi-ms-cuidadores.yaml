@@ -182,7 +182,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/DetalleError'
           description: Ya fue resuelta, no hay cupo, la persona está bloqueada, sus
-            datos están en conflicto o la firma no es válida.
+            datos están en conflicto o la firma no es válida. También si quedó aprobada,
+            pero el correo o la cédula del fijo ya pertenecen a otra cuenta.
         '503':
           content:
             application/json:
@@ -818,9 +819,11 @@ paths:
   /api/v1/cuidadores/internos/titulares/:
     post:
       operationId: autorizar_titular
-      description: Solo para ms-estudiantes, con `X-Internal-Service-Token`. Crea
-        el cuidador `es_titular` y su autorización aprobada, fuera del cupo y sin
-        otra cuenta. Repetir la llamada devuelve el mismo pase.
+      description: Solo para ms-estudiantes, con `X-Internal-Service-Token`, cuando
+        el vínculo del padre queda vigente. Crea el cuidador `es_titular` y su autorización
+        aprobada, fuera del cupo y sin otra cuenta. La cédula y los nombres se leen
+        de ms-identidades, nunca del cuerpo. Repetir la llamada devuelve el mismo
+        pase.
       summary: Crear el pase del propio padre al quedar vigente su vínculo
       tags:
       - Internos
@@ -857,7 +860,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DetalleError'
-          description: El padre está bloqueado para ese estudiante.
+          description: El perfil no es padre activo del plantel en ms-identidades,
+            o está bloqueado para ese estudiante.
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: 'ms-identidades no respondió: se puede reintentar.'
   /health:
     get:
       operationId: health_retrieve
@@ -1473,21 +1483,9 @@ components:
           maximum: 9223372036854775807
           minimum: 1
           format: int64
-        cedula:
-          type: string
-          maxLength: 10
-        nombres:
-          type: string
-          maxLength: 100
-        apellidos:
-          type: string
-          maxLength: 100
       required:
-      - apellidos
-      - cedula
       - estudiante_id
       - institucion_id
-      - nombres
       - perfil_id
     Verificacion:
       type: object

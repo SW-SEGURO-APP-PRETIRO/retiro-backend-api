@@ -152,7 +152,7 @@ class CuentasFalsas:
 
     def crear_cuenta_fijo(self, **datos):
         self.llamadas.append(datos)
-        return str(self.perfil_id)  # puede llegar como texto
+        return self.perfil_id
 
 
 def correo_guardado(cuidador) -> str:

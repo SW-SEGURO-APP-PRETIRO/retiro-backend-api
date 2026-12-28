@@ -425,6 +425,9 @@ services:
       MS_INSTITUCIONES_TIMEOUT_SECONDS: ${MS_INSTITUCIONES_TIMEOUT_SECONDS:-5.0}
       MS_IDENTIDADES_URL: http://ms-identidades:8000
       MS_IDENTIDADES_TIMEOUT_SECONDS: ${MS_IDENTIDADES_TIMEOUT_SECONDS:-5.0}
+      MS_CUIDADORES_URL: http://ms-cuidadores:8000
+      MS_CUIDADORES_TIMEOUT_SECONDS: ${MS_CUIDADORES_TIMEOUT_SECONDS:-10.0}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
       ESTUDIANTES_PAGE_SIZE: ${ESTUDIANTES_PAGE_SIZE:-20}
       ESTUDIANTES_MAX_PAGE_SIZE: ${ESTUDIANTES_MAX_PAGE_SIZE:-100}
       INSTITUCION_ACTIVA_CACHE_TTL_SECONDS: ${INSTITUCION_ACTIVA_CACHE_TTL_SECONDS:-30}
@@ -449,7 +452,7 @@ services:
     command: >
       sh -c "python manage.py migrate --noinput &&
              exec python manage.py runserver 0.0.0.0:8000 --noreload"
-    environment:
+    environment: &ms-cuidadores-env
       <<: *django-env-base
       SERVICE_NAME: ms-cuidadores
       DJANGO_SECRET_KEY: ${MS_CUIDADORES_SECRET_KEY:?Set MS_CUIDADORES_SECRET_KEY in .env}
@@ -463,11 +466,56 @@ services:
       HMAC_AUTORIZACIONES_KEY_PATH: /run/secrets/hmac_autorizaciones_key
       MS_ESTUDIANTES_URL: http://ms-estudiantes:8000
       MS_ESTUDIANTES_TIMEOUT_SECONDS: ${MS_ESTUDIANTES_TIMEOUT_SECONDS:-5.0}
+      MS_IDENTIDADES_URL: http://ms-identidades:8000
+      MS_IDENTIDADES_TIMEOUT_SECONDS: ${MS_IDENTIDADES_TIMEOUT_SECONDS:-30.0}
+      MINIO_ENDPOINT_URL: http://minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in .env}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
+      MINIO_BUCKET_DOCUMENTOS: ${MINIO_BUCKET_DOCUMENTOS:?Set MINIO_BUCKET_DOCUMENTOS in .env}
+      MINIO_REGION: ${MINIO_REGION:-us-east-1}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
     secrets:
       - jwt_public_key
       - fernet_key
       - hmac_autorizaciones_key
+    # Reemplaza el depends_on de la base: las fotos del documento van al bucket que crea minio-init.
+    depends_on:
+      sql-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+
+  # Retención de fotos (#29): completa los temporales vencidos y borra de MinIO las fotos que ya no se
+  # conservan. Un fallo no detiene el ciclo: lo pendiente se reintenta en la siguiente vuelta.
+  ms-cuidadores-retencion:
+    <<: *django-worker-base
+    # Con un init, `docker compose stop` termina el bucle de sh sin esperar al SIGKILL.
+    init: true
+    build:
+      context: .
+      dockerfile: services/ms-cuidadores/Dockerfile
+    command: >
+      sh -c "while true; do python manage.py aplicar_retencion || echo 'Retención con fallos'; sleep $${RETENCION_INTERVALO_SEGUNDOS}; done"
+    environment:
+      <<: *ms-cuidadores-env
+      RETENCION_INTERVALO_SEGUNDOS: ${RETENCION_INTERVALO_SEGUNDOS:-3600}
+      # Solo lo que usa: la base, MinIO y la llave HMAC, porque comprueba y actualiza la firma de lo que vence.
+      # No descifra fotos ni llama a otros servicios: sin la llave Fernet ni el token interno. settings.py exige
+      # una ruta para Fernet al arrancar; va una que no sirve, como en ms-auth-worker.
+      FERNET_KEY_PATH: /run/secrets/jwt_public_key
+      INTERNAL_SERVICE_TOKEN: ""
+    secrets:
+      - jwt_public_key
+      - hmac_autorizaciones_key
+    depends_on:
+      ms-cuidadores:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
 
   ms-retiros:
     <<: *django-service-base
