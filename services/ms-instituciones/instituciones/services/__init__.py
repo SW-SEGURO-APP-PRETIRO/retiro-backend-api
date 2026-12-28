@@ -1,5 +1,6 @@
 """Fachada pública del paquete instituciones.services (dividido por caso de uso)."""
 from instituciones.services.ciclo_vida import (
+    CAMPOS_STEP_UP,
     MOTIVO_RECONCILIACION_ACTIVACION,
     actualizar_mi_institucion,
     aprobar_institucion,
@@ -35,6 +36,7 @@ __all__ = [
     "ARGON2_MIN_MEMORY_COST",
     "ARGON2_MIN_PARALLELISM",
     "ARGON2_MIN_TIME_COST",
+    "CAMPOS_STEP_UP",
     "MOTIVO_RECONCILIACION_ACTIVACION",
     "ConflictoInstitucionError",
     "EstadoInstitucionInvalidoError",

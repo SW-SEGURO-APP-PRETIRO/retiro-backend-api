@@ -5,6 +5,7 @@ from instituciones.models import Curso, Institucion, Puerta
 from instituciones.validadores import (
     validar_cedula_ec,
     validar_contrasena_postulacion,
+    validar_hora_apertura_qr,
     validar_ruc_ec,
     validar_zona_horaria,
 )
@@ -81,6 +82,9 @@ class InstitucionSerializer(serializers.ModelSerializer):
             "zona_horaria",
             "retencion_foto_entrega_dias",
             "holgura_minutos",
+            "hora_apertura_qr",
+            "duracion_anticipada_minutos",
+            "margen_previo_minutos",
             "creada_en",
             "creada_por_id",
             "resuelta_en",
@@ -94,6 +98,9 @@ class MiInstitucionUpdateSerializer(serializers.ModelSerializer):
     zona_horaria = serializers.CharField(max_length=64, validators=[validar_zona_horaria], required=False)
     retencion_foto_entrega_dias = serializers.IntegerField(min_value=30, max_value=365, required=False)
     holgura_minutos = serializers.IntegerField(min_value=15, max_value=45, required=False)
+    hora_apertura_qr = serializers.TimeField(validators=[validar_hora_apertura_qr], required=False)
+    duracion_anticipada_minutos = serializers.IntegerField(min_value=5, max_value=30, required=False)
+    margen_previo_minutos = serializers.IntegerField(min_value=0, max_value=30, required=False)
 
     class Meta:
         model = Institucion
@@ -106,6 +113,9 @@ class MiInstitucionUpdateSerializer(serializers.ModelSerializer):
             "zona_horaria",
             "retencion_foto_entrega_dias",
             "holgura_minutos",
+            "hora_apertura_qr",
+            "duracion_anticipada_minutos",
+            "margen_previo_minutos",
         ]
 
 
