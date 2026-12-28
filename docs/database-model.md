@@ -15,6 +15,7 @@ El modelo define **25 tablas** distribuidas en nueve microservicios. El registro
 * **Cuentas:** La postulación institucional registra las credenciales del Administrador Escolar, que se activan al aprobarse la institución sin verificación previa del correo. El padre proporciona el correo del cuidador fijo; el sistema crea su cuenta después de aprobar la autorización y le asigna una contraseña temporal de cambio obligatorio. Hasta entonces el correo se guarda cifrado en `PropuestaFijo` (`db_cuidadores`), y se borra al crear la cuenta; queda solo una huella HMAC. Si otro padre registra al mismo fijo con otro nombre o correo, su propuesta queda en `CONFLICTO` y el Administrador Escolar la resuelve antes de aprobarla. El cuidador temporal no tiene cuenta.
 * **Pases grupales:** Cada hijo lleva su `autorizacion_id`. Solo se agrupan hermanos del mismo padre con la misma hora de salida; horarios diferentes requieren QR distintos. El QR se consume al primer escaneo válido. Se registran filas `Retiro` individuales por cada hijo efectivamente entregado; una entrega parcial deja pendientes los demás hijos, que requieren un QR nuevo.
 * **Expiración QR:** El código impreso es un token opaco; `PaseQR.hash_token` guarda su hash. El dinámico de salida normal y el estático temporal vencen a la hora de salida más `Institucion.holgura_minutos` (30 por defecto, 15 a 45). El dinámico de salida anticipada vence a los 20 minutos. El dinámico rota cada 30 segundos. El estático temporal se consume por día, no para siempre: `PaseQR.ultimo_dia_consumido` guarda el último día local en que se usó. `PaseQR.firma_hmac` cubre la fila, sus estudiantes y los límites de su sesión, para detectar cambios hechos en la base. Revocar una autorización incluida en un QR grupal invalida ese QR completo.
+* **Revocación de pases:** `PaseQR.emisor_id` y `PaseQR.acceso_emitido_en` dicen qué cuenta pidió el código y con qué ingreso. `ms-retiros-worker` lee `retiros.revocaciones`: `cuenta.bloqueada` anula los pases de esa cuenta en todos los planteles, `membresia.desactivada` en uno, y `autorizacion.revocada` los que incluyen esa autorización. Los del cuidador temporal van con la cuenta del padre que los pidió. Un aviso no anula lo emitido con un ingreso posterior.
 
 ### Distribución de tablas por dominio / microservicio
 
@@ -255,6 +256,8 @@ erDiagram
         bigint sesion_id FK "NULL para QR ESTATICO"
         string hash_token UK
         int numero_rotacion
+        bigint emisor_id "usuario_id del JWT; en el ESTATICO, el padre"
+        datetime acceso_emitido_en "cuándo se emitió ese access"
         datetime creado_en
         datetime expira_en
         datetime usado_en
