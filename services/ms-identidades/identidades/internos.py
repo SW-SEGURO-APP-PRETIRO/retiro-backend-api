@@ -28,6 +28,19 @@ def contexto(usuario_id: int) -> tuple[PerfilPersona, list[MembresiaInstitucion]
     return perfil, list(MembresiaInstitucion.objects.filter(usuario_id=usuario_id, estado=Estado.ACTIVA))
 
 
+def padre_en_plantel(perfil_id: int, institucion_id: int) -> PerfilPersona:
+    """Perfil de un `PADRE` activo en el plantel, para que `ms-cuidadores` cree su pase de titular (#28).
+
+    Si el perfil no existe o no es padre activo de ese plantel, la misma respuesta: no se revela cuál.
+    """
+    perfil = PerfilPersona.objects.filter(pk=perfil_id).first()
+    if perfil is None or not MembresiaInstitucion.objects.filter(
+        usuario_id=perfil.usuario_id, institucion_id=institucion_id, rol=Rol.PADRE, estado=Estado.ACTIVA
+    ).exists():
+        raise PerfilNoEncontrado("El perfil no es un padre activo de ese plantel.")
+    return perfil
+
+
 def crear_perfil(*, usuario_id: int, institucion_id: int | None, rol: str, **persona) -> PerfilPersona:
     """Guarda perfil y membresía, o nada. Repetirla con la misma cuenta, cédula y rol no duplica."""
     try:

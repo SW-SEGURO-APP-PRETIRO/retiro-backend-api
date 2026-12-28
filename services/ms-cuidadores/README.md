@@ -101,7 +101,7 @@ Contrato: [`contracts/openapi-ms-cuidadores.yaml`](../../contracts/openapi-ms-cu
 | `POST /api/v1/cuidadores/bloqueos/<id>/levantar/` | `ADMIN_ESCOLAR` + `step_up` |
 | `GET /api/v1/cuidadores/conflictos/` y `GET .../conflictos/<id>/` | `ADMIN_ESCOLAR`. El detalle incluye los dos correos. |
 | `POST /api/v1/cuidadores/conflictos/<id>/resolver/` | `ADMIN_ESCOLAR` + `step_up`. Cuerpo: `{"aceptar": true}` o `false`. |
-| `POST /api/v1/cuidadores/internos/titulares/` | Solo `ms-estudiantes`, con `X-Internal-Service-Token`. Crea el pase del propio padre. |
+| `POST /api/v1/cuidadores/internos/titulares/` | Solo `ms-estudiantes`, con `X-Internal-Service-Token`, al quedar vigente el vínculo: `{institucion_id, estudiante_id, perfil_id}`. Crea el pase del propio padre; la cédula y los nombres los lee de `ms-identidades` (`internos/padres/<perfil_id>/`). 409 si no es padre activo del plantel. |
 | `GET /api/v1/cuidadores/internos/autorizaciones/<id>/verificacion/?institucion_id=` | Solo `ms-retiros`, con `X-Internal-Service-Token`. Dice si puede retirar hoy y por qué. |
 
 El listado admite los filtros `estado`, `tipo` y `estudiante_id`; 20 por página, máximo 100.

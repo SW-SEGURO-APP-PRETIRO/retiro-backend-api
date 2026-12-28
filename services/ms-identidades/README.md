@@ -45,6 +45,7 @@ Con `X-Internal-Service-Token` y sin pasar por el gateway. El JWT de una persona
 | `GET usuarios/<usuario_id>/contexto/` | `perfil_id` y membresías activas. `ms-auth` lo consulta antes de emitir un token. |
 | `POST perfiles/` | Perfil y membresía del primer `ADMIN_ESCOLAR`, o solo el perfil de un `ADMIN_SISTEMA`. Repetirla no duplica. |
 | `DELETE perfiles/<usuario_id>/` | Deshace esa alta y libera la cédula. No borra a padres, guardias ni cuidadores. |
+| `GET padres/<perfil_id>/?institucion_id=N` | Cédula y nombres de un `PADRE` activo en ese plantel, para que `ms-cuidadores` cree su pase de titular. Si no lo es, 404 sin decir por qué. |
 
 Errores: `{"detalle": "..."}`, salvo los de datos, que van por campo: `{"rol": ["..."]}`.
 

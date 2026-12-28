@@ -67,9 +67,8 @@ def test_cupo_de_5_y_la_pendiente_no_lo_ocupa(vinculados, monkeypatch):
     assert padre().post(f"{URL}temporales/", alta_temporal(7), format="multipart").status_code == 409
 
 
-def test_el_pase_del_padre_no_ocupa_el_cupo(vinculados):
-    titular = {"institucion_id": PLANTEL, "estudiante_id": 5, "perfil_id": PADRE, "cedula": cedula(50),
-               "nombres": "Luis", "apellidos": "Mena"}
+def test_el_pase_del_padre_no_ocupa_el_cupo(vinculados, padres):
+    titular = {"institucion_id": PLANTEL, "estudiante_id": 5, "perfil_id": PADRE}
     assert interno().post("/api/v1/cuidadores/internos/titulares/", titular, format="json").status_code == 200
     for n in range(1, 6):
         creada(padre().post(f"{URL}temporales/", alta_temporal(n), format="multipart"))

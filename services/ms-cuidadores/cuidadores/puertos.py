@@ -2,6 +2,7 @@
 
 - Vínculos: `ms-estudiantes`, con el JWT del padre (contrato acordado en el PR #60).
 - Almacén de fotos: MinIO/S3 (`MINIO_*`), el mismo bucket que usa `ms-identidades`.
+- Datos del padre titular: `ms-identidades` (`internos/padres/<perfil_id>/`), con `X-Internal-Service-Token`.
 - Cuentas del fijo: `ms-identidades` (`POST cuidadores-fijos/`), con el JWT del administrador que aprueba.
   `ms-identidades` crea la cuenta en `ms-auth` y envía la clave temporal.
 """
@@ -16,6 +17,7 @@ logger = logging.getLogger(__name__)
 
 RUTA_VINCULOS = "/api/v1/estudiantes/relaciones-padre-estudiante/"
 RUTA_CUENTA_FIJO = "/api/v1/identidades/cuidadores-fijos/"
+RUTA_PADRE = "/api/v1/identidades/internos/padres/{perfil_id}/"
 
 
 class ServicioNoDisponible(Exception):
@@ -171,6 +173,60 @@ class CuentasHttp:
 class CuentasSinConfigurar:
     def crear_cuenta_fijo(self, **datos) -> int:
         raise ServicioNoDisponible("La creación de cuentas (MS_IDENTIDADES_URL) no está configurada.")
+
+
+class PadresHttp:
+    """Cédula y nombres del padre que el colegio vinculó, leídos de `ms-identidades` y no del cuerpo (#28)."""
+
+    def __init__(self, base_url: str, token_servicio: str, *, timeout: float, http=None) -> None:
+        self._base_url = base_url.rstrip("/")
+        self._token = token_servicio
+        self._timeout = timeout
+        self._http = http or _pool()
+
+    def datos_padre(self, *, institucion_id: int, perfil_id: int) -> dict | None:
+        """`{cedula, nombres, apellidos}`, o `None` si el perfil no es padre activo de ese plantel."""
+        try:
+            respuesta = self._http.request(
+                "GET",
+                f"{self._base_url}{RUTA_PADRE.format(perfil_id=int(perfil_id))}",
+                fields={"institucion_id": str(int(institucion_id))},
+                headers={"Accept": "application/json", "X-Internal-Service-Token": self._token},
+                timeout=urllib3.Timeout(connect=self._timeout, read=self._timeout),
+                redirect=False,
+            )
+        except (urllib3.exceptions.HTTPError, OSError) as exc:
+            raise ServicioNoDisponible("No se pudo contactar a ms-identidades.") from exc
+        if respuesta.status == 404:
+            return None
+        if respuesta.status != 200:
+            raise ServicioNoDisponible(f"ms-identidades respondió HTTP {respuesta.status}.")
+        try:
+            datos = json.loads(respuesta.data.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ServicioNoDisponible("ms-identidades devolvió una respuesta inválida.") from exc
+        campos = ("cedula", "nombres", "apellidos")
+        if not (
+            isinstance(datos, dict)
+            and _mismo(datos.get("perfil_id"), perfil_id)
+            and all(isinstance(datos.get(c), str) and datos[c] for c in campos)
+        ):
+            raise ServicioNoDisponible("ms-identidades devolvió una respuesta inesperada.")
+        return {c: datos[c] for c in campos}
+
+
+class PadresSinConfigurar:
+    def datos_padre(self, **datos) -> dict | None:
+        raise ServicioNoDisponible("Los datos del padre (MS_IDENTIDADES_URL) no están configurados.")
+
+
+def padres():
+    """Con el token de servicio: la llamada la origina `ms-estudiantes`, no una persona."""
+    if not (settings.MS_IDENTIDADES_URL and settings.INTERNAL_SERVICE_TOKEN):
+        return PadresSinConfigurar()
+    return PadresHttp(
+        settings.MS_IDENTIDADES_URL, settings.INTERNAL_SERVICE_TOKEN, timeout=settings.MS_IDENTIDADES_TIMEOUT_SECONDS
+    )
 
 
 def vinculos(token: str):

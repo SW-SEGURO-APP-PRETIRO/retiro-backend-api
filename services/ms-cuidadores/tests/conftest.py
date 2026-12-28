@@ -7,6 +7,8 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 from PIL import Image
 
+from cuidadores import puertos
+
 PLANTEL = 1
 OTRO_PLANTEL = 2
 ESTUDIANTE = 5
@@ -75,6 +77,25 @@ class Vinculos:
 
 
 VINCULOS = Vinculos(10)
+
+
+class PadresDoble:
+    """Doble de ms-identidades: solo conoce a los padres activos que se le indiquen."""
+
+    def __init__(self):
+        self.activos = {(PLANTEL, 10): {"cedula": cedula(50), "nombres": "Luis", "apellidos": "Mena"}}
+        self.consultas = []
+
+    def datos_padre(self, *, institucion_id, perfil_id):
+        self.consultas.append((institucion_id, perfil_id))
+        return self.activos.get((institucion_id, perfil_id))
+
+
+@pytest.fixture
+def padres(monkeypatch):
+    doble = PadresDoble()
+    monkeypatch.setattr(puertos, "padres", lambda: doble)
+    return doble
 
 
 @pytest.fixture
