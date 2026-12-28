@@ -1,6 +1,7 @@
 """Criterios de aceptación de BE-3.2 (#32) y ataques al consumo, con el reloj del servidor controlado."""
 import hashlib
 from datetime import timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 import redis
@@ -114,13 +115,40 @@ def test_el_dia_es_el_del_plantel_y_no_el_de_utc(red, reloj):
     escanear(codigo)
 
 
-def test_el_estatico_tiene_limite_cada_dia(reloj):
-    """Hora de salida (13:00) más holgura (30 minutos), también antes del último día."""
+@pytest.mark.parametrize(
+    "curso, especial, holgura, limite",
+    [
+        ("13:00:00", None, 30, "13:30"),
+        ("12:15:00", None, 15, "12:30"),
+        ("17:40:00", None, 45, "18:25"),
+        # La hora especial del estudiante manda sobre la de su curso, sea antes o después.
+        ("13:00:00", "15:10:00", 20, "15:30"),
+        ("18:00:00", "12:30:00", 45, "13:15"),
+    ],
+)
+@pytest.mark.parametrize("dia", [DIA_1, DIA_2, DIA_3])
+def test_el_estatico_tiene_limite_cada_dia(curso, especial, holgura, limite, dia, red, reloj):
+    """Hora de salida más holgura, como las configuró cada colegio; no solo el último día."""
+    red.curso["hora_salida"], red.plantel["holgura_minutos"] = curso, holgura
+    red.estudiante["hora_salida_especial"] = especial
     codigo = temporal()
-    reloj(local("13:30"))
+    reloj(local(limite, dia))
     with pytest.raises(PaseVencido):
         escanear(codigo)
-    reloj(local("13:29:59"))
+    reloj(local(limite, dia) - timedelta(seconds=1))
+    escanear(codigo)
+
+
+@pytest.mark.parametrize("zona", ["America/Guayaquil", "Pacific/Galapagos", "Europe/Madrid"])
+def test_el_limite_usa_la_zona_del_plantel(zona, red, reloj):
+    red.plantel["zona_horaria"] = zona
+    zona = ZoneInfo(zona)
+    reloj(local("08:00", DIA_1, zona))
+    codigo = temporal()
+    reloj(local("13:30", DIA_2, zona))
+    with pytest.raises(PaseVencido):
+        escanear(codigo)
+    reloj(local("13:29:59", DIA_2, zona))
     escanear(codigo)
 
 
