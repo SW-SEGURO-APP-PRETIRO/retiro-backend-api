@@ -20,6 +20,7 @@ urlpatterns = [
     path(f"{RUTA}cuentas/", views.CuentasView.as_view()),
     path(f"{RUTA}cuentas/<int:usuario_id>/bloquear/", views.BloquearCuentaView.as_view()),
     path(f"{RUTA}cuentas/<int:usuario_id>/desbloquear/", views.DesbloquearCuentaView.as_view()),
+    path(f"{RUTA}cuentas/<int:usuario_id>/sustituir/", views.SustituirAdministradorView.as_view()),
     path(f"{RUTA}internos/postulantes/", internas.PostulantesView.as_view()),
     path(f"{RUTA}internos/postulantes/<int:institucion_id>/<str:accion>/", internas.AccionPostulanteView.as_view()),
     path(f"{RUTA}internos/cuentas/", internas.CuentasView.as_view()),

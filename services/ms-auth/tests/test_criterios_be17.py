@@ -59,6 +59,8 @@ def test_el_cuerpo_del_contrato_es_el_que_lee_el_codigo(ruta):
 @pytest.mark.parametrize("campo", AJENOS)
 @pytest.mark.parametrize("ruta", CON_CUERPO)
 def test_institucion_rol_y_usuario_del_cuerpo_no_se_aceptan(ruta, campo, administrador, enviar, cola):  # noqa: F811
+    if ruta.endswith("/sustituir/") and campo == "institucion_id":
+        pytest.skip("El ADMIN_SISTEMA no tiene plantel y debe decir cuál: lo cubre test_sustitucion.py.")
     _, _, delicado = administrador()
     antes = list(Usuario.objects.values())
     nombre = ruta.removeprefix(RUTA).strip("/").replace("{usuario_id}", str(antes[0]["id"]))

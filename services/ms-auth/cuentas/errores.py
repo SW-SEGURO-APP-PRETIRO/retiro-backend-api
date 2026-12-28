@@ -20,6 +20,10 @@ class ErrorAuth(Exception):
         self.detalles = detalles
 
 
+class FiltroDemasiadoAmplio(ErrorAuth):
+    mensaje = "Demasiados resultados. Agregue la institución al filtro."
+
+
 class AutenticacionFallida(ErrorAuth):
     """Única respuesta de un ingreso fallido: no dice cuál fue la causa."""
 

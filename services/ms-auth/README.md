@@ -44,17 +44,49 @@ Solo `ADMIN_SISTEMA`. El código está en `cuentas/administracion.py`.
 
 | Ruta (`/api/v1/auth/`) | Exige | Para qué |
 |---|---|---|
-| `GET cuentas/?estado=&pagina=` | Access vigente | Lista 20 por página, con las claves temporales pendientes y su vencimiento. Nunca la clave. |
+| `GET cuentas/?rol=&institucion_id=&estado=&pagina=` | Access vigente | Lista 20 por página, con las claves temporales pendientes y su vencimiento. Nunca la clave. |
 | `POST cuentas/<usuario_id>/bloquear/` | `step_up` | Revoca sus tokens y avisa a `ms-retiros` para que invalide sus pases. |
 | `POST cuentas/<usuario_id>/desbloquear/` | `step_up` | Devuelve la cuenta al estado que tenía. |
+| `POST cuentas/<usuario_id>/sustituir/` | `step_up` | Cambia a ese administrador escolar por otro. |
 
 - **La firma del access no basta:** en cada petición se mira en Redis que no esté revocado, y en la base que la cuenta siga `ACTIVA` y sea `ADMIN_SISTEMA`.
 - **Siempre queda un `ADMIN_SISTEMA`:** nadie puede bloquearse a sí mismo, y quien bloquea se comprueba otra vez con las dos filas bloqueadas en la base. Si dos se bloquean a la vez, solo uno lo logra.
 - **`estado_previo`:** guarda el estado anterior al bloqueo. Sin él, bloquear y desbloquear a un postulante `PENDIENTE` lo activaría sin que nadie apruebe su plantel.
 - **Desbloquear no revive sesiones:** si Redis falló al bloquear, los tokens que quedaron se revocan antes de desbloquear.
-- **Bitácora:** `cuenta.bloqueada`, `cuenta.desbloqueada` y `auth.permiso_denegado` (otro rol o sin `step_up`).
+- **Bitácora:** `cuenta.bloqueada`, `cuenta.desbloqueada`, `cuenta.sustituida` y `auth.permiso_denegado` (otro rol o sin `step_up`).
 
-**Falta, y depende de `ms-identidades`:** filtrar por rol e institución, y sustituir a un administrador escolar. Hoy sus rutas internas solo dan el contexto de una cuenta y crean o borran un perfil. Mientras tanto, `?rol=` y `?institucion_id=` responden 400. Bloquear al único administrador escolar de un plantel sí se permite: `ms-auth` no puede saber que es el único.
+Bloquear al único administrador escolar de un plantel sí se permite: si su cuenta está comprometida, hay que cortarla. Después se sustituye.
+
+### Filtrar por rol e institución
+
+El rol y el plantel viven en `ms-identidades` (`GET internos/membresias/`).
+
+- Solo cuentan las membresías **activas**. Quien dejó de ser guardia no sale con `rol=GUARDIA`.
+- Se leen todas las páginas del filtro, se cruzan con el estado de la cuenta y al final se divide en páginas de 20. Así `total` y `paginas` son los reales.
+- Si `ms-identidades` no responde, su total cambia a mitad de la lectura o devuelve algo que no se pidió, 503. Nunca una lista sin filtrar o incompleta.
+- `rol=ADMIN_SISTEMA` se resuelve aquí, porque ese rol no tiene membresía ni plantel.
+- Más de 5000 membresías responde 400: hay que agregar la institución. Un filtro vacío (`?rol=`) también.
+
+### Sustituir a un administrador escolar
+
+El código está en `cuentas/sustitucion.py`. El nuevo se indica de una sola forma:
+
+```json
+{"institucion_id": 7, "nuevo_usuario_id": 31}
+{"institucion_id": 7, "persona": {"correo": "luis@example.com", "cedula": "1710034065", "nombres": "Luis", "apellidos": "Vera", "telefono": ""}}
+```
+
+`nuevo_usuario_id` sirve para quien es o fue administrador del plantel. `persona` crea la cuenta y le envía su clave temporal.
+
+- **El plantel nunca queda en cero:** el anterior sale solo cuando el nuevo ya está `ACTIVA` y con una clave que sirve. Si el correo falla, el anterior sigue.
+- **Si algo falla a medias:** responde 503 y pueden quedar los dos activos, nunca ninguno. Repetir la misma petición completa lo que faltó, sin crear otra cuenta.
+- **Si se perdió la respuesta:** `ms-identidades` responde 409 al repetirla. Se mira cómo quedaron las dos cuentas: el anterior de baja y el nuevo activo es una sustitución hecha, y responde 200. Lo demás es un conflicto real.
+- **Clave vencida:** si el nuevo no entró en 72 horas, repetir la sustitución le envía otra clave.
+- **Una a la vez por plantel:** un candado en Redis (`sustitucion:<institucion_id>`, 120 s como máximo) evita que la que pierde deje un administrador de más.
+- **Plantel sin aprobar:** 409. Si no, el nuevo entraría sin que nadie apruebe el plantel.
+- **Sesiones del anterior:** las cierra `membresia.desactivada`, que publica `ms-identidades`.
+
+Cada 409 lleva la causa en `error.detalles.motivo`; la lista está en el contrato. Necesita las rutas internas de la PR #106 en `ms-identidades`.
 
 ## Aviso `cuenta.bloqueada`
 
@@ -107,6 +139,7 @@ Cada hecho de seguridad deja dos rastros (`cuentas/auditoria.py`):
 | `auth.enrolamiento`, `auth.cambio_contrasena`, `auth.recuperacion` | Primer ingreso y recuperación. |
 | `auth.permiso_denegado` | Alguien sin el rol o sin `step_up` intentó administrar cuentas. |
 | `cuenta.creada`, `cuenta.activada`, `cuenta.desactivada`, `cuenta.eliminada`, `cuenta.bloqueada`, `cuenta.desbloqueada` | Cambios de la cuenta. |
+| `cuenta.sustituida` | Un administrador escolar fue sustituido, o el intento no se pudo hacer. La cuenta es la del que sale. |
 
 - La cuenta va por su id. Nunca se escribe un correo, una clave, un código ni un token.
 - El motivo de un fallo se ve aquí, no en la respuesta: quien ingresa recibe siempre el mismo mensaje.
@@ -115,7 +148,7 @@ Cada hecho de seguridad deja dos rastros (`cuentas/auditoria.py`):
 
 ## De qué depende
 
-- **`ms-identidades`:** da el rol y el plantel (`cuentas/identidades.py`). Si no responde, 503 al ingresar con una cuenta enrolada, al cambiar una clave y al registrar un postulante.
+- **`ms-identidades`:** da el rol y el plantel (`cuentas/identidades.py`). Si no responde, 503 al ingresar con una cuenta enrolada, al cambiar una clave, al registrar un postulante, al filtrar cuentas por rol o institución y al sustituir a un administrador.
 - **`ms-instituciones`:** da el nombre del colegio (`cuentas/instituciones.py`). Si no responde, el cambio de clave da 503 en vez de aceptar una clave sin comprobar.
 - **Correo:** en `docker-compose.yml` es el único microservicio que también está en la red `edge`, porque `backend_internal` no tiene salida a internet. Sin `EMAIL_HOST` no se envía nada y las altas responden 503.
 

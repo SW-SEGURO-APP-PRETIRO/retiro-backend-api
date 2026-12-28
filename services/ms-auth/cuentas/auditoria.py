@@ -34,6 +34,11 @@ class IpOrigen:
             _ip.reset(marca)
 
 
+def ip_actual() -> str | None:
+    """La IP de la petición en curso, para enviarla a otro servicio que también audita."""
+    return _ip.get()
+
+
 def anotar(
     tipo: str, usuario_id: int | None, *, fallo: bool = False, motivo: str = "", actor_id: int | None = None
 ) -> None:

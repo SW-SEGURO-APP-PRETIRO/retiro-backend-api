@@ -54,6 +54,7 @@ RUTAS_CUENTAS = {
     CUENTAS: "get",
     f"{CUENTAS}{{usuario_id}}/bloquear/": "post",
     f"{CUENTAS}{{usuario_id}}/desbloquear/": "post",
+    f"{CUENTAS}{{usuario_id}}/sustituir/": "post",
 }
 
 
@@ -205,7 +206,8 @@ def test_el_token_no_viaja_en_la_url_ni_hay_llaves_en_el_archivo():
     assert wss["respuesta"] == {"evento": "auth.ok"}
     # Los únicos parámetros son estos: ninguno lleva una credencial.
     assert [(p["name"], p["in"]) for p in _parametros(doc)] == [
-        ("estado", "query"), ("pagina", "query"), ("usuario_id", "path"), ("usuario_id", "path"),
+        ("estado", "query"), ("rol", "query"), ("institucion_id", "query"), ("pagina", "query"),
+        ("usuario_id", "path"), ("usuario_id", "path"), ("usuario_id", "path"),
     ]
     texto = json.dumps(doc)
     assert "?token=" not in texto
