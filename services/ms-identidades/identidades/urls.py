@@ -8,7 +8,7 @@ from identidades.views import (
     MiPerfilView,
     PerfilEnPlantelView,
 )
-from identidades.views_altas import AltaGuardiaView, AltaPadreView
+from identidades.views_altas import AltaAdministradorView, AltaGuardiaView, AltaPadreView
 from identidades.views_internas import ContextoView, PerfilesView, PerfilView
 
 INTERNOS = "api/v1/identidades/internos/"
@@ -33,4 +33,5 @@ urlpatterns = [
     path(f"{INTERNOS}perfiles/<int:usuario_id>/", PerfilView.as_view(), name="perfil-interno"),
     path("api/v1/identidades/padres/", AltaPadreView.as_view(), name="alta-padre"),
     path("api/v1/identidades/guardias/", AltaGuardiaView.as_view(), name="alta-guardia"),
+    path("api/v1/identidades/administradores/", AltaAdministradorView.as_view(), name="alta-administrador"),
 ]

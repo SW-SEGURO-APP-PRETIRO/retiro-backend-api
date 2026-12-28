@@ -2,10 +2,12 @@ from types import SimpleNamespace
 
 import pytest
 
+from identidades import almacen, altas, cuentas_auth
 from identidades.models import MembresiaInstitucion, PerfilPersona
 
 PLANTEL = 1
 OTRO_PLANTEL = 2
+CUENTA = 500  # usuario_id que entrega el doble de ms-auth
 
 
 def cedula(numero: int) -> str:
@@ -39,3 +41,69 @@ def admin(db):
     crear_perfil(10)
     crear_membresia(10, "ADMIN_ESCOLAR")
     return actor()
+
+
+# --- Dobles ---
+
+
+class CuentasDoble:
+    def __init__(self):
+        self.llamadas = []
+        self.fallos = {}
+        self.usuario_id = CUENTA
+        self.al_activar = None
+
+    def crear(self, correo):
+        self.llamadas.append(("crear", correo))
+        if "crear" in self.fallos:
+            raise self.fallos["crear"]
+        return self.usuario_id
+
+    def activar(self, usuario_id):
+        self.llamadas.append(("activar", usuario_id))
+        if self.al_activar:
+            self.al_activar(usuario_id)
+        if "activar" in self.fallos:
+            raise self.fallos["activar"]
+
+
+class AlmacenEspia(almacen.AlmacenEnMemoria):
+    def __init__(self):
+        super().__init__()
+        self.guardadas, self.eliminadas = [], []
+
+    def guardar(self, clave, datos):
+        self.guardadas.append(clave)
+        super().guardar(clave, datos)
+
+    def eliminar(self, clave):
+        self.eliminadas.append(clave)
+        super().eliminar(clave)
+
+
+@pytest.fixture(autouse=True)
+def dobles():
+    yield
+    cuentas_auth.usar(None)
+    almacen.usar(None)
+
+
+@pytest.fixture
+def auth():
+    doble = CuentasDoble()
+    cuentas_auth.usar(doble)
+    return doble
+
+
+@pytest.fixture
+def fotos():
+    doble = AlmacenEspia()
+    almacen.usar(doble)
+    return doble
+
+
+@pytest.fixture
+def eventos(monkeypatch):
+    publicados = []
+    monkeypatch.setattr(altas, "publicar_evento_auditoria", lambda **evento: publicados.append(evento))
+    return publicados

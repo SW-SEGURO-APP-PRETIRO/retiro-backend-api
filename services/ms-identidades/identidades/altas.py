@@ -1,4 +1,6 @@
-"""Alta de padre y de guardia con cuenta propia y clave temporal por correo (BE-1.8).
+"""Alta de padre, guardia y administrador escolar adicional, con cuenta propia y clave temporal por correo.
+
+BE-1.8 (padre y guardia) y BE-1.9 (otro `ADMIN_ESCOLAR` del mismo plantel, sin abrir una postulación).
 
 1. Se valida todo antes de tocar otro servicio: permiso con `step_up`, datos, jornada y foto.
 2. `ms-auth` crea la cuenta `PENDIENTE` (nadie puede ingresar con ella).
@@ -65,6 +67,14 @@ def alta_guardia(
 ):
     jornada = {"puerta_id": puerta_id, "hora_inicio": hora_inicio, "hora_fin": hora_fin, "dias_semana": dias_semana}
     return _alta(actor, rol=Rol.GUARDIA, correo=correo, persona=persona, jornada=jornada, ip_origen=ip_origen)
+
+
+
+def alta_administrador(actor, *, correo: str, ip_origen: str | None = None, **persona):
+    """Otro administrador del plantel del actor (BE-1.9). No pasa por `ms-instituciones`: el plantel
+    ya está aprobado, y la cuenta nace con clave temporal, no con la que eligió un postulante.
+    """
+    return _alta(actor, rol=Rol.ADMIN_ESCOLAR, correo=correo, persona=persona, ip_origen=ip_origen)
 
 
 def _alta(actor, *, rol, correo, persona, jornada=None, foto=None, ip_origen=None):
