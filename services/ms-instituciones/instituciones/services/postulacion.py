@@ -68,6 +68,8 @@ def registrar_institucion(
                 )
             institucion.creada_por_id = creador_id
             institucion.save(update_fields=["creada_por_id"])
+    except ConflictoInstitucionError:
+        raise
     except IntegrityError as exc:
         if registro_remoto_iniciado and institucion_id_local is not None:
             _compensar_postulante_seguro(

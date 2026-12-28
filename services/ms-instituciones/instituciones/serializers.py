@@ -1,3 +1,5 @@
+import re
+
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
@@ -35,6 +37,12 @@ class AdminEscolarPostulanteSerializer(serializers.Serializer):
         max_length=64,
         trim_whitespace=False,
     )
+
+    def validate_telefono(self, value: str) -> str:
+        limpio = re.sub(r"[\s().-]", "", value or "")
+        if len(limpio) > 15:
+            raise serializers.ValidationError("El teléfono del administrador tiene demasiados dígitos.")
+        return value.strip()
 
 
 class RegistroInstitucionSerializer(serializers.ModelSerializer):
