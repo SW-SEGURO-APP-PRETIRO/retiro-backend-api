@@ -860,6 +860,8 @@ def test_compose_registra_ms_instituciones_y_ms_estudiantes():
     assert est["environment"]["MINIO_ENDPOINT_URL"] == "http://minio:9000"
     assert est["environment"]["MS_INSTITUCIONES_URL"] == "http://ms-instituciones:8000"
     assert est["environment"]["MS_IDENTIDADES_URL"] == "http://ms-identidades:8000"
+    assert est["environment"]["MS_CUIDADORES_URL"] == "http://ms-cuidadores:8000"
+    assert est["environment"]["INTERNAL_SERVICE_TOKEN"] == services["ms-cuidadores"]["environment"]["INTERNAL_SERVICE_TOKEN"]
     assert [s["source"] for s in est["secrets"]] == ["jwt_public_key", "fernet_key"]
     assert "http://localhost:8000/health" in " ".join(est["healthcheck"]["test"])
     assert est["depends_on"]["sql-init"]["condition"] == "service_completed_successfully"

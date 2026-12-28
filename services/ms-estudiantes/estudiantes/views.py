@@ -12,6 +12,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from estudiantes.cuidadores_client import CuidadoresServicioError, TitularConflictoError
 from estudiantes.fotos import MAX_FOTO_BYTES, FotoDocumentoInvalidaError
 from estudiantes.identidades_client import IdentidadesServicioError, PadrePerfilInvalidoError
 from estudiantes.instituciones_client import CursoInvalidoError, InstitucionesServicioError
@@ -478,9 +479,9 @@ class RelacionListCreateView(APIView):
             return Response({"detalle": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except NoEncontradoError as exc:
             return Response({"detalle": str(exc)}, status=status.HTTP_404_NOT_FOUND)
-        except ConflictoEstudianteError as exc:
+        except (ConflictoEstudianteError, TitularConflictoError) as exc:
             return Response({"detalle": str(exc)}, status=status.HTTP_409_CONFLICT)
-        except IdentidadesServicioError as exc:
+        except (IdentidadesServicioError, CuidadoresServicioError) as exc:
             return Response({"detalle": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(RelacionPadreEstudianteSerializer(relacion).data, status=status.HTTP_201_CREATED)
 

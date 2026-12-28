@@ -5,6 +5,7 @@ import uuid
 from django.db import IntegrityError, transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
 
+from estudiantes.cuidadores_client import get_cuidadores_client
 from estudiantes.fotos import cifrar_foto_documento, descifrar_foto_documento
 from estudiantes.identidades_client import PadrePerfilInvalidoError, get_identidades_client
 from estudiantes.instituciones_client import CursoInvalidoError, get_instituciones_client
@@ -435,6 +436,11 @@ def crear_relacion_padre_estudiante(
                     estudiante=estudiante,
                     vigente=True,
                 )
+            get_cuidadores_client().autorizar_titular(
+                institucion_id=institucion_id,
+                estudiante_id=estudiante.pk,
+                perfil_id=padre_perfil_id,
+            )
     except IntegrityError as exc:
         raise ConflictoEstudianteError("El vínculo padre-estudiante ya está vigente.") from exc
 
