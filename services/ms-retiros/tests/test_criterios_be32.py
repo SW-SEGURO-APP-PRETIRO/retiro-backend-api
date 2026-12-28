@@ -160,13 +160,15 @@ def test_el_limite_diario_es_el_firmado_aunque_el_colegio_cambie_la_hora(red, re
         escanear(codigo)
 
 
-def test_el_estatico_no_sirve_antes_de_su_primer_dia(reloj):
-    """ms-cuidadores responde `puede_retirar` aunque el rango todavía no empiece."""
-    reloj(local("12:30", "2027-01-10"))
+@pytest.mark.parametrize("hora", ["12:30", "13:30", "18:00"])
+def test_el_estatico_no_sirve_antes_de_su_primer_dia(hora, reloj, bus):
+    """El motivo es la fecha también pasada la hora límite: mañana sí sirve, no está vencido."""
+    reloj(local(hora, "2027-01-10"))
     codigo = temporal()
-    with pytest.raises(AutorizacionNegada):
+    with pytest.raises(AutorizacionNegada, match="no es para hoy"):
         escanear(codigo)
     assert sin_consumir()
+    assert bus.auditoria[0]["detalle"]["motivo"] == "FUERA_DE_RANGO"
     reloj(local("12:30", DIA_1))
     escanear(codigo)
 
@@ -189,6 +191,18 @@ def test_una_rotacion_anterior_no_sirve_y_la_actual_si():
     with pytest.raises(PaseVencido):
         escanear(sesion["token"])
     escanear(actual)
+
+
+@pytest.mark.parametrize("estado", ["ANULADA", "EXPIRADA"])
+def test_con_la_sesion_cerrada_su_codigo_no_sirve(estado, bus):
+    """Aunque solo se cambie la sesión en la base y el pase siga vigente y bien firmado."""
+    codigo = dinamico()
+    SesionSalida.objects.update(estado=estado)
+    with pytest.raises(PaseVencido):
+        escanear(codigo)
+    assert sin_consumir()
+    assert bus.auditoria[0]["detalle"]["motivo"] == "SESION_CERRADA"
+    assert not bus.alertas
 
 
 def test_consumido_y_ademas_vencido_es_repetido(reloj):

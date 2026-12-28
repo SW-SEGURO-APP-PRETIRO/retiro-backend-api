@@ -80,19 +80,26 @@ firmar en la misma transacción. Nunca volver a firmar una fila con la firma mal
 `consumir(guardia, codigo, puerta_id=…, puerta_asignada_id=…, deps=…)` acepta el código y lo gasta en la misma
 transacción, o lanza el motivo del rechazo. No registra el `Retiro` (BE-3.5).
 
+**No llamar a `consumir()` dentro de otra `transaction.atomic()`** (BE-3.4 y BE-3.5). La marca de Redis se
+pone al confirmar el consumo; si una transacción externa se deshace después, la marca queda y el
+siguiente escaneo legítimo se rechaza como fila restaurada, con alerta. Si hiciera falta guardar el
+`Retiro` en la misma transacción, primero hay que pasar la marca a `transaction.on_commit`.
+
 | Pase | Al consumirlo | Cuándo vuelve a servir |
 |---|---|---|
 | Dinámico | Queda `USADO` y se cierra su sesión | Nunca |
 | Estático | Se anota `ultimo_dia_consumido`; sigue `VIGENTE` | Al día siguiente del plantel, dentro del rango |
 
 Se comprueba en este orden: puerta, formato, plantel, firma, consumo, vencimiento y autorización en
-`ms-cuidadores`. Con la fila bloqueada se repiten la firma, el consumo y el vencimiento.
+`ms-cuidadores`. Con la fila bloqueada se repiten la firma, el consumo y el vencimiento, y se comprueba que
+la sesión del dinámico siga `VIGENTE`. Un estático que llega antes de su primer día se rechaza con
+`AutorizacionNegada` a cualquier hora, no como vencido.
 
 | Excepción | Caso | ¿Cuenta para las alertas? |
 |---|---|---|
 | `PaseInvalido` | No existe, es de otro plantel o fue alterado. Mismo mensaje en los tres. | Sí |
 | `PaseConsumido` | Repetido: ya se usó; el estático, hoy. También si además venció. | Sí |
-| `PaseVencido` | Nadie lo usó y ya no sirve. Incluye una rotación anterior. | No |
+| `PaseVencido` | Nadie lo usó y ya no sirve. Incluye una rotación anterior y una sesión cerrada. | No |
 | `PuertaEquivocada` | La puerta de la petición no es la asignada al guardia. | No |
 | `AutorizacionNegada` | Revocada, bloqueada, fuera del rango o plantel no activo. | No |
 | `ServicioNoDisponible` | No responde Redis, `ms-cuidadores` o `ms-instituciones`. | No |

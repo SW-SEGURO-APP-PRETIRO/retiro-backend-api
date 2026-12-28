@@ -74,6 +74,9 @@ def consumir(
     """Consume el código y devuelve su pase, o lanza el motivo por el que no se puede.
 
     `PaseRechazado` deja su evento en la bitácora. Con `ServicioNoDisponible` no se consumió nada.
+
+    No llamar dentro de otra `transaction.atomic()`: si esa se deshace, la marca queda en Redis y el
+    siguiente escaneo legítimo parecería una fila restaurada.
     """
     try:
         if puerta_asignada_id is None or puerta_id != puerta_asignada_id:
@@ -100,7 +103,14 @@ def _consumir(institucion_id: int, codigo: str, deps: Dependencias) -> PaseQR:
         ) from exc
     # Primera revisión, sin bloquear: un repetido o vencido no llega a molestar a ms-cuidadores.
     ahora = timezone.now()
-    _exigir_disponible(pase, ahora, zona)
+    try:
+        _exigir_disponible(pase, ahora, zona)
+    except PaseVencido:
+        if pase.tipo == PaseQR.Tipo.ESTATICO and ahora < pase.expira_en:
+            # Solo pasó la hora de hoy. Si su primer día aún no llega, el motivo es ese: decir
+            # «vencido» haría descartar un código que mañana sirve.
+            _exigir_autorizacion(pase, _dia(ahora, zona), deps)
+        raise
     _exigir_autorizacion(pase, _dia(ahora, zona), deps)
 
     with transaction.atomic():
@@ -115,6 +125,10 @@ def _consumir(institucion_id: int, codigo: str, deps: Dependencias) -> PaseQR:
             # La marca solo se pone después de confirmar el consumo. Si la fila dice que no se usó,
             # alguien repuso la anterior, que conserva una firma correcta.
             raise PaseInvalido(motivo="FILA_RESTAURADA", pase_id=pase.pk, alterado=True)
+        if sesion and sesion.estado != SesionSalida.Estado.VIGENTE:
+            # Al cerrar una sesión también se expiran sus pases. Si solo se cerró la sesión, por
+            # ejemplo a mano en la base, su código tampoco sirve.
+            raise PaseVencido("El código ya no está vigente.", motivo="SESION_CERRADA", pase_id=pase.pk)
         if sesion:
             pase.estado, pase.usado_en = PaseQR.Estado.USADO, ahora
             # Sin esto, la app seguiría rotando y entregaría otro código de la misma sesión.
