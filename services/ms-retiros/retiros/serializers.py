@@ -3,6 +3,8 @@ from rest_framework import serializers
 from retiros.emision import Modalidad
 
 MAX_ID = 2**63 - 1
+# Cada hermano son varias consultas a otros servicios, también en cada rotación.
+MAX_HERMANOS = 10
 
 
 class HealthSerializer(serializers.Serializer):
@@ -15,17 +17,22 @@ class DetalleErrorSerializer(serializers.Serializer):
 
 
 class AbrirSesionSerializer(serializers.Serializer):
-    # Lista de un elemento: BE-3.3 admitirá hermanos sin cambiar la forma de la petición.
     autorizacion_ids = serializers.ListField(
         child=serializers.IntegerField(min_value=1, max_value=MAX_ID),
         min_length=1,
-        max_length=1,
-        help_text="La autorización propia. Por ahora solo una; los pases grupales llegan con BE-3.3.",
+        max_length=MAX_HERMANOS,
+        help_text="Las autorizaciones propias, una por estudiante y sin repetir. Varias forman un pase grupal: solo "
+        "hermanos del mismo padre con la misma hora de salida.",
     )
     modalidad = serializers.ChoiceField(
         choices=Modalidad.choices,
         help_text="NORMAL: de 06:00 a la hora de salida. ANTICIPADA: antes de la hora de salida, dura 20 minutos.",
     )
+
+    def validate_autorizacion_ids(self, ids):
+        if len(set(ids)) != len(ids):
+            raise serializers.ValidationError("No repita autorizaciones.")
+        return ids
 
 
 class EmitirEstaticoSerializer(serializers.Serializer):

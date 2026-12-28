@@ -17,7 +17,7 @@ def firmar(pase: PaseQR) -> str:
     sesion = pase.sesion
     datos = {
         "dominio": "pase-qr",
-        "version": 1,
+        "version": 2,
         "id": pase.pk,
         "institucion_id": pase.institucion_id,
         "cuidador_id": pase.cuidador_id,
@@ -34,6 +34,8 @@ def firmar(pase: PaseQR) -> str:
         },
         "hash_token": pase.hash_token,
         "numero_rotacion": pase.numero_rotacion,
+        "emisor_id": pase.emisor_id,
+        "acceso_emitido_en": _instante(pase.acceso_emitido_en),
         "creado_en": _instante(pase.creado_en),
         "expira_en": _instante(pase.expira_en),
         "estado": pase.estado,

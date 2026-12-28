@@ -21,3 +21,5 @@ DATABASES = {
     }
 }
 PRUEBAS_REDIS_URL = os.environ["PRUEBAS_REDIS_URL"]
+# Solo la usa la prueba del consumidor de punta a punta; sin ella se omite.
+PRUEBAS_RABBITMQ_URL = os.environ.get("PRUEBAS_RABBITMQ_URL", "")

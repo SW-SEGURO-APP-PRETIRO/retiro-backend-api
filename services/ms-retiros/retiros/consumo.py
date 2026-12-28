@@ -175,7 +175,9 @@ def _exigir_disponible(pase: PaseQR, ahora: datetime, zona: ZoneInfo) -> datetim
         limite = pase.expira_en.astimezone(zona).time()
         vence = min(vence, datetime.combine(dia, limite, tzinfo=zona))
     if pase.estado != PaseQR.Estado.VIGENTE or ahora >= vence:
-        raise PaseVencido("El código ya no está vigente.", motivo="VENCIDO", pase_id=pase.pk)
+        # En la bitácora se distingue el revocado. Al guardia se le dice lo mismo.
+        motivo = "ANULADO" if pase.estado == PaseQR.Estado.ANULADO else "VENCIDO"
+        raise PaseVencido("El código ya no está vigente.", motivo=motivo, pase_id=pase.pk)
     return vence
 
 

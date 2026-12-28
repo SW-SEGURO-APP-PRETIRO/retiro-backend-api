@@ -2,7 +2,7 @@
 import pytest
 from django.db import connection
 
-from retiros.emision import _tomar_turno
+from retiros.emision import tomar_turno, turno_autorizacion
 from retiros.firma import firma_valida, firmar
 from retiros.models import PaseEstudiante, PaseQR, SesionSalida
 from tests.conftest import (
@@ -114,7 +114,8 @@ def test_nadie_mas_rota_la_sesion():
     [
         {},
         {"autorizacion_ids": [], "modalidad": "NORMAL"},
-        {"autorizacion_ids": [DEL_PADRE, DEL_FIJO], "modalidad": "NORMAL"},
+        {"autorizacion_ids": [DEL_PADRE, DEL_PADRE], "modalidad": "NORMAL"},
+        {"autorizacion_ids": list(range(1, 12)), "modalidad": "NORMAL"},
         {"autorizacion_ids": [0], "modalidad": "NORMAL"},
         {"autorizacion_ids": ["' OR 1=1--"], "modalidad": "NORMAL"},
         {"autorizacion_ids": [2**63], "modalidad": "NORMAL"},
@@ -259,6 +260,8 @@ CAMBIOS = {
     "cuidador_id": 52,
     "hash_token": "0" * 64,
     "numero_rotacion": 9,
+    "emisor_id": 501,
+    "acceso_emitido_en": local("11:00"),
     "creado_en": local("01:00"),
     "expira_en": local("23:00"),
     "usado_en": local("12:00"),
@@ -377,8 +380,8 @@ def test_turno_por_autorizacion_en_sql_server(monkeypatch, resultado):
     monkeypatch.setattr(connection, "cursor", lambda: cursor)
     if resultado < 0:
         with pytest.raises(ConflictoPase):
-            _tomar_turno(PLANTEL, DEL_PADRE)
+            tomar_turno(turno_autorizacion(PLANTEL, DEL_PADRE))
     else:
-        _tomar_turno(PLANTEL, DEL_PADRE)
+        tomar_turno(turno_autorizacion(PLANTEL, DEL_PADRE))
     ((sql, parametros),) = cursor.llamadas
     assert "sp_getapplock" in sql and parametros == [f"pases:{PLANTEL}:{DEL_PADRE}"]
