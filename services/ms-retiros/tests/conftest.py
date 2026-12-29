@@ -15,13 +15,14 @@ from django.conf import settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from retiros import copias, puertos
+from retiros import antirrepeticion, avisos, consumo, copias, puertos
 from shared import jwt_auth
 from shared.jwt_plazos import VIDA_ACCESS_SEGUNDOS
 
 PLANTEL, OTRO_PLANTEL = 1, 2
 PADRE, OTRO_PADRE, FIJO, OTRO_FIJO = 10, 11, 77, 78
 ESTUDIANTE, CURSO = 5, 3
+GUARDIA, PUERTA, OTRA_PUERTA = 90, 7, 8
 # Autorizaciones que conoce el ms-cuidadores simulado.
 DEL_PADRE, DEL_FIJO, DE_OTRO_FIJO, TEMPORAL = 100, 101, 102, 103
 ECUADOR = ZoneInfo("America/Guayaquil")
@@ -53,6 +54,43 @@ class RedisFalso:
     def set(self, clave, valor, ex=None):
         self._exigir()
         self.datos[clave], self.plazos[clave] = valor, ex
+
+    def pipeline(self, transaction):
+        assert transaction
+        return LoteFalso(self)
+
+
+class LoteFalso:
+    """Solo el conjunto ordenado de los rechazos por puerta. El Redis real se prueba en test_concurrencia."""
+
+    def __init__(self, servidor):
+        self.servidor, self.resultados = servidor, []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def zremrangebyscore(self, clave, _desde, hasta):
+        filas = self.servidor.datos.get(clave, {})
+        self.servidor.datos[clave] = {k: v for k, v in filas.items() if v > hasta}
+        self.resultados.append(None)
+
+    def zadd(self, clave, nuevos):
+        self.servidor.datos[clave].update(nuevos)
+        self.resultados.append(len(nuevos))
+
+    def zcard(self, clave):
+        self.resultados.append(len(self.servidor.datos[clave]))
+
+    def expire(self, clave, segundos):
+        self.servidor.plazos[clave] = segundos
+        self.resultados.append(True)
+
+    def execute(self):
+        self.servidor._exigir()
+        return self.resultados
 
 
 class Red:
@@ -129,7 +167,23 @@ def redis_falso(monkeypatch):
     falso = RedisFalso()
     monkeypatch.setattr(jwt_auth, "_redis", falso)
     monkeypatch.setattr(copias, "_redis", falso)
+    monkeypatch.setattr(antirrepeticion, "_redis", falso)
     return falso
+
+
+@pytest.fixture(autouse=True)
+def bus(monkeypatch):
+    """Lo que se habría enviado a RabbitMQ, sin hilos: `bus.alertas` y `bus.auditoria`."""
+    enviado = SimpleNamespace(alertas=[], auditoria=[])
+
+    def publicar(cola, evento):
+        assert cola == "alertas.actividad_sospechosa"
+        enviado.alertas.append(json.loads(json.dumps(evento)))
+
+    monkeypatch.setattr(avisos, "publicar", publicar)
+    monkeypatch.setattr(avisos, "publicar_evento_auditoria", lambda **evento: enviado.auditoria.append(evento))
+    monkeypatch.setattr(avisos._ejecutor, "submit", lambda funcion, *args, **kwargs: funcion(*args, **kwargs))
+    return enviado
 
 
 @pytest.fixture
@@ -178,6 +232,15 @@ def rotar(sesion_id, quien=None):
 
 def estatico(quien=None, autorizacion_id=TEMPORAL, **extra):
     return (quien or cliente()).post(ESTATICOS, {"autorizacion_id": autorizacion_id, **extra}, format="json")
+
+
+def escanear(codigo, *, puerta_id=PUERTA, asignada=PUERTA, institucion_id=PLANTEL):
+    """Consume como lo hará BE-3.4: con el guardia del JWT y su puerta ya consultada."""
+    guardia = SimpleNamespace(id="900", perfil_id=str(GUARDIA), rol="GUARDIA", institucion_id=institucion_id)
+    token = jwt.encode({"perfil_id": str(GUARDIA)}, settings.TEST_JWT_PRIVATE_KEY, algorithm="RS256")
+    return consumo.consumir(
+        guardia, codigo, puerta_id=puerta_id, puerta_asignada_id=asignada, deps=puertos.conectar(token)
+    )
 
 
 def instante(texto: str) -> datetime:

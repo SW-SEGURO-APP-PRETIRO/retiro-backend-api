@@ -1,10 +1,10 @@
 # ms-instituciones
 
-Microservicio de gestión institucional, cursos y puertas físicas (issues `#8`, `#16` BE-1.5, `#17` BE-1.6 y `#22` BE-1.11). Base de datos propia y aislada: `db_instituciones` (usuario `usr_instituciones`).
+Microservicio de gestión institucional, cursos y puertas físicas (issues `#8`, `#16` BE-1.5, `#17` BE-1.6, `#22` BE-1.11 y `#112`). Base de datos propia y aislada: `db_instituciones` (usuario `usr_instituciones`).
 
 ## Tablas de dominio (propiedad exclusiva)
 
-- `Institucion`: entidad educativa raíz (*tenant*), con estado (`PENDIENTE`, `ACTIVA`, `SUSPENDIDA`, `RECHAZADA`), `motivo_estado`, `zona_horaria` (default `America/Guayaquil`), `retencion_foto_entrega_dias` (30–365, default `90`), `holgura_minutos` (15–45, default `30`), `creada_por_id`, `resuelta_por_id` y `resuelta_en`. No existe `TokenVerificacion`.
+- `Institucion`: entidad educativa raíz (*tenant*), con estado (`PENDIENTE`, `ACTIVA`, `SUSPENDIDA`, `RECHAZADA`), `motivo_estado`, `zona_horaria` (default `America/Guayaquil`), `retencion_foto_entrega_dias` (30–365, default `90`), `holgura_minutos` (15–45, default `30`), `hora_apertura_qr` (`05:00`–`10:00`, default `06:00`), `duracion_anticipada_minutos` (5–30, default `20`), `margen_previo_minutos` (0–30, default `15`), `creada_por_id`, `resuelta_por_id` y `resuelta_en`. No existe `TokenVerificacion`.
 - `Curso`: cursos de la institución con `hora_salida` y estado `activo` (sin grado, paralelo ni matrícula).
 - `Puerta`: puntos físicos de acceso y retiro por institución (`activa`).
 
@@ -24,7 +24,7 @@ Contrato OpenAPI publicado en [`contracts/openapi-ms-instituciones.yaml`](../../
 - `GET /api/v1/instituciones/mi-institucion/` — miembros escolares de institución `ACTIVA` (`403` a `ADMIN_SISTEMA` o institución no activa).
 - `PATCH /api/v1/instituciones/mi-institucion/` — solo `ADMIN_ESCOLAR` de institución `ACTIVA` sobre su `institucion_id` del JWT (ignora `institucion_id`, `rol`, `usuario_id` y `estado` en el body):
   - `nombre`, `ruc`, `direccion`, `telefono`, `responsable` y `zona_horaria`: sin `step_up`.
-  - `retencion_foto_entrega_dias` (30–365) y `holgura_minutos` (15–45): **exigen `step_up=true`** (`403` si falta).
+  - `retencion_foto_entrega_dias` (30–365), `holgura_minutos` (15–45), `hora_apertura_qr` (`05:00`–`10:00`), `duracion_anticipada_minutos` (5–30) y `margen_previo_minutos` (0–30): **exigen `step_up=true`** (`403` si falta) y auditoría obligatoria.
 - `GET/POST /api/v1/instituciones/cursos/` y `GET/PATCH/DELETE /api/v1/instituciones/cursos/<id>/` — lectura para miembros de institución `ACTIVA` (`403` a `ADMIN_SISTEMA` o institución no activa); escritura exclusiva de `ADMIN_ESCOLAR` dentro de su `institucion_id`. `DELETE` realiza baja lógica (`activo=false`) para evitar referencias huérfanas en `ms-estudiantes`. Todo consumidor debe consultar siempre por `(institucion_id, id)` y nunca solo por clave primaria.
 - `GET/POST /api/v1/instituciones/puertas/` y `GET/PATCH/DELETE /api/v1/instituciones/puertas/<id>/` — mismas reglas que cursos (`DELETE` desactiva lógicamente `activa=false`).
 - `GET /api/v1/instituciones/internos/<id>/nombre/` — ruta interna autenticada exclusivamente por cabecera `X-Internal-Service-Token` (`hmac.compare_digest` contra `INTERNAL_SERVICE_TOKEN`, fail-closed si está vacío). Devuelve únicamente `{"nombre": "..."}` en cualquier estado del plantel (`404` si no existe) para validación `FIA_SOS.1` desde `ms-auth`.
@@ -37,7 +37,7 @@ La autenticación JWT DRF (`shared/drf_jwt.py`), la publicación de auditoría (
 
 ## Eventos RabbitMQ publicados (`audit.events` y `auth.revocaciones`)
 
-Usa `shared/event_bus.py`. Las operaciones con `step_up` (`aprobar`, `rechazar`, `suspender`, `reactivar` y cambios de retención/holgura) exigen publicación obligatoria (`503` y rollback si RabbitMQ/Redis falla); `suspender`, `reactivar` y la reconciliación pendiente de activación además emiten en `auth.revocaciones` y sincronizan `instituciones_suspendidas` en Redis.
+Usa `shared/event_bus.py`. Las operaciones con `step_up` (`aprobar`, `rechazar`, `suspender`, `reactivar` y cambios de retención, holgura o parámetros de horario del QR) exigen publicación obligatoria (`503` y rollback si RabbitMQ/Redis falla); `suspender`, `reactivar` y la reconciliación pendiente de activación además emiten en `auth.revocaciones` y sincronizan `instituciones_suspendidas` en Redis.
 
 - **Sobre estándar (`audit.events`):**
   - `version`: `"1.0"`

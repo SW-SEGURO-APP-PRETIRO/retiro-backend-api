@@ -139,6 +139,9 @@ def test_postulacion_publica_nace_pendiente_con_valores_por_defecto_y_sin_expone
     assert data["zona_horaria"] == "America/Guayaquil"
     assert data["retencion_foto_entrega_dias"] == 90
     assert data["holgura_minutos"] == 30
+    assert data["hora_apertura_qr"] == "06:00:00"
+    assert data["duracion_anticipada_minutos"] == 20
+    assert data["margen_previo_minutos"] == 15
     assert data["creada_por_id"] == 101
     assert "contrasena" not in str(data)
     assert "clave-segura" not in str(data)
