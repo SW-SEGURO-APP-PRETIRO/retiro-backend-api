@@ -38,7 +38,7 @@ La nueva arquitectura se rige bajo principios formales de diseño de software y 
 
 ## 3. Arquitectura de los 9 Microservicios y Distribución de las 25 Tablas
 
-El modelo relacional global está compuesto por **25 tablas**, distribuidas en nueve microservicios por responsabilidad de dominio. El número de tablas por servicio no es un criterio de diseño ni una cuota. Las transacciones ACID solo abarcan datos propiedad de un mismo servicio.
+El modelo relacional global está compuesto por **26 tablas**, distribuidas en nueve microservicios por responsabilidad de dominio. El número de tablas por servicio no es un criterio de diseño ni una cuota. Las transacciones ACID solo abarcan datos propiedad de un mismo servicio.
 
 ```text
 +---------------------------------------------------------------------------------------------------------------------------------------------------+
@@ -104,11 +104,12 @@ El modelo relacional global está compuesto por **25 tablas**, distribuidas en n
 ### 3.5. MS 5: `ms-cuidadores` (Servicio de Autorización de Cuidadores y Restricciones)
 
 * **Base de Datos Asignada:** `db_cuidadores` (Usuario de BD: `usr_cuidadores`)
-* **Tablas (4):**
+* **Tablas (5):**
   1. `Cuidador`: Clasificación (`FIJO` | `TEMPORAL`). El fijo referencia `PerfilPersona`. El temporal no tiene cuenta ni perfil. Los dos conservan nombres, apellidos, número de documento y `foto_documento_key` cifrada. Esa foto la sube el padre y solo se acepta PNG de hasta 5 MB. No se solicita correo ni teléfono al temporal. `es_titular` identifica el pase del propio padre, no crea otra cuenta y usa la foto que el colegio cargó en `PerfilPersona`.
   2. `AutorizacionCuidador`: Vínculo entre un cuidador y un estudiante. El fijo lo registra el padre y lo aprueba o rechaza el Administrador Escolar; dura hasta revocación. El temporal lo activa el padre, con `fecha_inicio` y `fecha_fin` de 1 a 7 días, sin aprobación previa.
   3. `PropuestaFijo`: Datos con los que cada padre registró a un fijo (nombres, correo cifrado y su huella HMAC). Si difieren de los válidos queda en `CONFLICTO`, con su foto, hasta que el Administrador Escolar la resuelva.
   4. `PersonaBloqueada`: Registro de impedimentos de retiro y medidas cautelares judiciales o administrativas.
+  5. `AvisoPendiente`: Outbox de `autorizacion.revocada`. Se guarda en la misma transacción que la revocación y `ms-cuidadores-worker` lo reenvía a `retiros.revocaciones` hasta que RabbitMQ lo recibe. Solo lleva ids.
 * **Responsabilidades de Seguridad y Reglas de Negocio:**
   * **RS-25:** Firma criptográfica de autorizaciones delegadas mediante HMAC-SHA256, con claves fuera de la base de datos.
   * **Suplantación de un fijo:** con un conflicto abierto no se crea la cuenta. Si la cuenta ya existe, solo se bloquea la solicitud del padre cuyos datos difieren. Al padre no se le informa del conflicto. Lo resuelve el Administrador Escolar con `step_up` y queda en auditoría.

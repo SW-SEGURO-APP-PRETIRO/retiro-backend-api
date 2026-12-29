@@ -152,7 +152,6 @@ cifrado son los de `shared/fotos_documento.py`: cabecera, máximo 5 MB y 20 mega
 - Que `ms-retiros` consulte la verificación al validar un pase en la puerta (#34); al emitir ya lo hace.
 - Retirar el pase del titular cuando `ms-estudiantes` revoca el vínculo. Hoy `ms-retiros` exige el vínculo vigente antes de emitir al padre.
 - Que bloquear una cédula anule al instante los pases ya emitidos; hoy lo cubre la verificación (#34).
-- Registrar el servicio en el gateway (#47).
 
 ## Configuración
 
