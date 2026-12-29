@@ -351,12 +351,15 @@ class Instituciones(_Cliente):
 class Identidades(_Cliente):
     servicio = "ms-identidades"
 
-    def mi_jornada(self) -> Jornada:
-        """Puerta y jornada del guardia. No conserva el teléfono ni los nombres del perfil."""
+    def mi_jornada(self) -> Jornada | None:
+        """Puerta y jornada del guardia. None si no hay membresía activa. No conserva el teléfono."""
         datos = self._get("/api/v1/identidades/mi-perfil/", self._jwt)
         if datos is None:
             raise ServicioNoDisponible("ms-identidades no encontró el perfil.")
         membresia = datos.get("membresia")
+        # null es la respuesta conocida: no hay membresía activa de ese rol en ese plantel.
+        if membresia is None:
+            return None
         if not isinstance(membresia, dict):
             raise self._inesperada()
         try:

@@ -168,6 +168,19 @@ def test_si_el_colegio_atrasa_la_salida_antes_del_margen_no_se_consume(reloj, re
     assert not any(clave.startswith("retiros:qr_rechazados:") for clave in redis_falso.datos)
 
 
+def test_un_qr_dinamico_revocado_antes_del_margen_no_se_dice_temprano(reloj, red, redis_falso):
+    reloj(local("07:00"))
+    sesion = dato(abrir(), 201)
+    reloj(local("11:00"))
+    token = dato(rotar(sesion["sesion_id"]), 200)["token"]
+    red.autorizaciones[DEL_PADRE].update(puede_retirar=False, motivo="NO_VIGENTE")
+    assert dato(validar(token), 403)["detalle"] == "La autorización no permite retirar al estudiante."
+    actual = PaseQR.objects.get(numero_rotacion=2)
+    assert actual.estado == "VIGENTE" and actual.usado_en is None and not Retiro.objects.exists()
+    assert SesionSalida.objects.get().estado == "VIGENTE"
+    assert not any(clave.startswith("retiros:qr_rechazados:") for clave in redis_falso.datos)
+
+
 def test_si_el_colegio_atrasa_la_salida_el_temporal_tampoco_se_consume(reloj, red, redis_falso):
     reloj(local("07:00"))
     token = dato(estatico(), 201)["token"]
@@ -281,6 +294,24 @@ def test_la_puerta_inactiva_no_autoriza(reloj, red):
     token = dato(abrir(), 201)["token"]
     red.puertas[PUERTA]["activa"] = False
     assert dato(validar(token), 403)["detalle"] == "No puede validar en esta puerta."
+    _vigente()
+
+
+def test_sin_membresia_activa_no_puede_validar(reloj, red, bus):
+    reloj(local("12:50"))
+    token = dato(abrir(), 201)["token"]
+    red.guardia["membresia"] = None
+    assert dato(validar(token), 403)["detalle"] == "No puede validar en esta puerta."
+    _vigente()
+    assert bus.auditoria == [] and bus.alertas == []
+    red.guardia["membresia"] = {
+        "institucion_id": PLANTEL, "rol": "GUARDIA", "estado": "SUSPENDIDA", "puerta_id": PUERTA,
+        "hora_inicio": "07:00:00", "hora_fin": "18:00:00", "dias_semana": [1, 2, 3, 4, 5],
+    }
+    assert dato(validar(token), 403)["detalle"] == "No puede validar en esta puerta."
+    _vigente()
+    red.guardia["membresia"] = "rota"
+    assert dato(validar(token), 503)["detalle"] == "No se pudo comprobar el pase. No se autorizó el retiro."
     _vigente()
 
 

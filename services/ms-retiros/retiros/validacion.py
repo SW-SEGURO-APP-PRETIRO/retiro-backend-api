@@ -78,7 +78,7 @@ def validar(guardia, codigo: str, *, puerta_id: int, deps: Dependencias, ip_orig
 
     quien, fichas, horario = _fichas(pase, plantel, deps)
     _negar_si_no_se_puede_mostrar(guardia, pase, quien, fichas, puerta_id, ip_origen)
-    if not _autorizado_si_es_estatico(pase, horario.dia(ahora), deps):
+    if not _autorizado_ahora(pase, horario.dia(ahora), deps):
         _consumir(guardia, codigo, puerta_id, deps, ip_origen)
         raise AssertionError("consumir debió rechazar el código")
 
@@ -99,7 +99,7 @@ def _exigir_turno(guardia, puerta_id: int, deps: Dependencias) -> Plantel:
         puerta = deps.instituciones.puerta(puerta_id, guardia.institucion_id)
     except SinAcceso as exc:
         raise PermisoDenegado("No puede validar en esta puerta.") from exc
-    if not jornada.activa or puerta is None or not puerta.activa:
+    if jornada is None or not jornada.activa or puerta is None or not puerta.activa:
         raise PermisoDenegado("No puede validar en esta puerta.")
     local = timezone.now().astimezone(plantel.zona)
     if local.isoweekday() not in jornada.dias or not jornada.inicio <= local.time() <= jornada.fin:
@@ -163,13 +163,18 @@ def _negar_si_no_se_puede_mostrar(guardia, pase, quien: FichaQuienRetira, fichas
         raise PermisoDenegado("Falta la foto del documento de quien retira.")
 
 
-def _autorizado_si_es_estatico(pase: PaseQR, dia, deps: Dependencias) -> bool:
-    """False cuando el consumo debe decir el motivo de la autorización, no «todavía no es hora»."""
-    if pase.tipo != PaseQR.Tipo.ESTATICO:
-        return True
+def _autorizado_ahora(pase: PaseQR, dia, deps: Dependencias) -> bool:
+    """False cuando el consumo debe decir el motivo de la autorización, no «todavía no es hora».
+
+    El rango de fechas solo aplica al QR estático. En el dinámico basta `puede_retirar`:
+    si ya está revocado, decir que todavía no es hora le haría creer al guardia que más tarde sí.
+    """
+    estatico = pase.tipo == PaseQR.Tipo.ESTATICO
     for estudiante_id, autorizacion_id in pase.estudiantes.values_list("estudiante_id", "autorizacion_id"):
         actual = deps.cuidadores.verificar(institucion_id=pase.institucion_id, autorizacion_id=autorizacion_id)
-        if actual is None or not actual.puede_retirar or not actual.fecha_inicio <= dia <= actual.fecha_fin:
+        if actual is None or not actual.puede_retirar or (
+            estatico and not actual.fecha_inicio <= dia <= actual.fecha_fin
+        ):
             return False
         if (actual.cuidador_id, actual.estudiante_id) != (pase.cuidador_id, estudiante_id):
             raise ServicioNoDisponible(f"La autorización {autorizacion_id} no coincide con el pase {pase.pk}.")
