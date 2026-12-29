@@ -21,7 +21,7 @@ from identidades.services import (
     desactivar_membresia,
     reactivar_membresia,
 )
-from shared import event_bus
+from shared import event_bus, marcas_pase
 from tests.conftest import PLANTEL, actor, crear_membresia, crear_perfil
 from tests.test_api import cliente, redis_falso  # noqa: F401 - redis_falso se activa solo
 
@@ -61,6 +61,14 @@ def padre(admin):
 
 def _pendientes():
     return [(aviso.cola, json.loads(aviso.cuerpo)) for aviso in AvisoPendiente.objects.order_by("pk")]
+
+
+def test_la_baja_marca_los_pases_de_ese_plantel(
+    admin, padre, rabbitmq, django_capture_on_commit_callbacks, marcas_redis
+):
+    with django_capture_on_commit_callbacks(execute=True):
+        desactivar_membresia(admin, padre.pk)
+    assert marcas_redis.get(marcas_pase.clave_cuenta(20, PLANTEL))
 
 
 def test_la_baja_guarda_un_aviso_por_cola_antes_de_confirmar(

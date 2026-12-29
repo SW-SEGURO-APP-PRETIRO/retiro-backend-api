@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from identidades import almacen, altas, cuentas_auth
+from shared import marcas_pase
 from identidades.models import MembresiaInstitucion, PerfilPersona
 
 PLANTEL = 1
@@ -34,6 +35,27 @@ def crear_membresia(usuario_id: int, rol: str, institucion_id: int = PLANTEL, **
 def actor(usuario_id=10, rol="ADMIN_ESCOLAR", institucion_id=PLANTEL, step_up=True):
     """Mismos atributos que shared.jwt_auth.Usuario: `id` viene de `sub` y es texto."""
     return SimpleNamespace(id=str(usuario_id), rol=rol, institucion_id=institucion_id, step_up=step_up)
+
+
+class _RedisMarcas:
+    """Solo `get`/`set`: la baja anota la marca de pases al confirmar."""
+
+    def __init__(self):
+        self.datos = {}
+
+    def get(self, clave):
+        return self.datos.get(clave)
+
+    def set(self, clave, valor, ex=None):
+        self.datos[clave] = valor
+        return True
+
+
+@pytest.fixture(autouse=True)
+def marcas_redis(monkeypatch):
+    falso = _RedisMarcas()
+    monkeypatch.setattr(marcas_pase, "cliente", falso)
+    return falso
 
 
 @pytest.fixture

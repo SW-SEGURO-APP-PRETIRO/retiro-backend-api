@@ -57,6 +57,10 @@ class PaseQR(models.Model):
     sesion = models.ForeignKey(SesionSalida, null=True, blank=True, on_delete=models.PROTECT, related_name="pases")
     hash_token = models.CharField(max_length=64, unique=True)
     numero_rotacion = models.PositiveIntegerField(default=0)
+    # Cuenta que lo pidió (`sub` del JWT) y cuándo se emitió su access: con esto un bloqueo llega a sus
+    # pases (BE-3.3). En el estático es el padre. Nulos solo en filas anteriores, cuya firma ya no vale.
+    emisor_id = models.PositiveBigIntegerField(null=True)
+    acceso_emitido_en = models.DateTimeField(null=True)
     creado_en = models.DateTimeField(default=timezone.now)
     expira_en = models.DateTimeField()
     usado_en = models.DateTimeField(null=True, blank=True)
@@ -90,6 +94,7 @@ class PaseQR(models.Model):
                 name="uq_pase_estatico_vigente",
             ),
         ]
+        indexes = [models.Index(fields=["emisor_id", "estado"], name="ix_pase_emisor_estado")]
 
     def __str__(self):
         # Sin hash: este texto puede terminar en un log.

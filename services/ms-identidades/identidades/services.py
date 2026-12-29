@@ -13,6 +13,7 @@ from django.utils import timezone
 from identidades import avisos
 from identidades.models import MembresiaInstitucion, PerfilPersona
 from shared.event_bus import publicar_evento_auditoria
+from shared.marcas_pase import anotar_sin_tumbar
 
 Rol = MembresiaInstitucion.Rol
 Estado = MembresiaInstitucion.Estado
@@ -164,20 +165,24 @@ def dar_de_baja(membresia: MembresiaInstitucion, *, actor_id: int, ip_origen: st
     membresia.estado = Estado.INACTIVA
     membresia.save(update_fields=["estado"])
     perfil_id = PerfilPersona.objects.filter(usuario_id=membresia.usuario_id).values_list("pk", flat=True).first()
+    ocurrido = timezone.now()
+    usuario_id, institucion_id = int(membresia.usuario_id), int(membresia.institucion_id)
     # Va antes que la auditoría: al confirmar se envía primero. Solo ids, y como números:
     # `ms-auth` aparta el aviso si `usuario_id` llega como texto.
     avisos.encolar(
         {
             "tipo": EVENTO_DESACTIVADA,
-            "ocurrido_en": timezone.now().isoformat(),
-            "institucion_id": int(membresia.institucion_id),
+            "ocurrido_en": ocurrido.isoformat(),
+            "institucion_id": institucion_id,
             "actor_id": actor_id,
             "membresia_id": membresia.pk,
-            "usuario_id": int(membresia.usuario_id),
+            "usuario_id": usuario_id,
             "perfil_id": perfil_id,
             "rol": membresia.rol,
         }
     )
+    # La puerta de ms-retiros mira esta marca aunque RabbitMQ no haya entregado el aviso.
+    transaction.on_commit(lambda: anotar_sin_tumbar(usuario_id, institucion_id, ocurrido))
     evento = {
         "institucion_id": membresia.institucion_id,
         "actor_id": actor_id,

@@ -1016,9 +1016,26 @@ def test_compose_registra_ms_retiros_con_su_propia_llave_hmac():
     def con(secreto):
         return [n for n, svc in services.items() if any(s["source"] == secreto for s in svc.get("secrets", []))]
 
-    assert con("hmac_pases_key") == ["ms-retiros"]
+    # El worker también: al anular un pase lo vuelve a firmar (#33).
+    assert con("hmac_pases_key") == ["ms-retiros", "ms-retiros-worker"]
     # El worker de retención es parte de ms-cuidadores: comprueba y actualiza la firma de lo que vence.
     assert con("hmac_autorizaciones_key") == ["ms-cuidadores", "ms-cuidadores-retencion"]
+
+
+def test_compose_registra_el_worker_de_revocaciones_de_ms_retiros():
+    services = _resolve_compose_config()["services"]
+    worker, ret = services["ms-retiros-worker"], services["ms-retiros"]
+    assert worker["command"] == ["python", "manage.py", "consumir_revocaciones"]
+    assert worker["restart"] == "unless-stopped"
+    assert set(worker["networks"].keys()) == {"backend_internal"} and not worker.get("ports")
+    # Espera a ms-retiros: sus migraciones crean las columnas del emisor.
+    assert worker["depends_on"]["ms-retiros"]["condition"] == "service_healthy"
+    assert {"sql-init", "redis", "rabbitmq"} <= set(worker["depends_on"])
+    # Anula en la misma base, deja la marca en el mismo Redis y firma con la misma llave.
+    for variable in ("REDIS_URL", "RABBITMQ_URL", "DB_NAME", "DB_USER", "DB_PASSWORD", "HMAC_PASES_KEY_PATH"):
+        assert worker["environment"][variable] == ret["environment"][variable]
+    # No llama a otros servicios.
+    assert "INTERNAL_SERVICE_TOKEN" not in worker["environment"]
 
 
 def test_compose_registra_el_worker_de_ms_auth_sin_sus_secretos():

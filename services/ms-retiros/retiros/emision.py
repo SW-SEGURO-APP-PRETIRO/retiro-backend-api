@@ -1,4 +1,4 @@
-"""Emisión de pases (BE-3.1): sesiones con QR dinámico y QR estático del temporal.
+"""Emisión de pases (BE-3.1 y BE-3.3): sesiones con QR dinámico, solo o de hermanos, y QR estático del temporal.
 
 El perfil, el rol y el plantel salen siempre del JWT. Cada código nuevo, también al rotar, exige
 que ms-cuidadores confirme la autorización en ese momento. Las consultas a otros servicios se
@@ -11,12 +11,14 @@ from datetime import date, datetime
 from django.db import connection, transaction
 from django.db.models import TextChoices
 from django.utils import timezone
+from rest_framework.exceptions import AuthenticationFailed
 
-from retiros import copias, tokens
+from retiros import copias, tokens, vigencia
 from retiros.firma import firma_valida, firmar
 from retiros.horario import ANTICIPADA, ROTACION, Horario
 from retiros.models import PaseEstudiante, PaseQR, SesionSalida
 from retiros.puertos import Dependencias, Estudiante, ServicioNoDisponible, SinAcceso, Verificacion
+from retiros.vigencia import Emisor, emisor_de
 from shared.drf_jwt import entero_positivo
 
 logger = logging.getLogger(__name__)
@@ -61,25 +63,28 @@ class CodigoEstatico:
     creado: bool
 
 
-def abrir_sesion(actor, *, autorizacion_id: int, modalidad: str, deps: Dependencias) -> CodigoDinamico:
-    """El padre o el fijo abren su sesión y reciben el primer código."""
-    autorizacion, estudiante = _comprobar(actor, autorizacion_id, deps, tipo="FIJO")
-    horario = _horario(actor, estudiante, deps)
+def abrir_sesion(actor, *, autorizacion_ids: list[int], modalidad: str, deps: Dependencias) -> CodigoDinamico:
+    """El padre o el fijo abren su sesión y reciben el primer código. Con varias autorizaciones es grupal."""
+    emisor = emisor_de(actor)
+    comprobadas = [_comprobar(actor, pk, deps, tipo="FIJO") for pk in autorizacion_ids]
+    autorizaciones = [autorizacion for autorizacion, _ in comprobadas]
+    _exigir_hermanos(actor, autorizaciones, deps)
+    horario = _horario(actor, [estudiante for _, estudiante in comprobadas], deps)
     ahora = timezone.now()
     expira_en = _vencimiento_sesion(horario, modalidad, ahora)
     with transaction.atomic():
-        _tomar_turno(actor.institucion_id, autorizacion_id)
-        _cerrar_sesiones(actor.institucion_id, autorizacion_id, ahora)
+        _exigir_sin_revocar(emisor, autorizacion_ids)
+        _cerrar_sesiones(actor.institucion_id, autorizacion_ids, ahora)
         sesion = SesionSalida.objects.create(
             institucion_id=actor.institucion_id,
-            cuidador_id=autorizacion.cuidador_id,
+            cuidador_id=autorizaciones[0].cuidador_id,
             inicia_en=ahora,
             expira_en=expira_en,
         )
-        codigo = _emitir_rotacion(sesion, [(autorizacion.estudiante_id, autorizacion_id)], ahora)
+        codigo = _emitir_rotacion(sesion, [(a.estudiante_id, a.autorizacion_id) for a in autorizaciones], emisor, ahora)
     logger.info(
-        "Sesión abierta: sesion_id=%s modalidad=%s institucion_id=%s autorizacion_id=%s expira_en=%s",
-        sesion.pk, modalidad, sesion.institucion_id, autorizacion_id, expira_en.isoformat(),
+        "Sesión abierta: sesion_id=%s modalidad=%s institucion_id=%s autorizacion_ids=%s expira_en=%s",
+        sesion.pk, modalidad, sesion.institucion_id, autorizacion_ids, expira_en.isoformat(),
     )
     return codigo
 
@@ -89,7 +94,9 @@ def rotar(actor, sesion_id: int, *, deps: Dependencias) -> CodigoDinamico:
     sesion = SesionSalida.objects.filter(pk=sesion_id, institucion_id=actor.institucion_id).first()
     if sesion is None:
         raise NoEncontrado("La sesión no existe.")
-    for estudiante_id, autorizacion_id in _estudiantes(_ultimo_pase(sesion)):
+    emisor = emisor_de(actor)
+    estudiantes = _estudiantes(_ultimo_pase(sesion))
+    for estudiante_id, autorizacion_id in estudiantes:
         try:
             autorizacion, _ = _comprobar(actor, autorizacion_id, deps, tipo="FIJO")
         except NoEncontrado as exc:
@@ -97,6 +104,7 @@ def rotar(actor, sesion_id: int, *, deps: Dependencias) -> CodigoDinamico:
         if (autorizacion.cuidador_id, autorizacion.estudiante_id) != (sesion.cuidador_id, estudiante_id):
             raise ServicioNoDisponible(f"La autorización {autorizacion_id} no coincide con la sesión {sesion_id}.")
     with transaction.atomic():
+        _exigir_sin_revocar(emisor, [autorizacion_id for _, autorizacion_id in estudiantes])
         # Se vuelve a leer bloqueada: otra petición pudo rotarla o cerrarla mientras tanto.
         sesion = SesionSalida.objects.select_for_update().get(pk=sesion_id)
         anterior = _ultimo_pase(sesion)
@@ -107,35 +115,48 @@ def rotar(actor, sesion_id: int, *, deps: Dependencias) -> CodigoDinamico:
             or ahora >= sesion.expira_en
         ):
             raise ConflictoPase("La sesión terminó. Abra una nueva.")
-        _cambiar_estado(anterior, PaseQR.Estado.EXPIRADO)
+        cambiar_estado(anterior, PaseQR.Estado.EXPIRADO)
         sesion.rotacion_actual += 1
         sesion.save(update_fields=["rotacion_actual"])
-        codigo = _emitir_rotacion(sesion, _estudiantes(anterior), ahora)
+        codigo = _emitir_rotacion(sesion, _estudiantes(anterior), emisor, ahora)
     logger.info("Código rotado: sesion_id=%s numero_rotacion=%s", sesion.pk, sesion.rotacion_actual)
     return codigo
 
 
 def emitir_estatico(actor, *, autorizacion_id: int, deps: Dependencias) -> CodigoEstatico:
     """Código de un temporal. Repetir la llamada devuelve el mismo durante todo su rango."""
+    emisor = emisor_de(actor)
     autorizacion, estudiante = _comprobar(actor, autorizacion_id, deps, tipo="TEMPORAL")
-    horario = _horario(actor, estudiante, deps)
+    horario = _horario(actor, [estudiante], deps)
     ahora = timezone.now()
     with transaction.atomic():
-        _tomar_turno(actor.institucion_id, autorizacion_id)
-        pase = PaseQR.objects.filter(
-            institucion_id=actor.institucion_id,
-            cuidador_id=autorizacion.cuidador_id,
-            tipo=PaseQR.Tipo.ESTATICO,
-            estado=PaseQR.Estado.VIGENTE,
-        ).first()
-        creado = pase is None
+        _exigir_sin_revocar(emisor, [autorizacion_id])
+        pase = (
+            PaseQR.objects.filter(
+                institucion_id=actor.institucion_id,
+                cuidador_id=autorizacion.cuidador_id,
+                tipo=PaseQR.Tipo.ESTATICO,
+            )
+            .order_by("-pk")
+            .first()
+        )
+        creado = pase is None or pase.estado != PaseQR.Estado.VIGENTE
         if creado:
+            # El anterior se anuló al revocar la cuenta. Si ya se usó hoy, el nuevo tampoco sirve hoy.
+            # Sin emisor es anterior a guardar la cuenta: la firma no puede cuadrar y el día no es confiable.
+            if pase is not None and pase.emisor_id is not None:
+                _exigir_firma(pase)
+                ultimo_dia = pase.ultimo_dia_consumido
+            else:
+                ultimo_dia = None
             expira_en = horario.vence(autorizacion.fecha_fin)
             _exigir_a_tiempo(expira_en, ahora)
             token = tokens.nuevo_token()
             pase = _crear_pase(
                 [(autorizacion.estudiante_id, autorizacion_id)],
                 token,
+                emisor,
+                ultimo_dia_consumido=ultimo_dia,
                 institucion_id=actor.institucion_id,
                 cuidador_id=autorizacion.cuidador_id,
                 tipo=PaseQR.Tipo.ESTATICO,
@@ -207,14 +228,34 @@ def _es_del_actor(actor, perfil_id: int | None, autorizacion: Verificacion, deps
     return autorizacion.perfil_id == perfil_id and autorizacion.es_titular == (actor.rol == "PADRE")
 
 
-def _horario(actor, estudiante: Estudiante, deps: Dependencias) -> Horario:
+def _exigir_hermanos(actor, autorizaciones: list[Verificacion], deps: Dependencias) -> None:
+    """Todas del mismo padre, según los otros servicios y nunca según el cuerpo de la petición."""
+    if len({a.cuidador_id for a in autorizaciones}) > 1:
+        raise ServicioNoDisponible("ms-cuidadores devolvió varios cuidadores para el mismo perfil.")
+    if len({a.estudiante_id for a in autorizaciones}) < len(autorizaciones):
+        raise ConflictoPase("Hay dos autorizaciones del mismo estudiante. Elija una.")
+    if len(autorizaciones) == 1 or actor.rol == "PADRE":
+        # `_comprobar` ya confirmó que son pases del propio padre, y ms-estudiantes, su vínculo con cada uno.
+        return
+    # A un fijo lo pueden autorizar varias familias.
+    padres = {deps.cuidadores.solicitada_por(a.autorizacion_id) for a in autorizaciones}
+    if len(padres) > 1 or None in padres:
+        raise ConflictoPase("Solo se agrupan hermanos del mismo padre. Genere un pase por familia.")
+
+
+def _horario(actor, estudiantes: list[Estudiante], deps: Dependencias) -> Horario:
     try:
         plantel = deps.instituciones.plantel(actor.institucion_id)
-        hora = estudiante.hora_salida_especial
-        if hora is None:
-            hora = deps.instituciones.hora_salida(institucion_id=actor.institucion_id, curso_id=estudiante.curso_id)
+        horas = {
+            estudiante.hora_salida_especial
+            or deps.instituciones.hora_salida(institucion_id=actor.institucion_id, curso_id=estudiante.curso_id)
+            for estudiante in estudiantes
+        }
     except SinAcceso as exc:
         raise PermisoDenegado("La institución no se encuentra activa.") from exc
+    if len(horas) > 1:
+        raise ConflictoPase("Los estudiantes no salen a la misma hora. Genere un pase para cada hora.")
+    (hora,) = horas
     return Horario(zona=plantel.zona, hora_salida=hora, holgura=plantel.holgura)
 
 
@@ -234,8 +275,34 @@ def _exigir_a_tiempo(expira_en: datetime, ahora: datetime) -> None:
         raise ConflictoPase("El rango de la autorización ya terminó.")
 
 
-def _tomar_turno(institucion_id: int, autorizacion_id: int) -> None:
-    """Hace esperar a otra emisión de la misma autorización: dos a la vez dejarían dos códigos vivos.
+def turno_cuenta(usuario_id: int) -> str:
+    return f"cuenta:{usuario_id}"
+
+
+def turno_autorizacion(institucion_id: int, autorizacion_id: int) -> str:
+    return f"pases:{institucion_id}:{autorizacion_id}"
+
+
+def _exigir_sin_revocar(emisor: Emisor, autorizacion_ids: list[int]) -> None:
+    """Toma los turnos y comprueba que no haya llegado una revocación desde que empezó la petición.
+
+    Siempre la cuenta, luego las autorizaciones de menor a mayor y después las filas: en otro orden, dos
+    peticiones se esperarían entre sí.
+    """
+    tomar_turno(turno_cuenta(emisor.usuario_id))
+    for autorizacion_id in sorted(autorizacion_ids):
+        tomar_turno(turno_autorizacion(emisor.institucion_id, autorizacion_id))
+    if vigencia.cuenta_revocada(emisor):
+        logger.warning("Emisión negada: usuario_id=%s motivo=CUENTA_REVOCADA", emisor.usuario_id)
+        # Igual que responde `shared/jwt_auth.py` cuando el access ya figura como revocado.
+        raise AuthenticationFailed("Sesión revocada")
+    if any(vigencia.autorizacion_revocada(emisor.institucion_id, pk) for pk in autorizacion_ids):
+        logger.warning("Emisión negada: autorizacion_ids=%s motivo=REVOCADA", autorizacion_ids)
+        raise PermisoDenegado("La autorización no permite retirar al estudiante.")
+
+
+def tomar_turno(recurso: str) -> None:
+    """Hace esperar a otra transacción con el mismo recurso: otra emisión, o la revocación que la anula.
 
     SQLite, que solo se usa en pruebas, ya admite un único escritor.
     """
@@ -246,23 +313,23 @@ def _tomar_turno(institucion_id: int, autorizacion_id: int) -> None:
             "SET NOCOUNT ON; DECLARE @r int; "
             "EXEC @r = sp_getapplock @Resource = %s, @LockMode = 'Exclusive', "
             "@LockOwner = 'Transaction', @LockTimeout = 10000; SELECT @r;",
-            [f"pases:{institucion_id}:{autorizacion_id}"],
+            [recurso],
         )
         if cursor.fetchone()[0] < 0:
-            raise ConflictoPase("Hay otra emisión en curso. Intente de nuevo.")
+            raise ConflictoPase("Hay otra operación en curso. Intente de nuevo.")
 
 
-def _cerrar_sesiones(institucion_id: int, autorizacion_id: int, ahora: datetime) -> None:
-    """Cierra las sesiones abiertas de esta autorización: solo queda vivo el último código."""
+def _cerrar_sesiones(institucion_id: int, autorizacion_ids: list[int], ahora: datetime) -> None:
+    """Cierra las sesiones abiertas de estas autorizaciones: solo queda vivo el último código de cada una."""
     ids = SesionSalida.objects.filter(
         institucion_id=institucion_id,
         estado=SesionSalida.Estado.VIGENTE,
-        pases__estudiantes__autorizacion_id=autorizacion_id,
+        pases__estudiantes__autorizacion_id__in=autorizacion_ids,
     ).values_list("pk", flat=True)
     for sesion in SesionSalida.objects.select_for_update().filter(pk__in=set(ids)).order_by("pk"):
         for pase in sesion.pases.filter(estado=PaseQR.Estado.VIGENTE):
             if firma_valida(pase):
-                _cambiar_estado(pase, PaseQR.Estado.EXPIRADO)
+                cambiar_estado(pase, PaseQR.Estado.EXPIRADO)
             else:
                 # No se vuelve a firmar: eso daría por buena una fila alterada.
                 logger.error("Firma inválida en el pase %s al cerrar la sesión %s", pase.pk, sesion.pk)
@@ -290,11 +357,14 @@ def _estudiantes(pase: PaseQR) -> list[tuple[int, int]]:
     return list(pase.estudiantes.order_by("estudiante_id").values_list("estudiante_id", "autorizacion_id"))
 
 
-def _emitir_rotacion(sesion: SesionSalida, estudiantes: list[tuple[int, int]], ahora: datetime) -> CodigoDinamico:
+def _emitir_rotacion(
+    sesion: SesionSalida, estudiantes: list[tuple[int, int]], emisor: Emisor, ahora: datetime
+) -> CodigoDinamico:
     token = tokens.nuevo_token()
     pase = _crear_pase(
         estudiantes,
         token,
+        emisor,
         institucion_id=sesion.institucion_id,
         cuidador_id=sesion.cuidador_id,
         tipo=PaseQR.Tipo.DINAMICO,
@@ -306,8 +376,13 @@ def _emitir_rotacion(sesion: SesionSalida, estudiantes: list[tuple[int, int]], a
     return CodigoDinamico(sesion=sesion, pase=pase, token=token)
 
 
-def _crear_pase(estudiantes: list[tuple[int, int]], token: str, **datos) -> PaseQR:
-    pase = PaseQR.objects.create(hash_token=tokens.hash_token(token), **datos)
+def _crear_pase(estudiantes: list[tuple[int, int]], token: str, emisor: Emisor, **datos) -> PaseQR:
+    pase = PaseQR.objects.create(
+        hash_token=tokens.hash_token(token),
+        emisor_id=emisor.usuario_id,
+        acceso_emitido_en=emisor.acceso_emitido_en,
+        **datos,
+    )
     PaseEstudiante.objects.bulk_create(
         PaseEstudiante(
             institucion_id=pase.institucion_id, pase=pase, estudiante_id=estudiante_id, autorizacion_id=autorizacion_id
@@ -320,7 +395,7 @@ def _crear_pase(estudiantes: list[tuple[int, int]], token: str, **datos) -> Pase
     return pase
 
 
-def _cambiar_estado(pase: PaseQR, estado: str) -> None:
+def cambiar_estado(pase: PaseQR, estado: str) -> None:
     """Quien llama ya comprobó la firma."""
     pase.estado = estado
     pase.firma_hmac = firmar(pase)
