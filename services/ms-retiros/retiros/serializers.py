@@ -1,10 +1,9 @@
+from django.conf import settings
 from rest_framework import serializers
 
 from retiros.emision import Modalidad
 
 MAX_ID = 2**63 - 1
-# Cada hermano son varias consultas a otros servicios, también en cada rotación.
-MAX_HERMANOS = 10
 
 
 class HealthSerializer(serializers.Serializer):
@@ -20,7 +19,7 @@ class AbrirSesionSerializer(serializers.Serializer):
     autorizacion_ids = serializers.ListField(
         child=serializers.IntegerField(min_value=1, max_value=MAX_ID),
         min_length=1,
-        max_length=MAX_HERMANOS,
+        max_length=settings.MAX_HERMANOS_POR_PASE,
         help_text="Las autorizaciones propias, una por estudiante y sin repetir. Varias forman un pase grupal: solo "
         "hermanos del mismo padre con la misma hora de salida.",
     )

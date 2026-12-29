@@ -35,3 +35,7 @@ MS_ESTUDIANTES_URL = env("MS_ESTUDIANTES_URL", default="").strip().rstrip("/")
 MS_INSTITUCIONES_URL = env("MS_INSTITUCIONES_URL", default="").strip().rstrip("/")
 DEPENDENCIAS_TIMEOUT_SECONDS = env.float("DEPENDENCIAS_TIMEOUT_SECONDS", default=5.0)
 INTERNAL_SERVICE_TOKEN = env("INTERNAL_SERVICE_TOKEN", default="").strip()
+# Cada hermano consulta otros servicios, también en cada rotación. El contrato publicado usa este valor.
+MAX_HERMANOS_POR_PASE = env.int("MAX_HERMANOS_POR_PASE", default=10)
+if MAX_HERMANOS_POR_PASE < 1:
+    raise ImproperlyConfigured("MAX_HERMANOS_POR_PASE debe ser al menos 1.")

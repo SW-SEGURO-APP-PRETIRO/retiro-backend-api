@@ -1,5 +1,6 @@
 """Ataques de notes/seguridad/ataques-qr-y-auth.md que tocan a la emisión, y fallos de dependencias."""
 import pytest
+from django.conf import settings
 from django.db import connection
 
 from retiros.emision import tomar_turno, turno_autorizacion
@@ -115,7 +116,7 @@ def test_nadie_mas_rota_la_sesion():
         {},
         {"autorizacion_ids": [], "modalidad": "NORMAL"},
         {"autorizacion_ids": [DEL_PADRE, DEL_PADRE], "modalidad": "NORMAL"},
-        {"autorizacion_ids": list(range(1, 12)), "modalidad": "NORMAL"},
+        {"autorizacion_ids": list(range(1, settings.MAX_HERMANOS_POR_PASE + 2)), "modalidad": "NORMAL"},
         {"autorizacion_ids": [0], "modalidad": "NORMAL"},
         {"autorizacion_ids": ["' OR 1=1--"], "modalidad": "NORMAL"},
         {"autorizacion_ids": [2**63], "modalidad": "NORMAL"},
