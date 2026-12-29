@@ -167,6 +167,31 @@ class PropuestaFijo(models.Model):
         return f"Propuesta {self.pk} ({self.estado})"
 
 
+class AvisoPendiente(models.Model):
+    """Aviso de revocación que todavía no llega a RabbitMQ (#116).
+
+    Se guarda en la misma transacción que la revocación: si RabbitMQ está caído, la revocación no falla
+    y el aviso espera aquí hasta que `enviar_avisos` lo publique. Al publicarse se borra.
+    `cuerpo` es el evento en JSON, solo con ids: sin nombres, cédula ni correo.
+    """
+
+    class Cola(models.TextChoices):
+        RETIROS = "retiros.revocaciones", "ms-retiros"
+
+    cola = models.CharField(max_length=30, choices=Cola.choices)
+    cuerpo = models.TextField()
+    intentos = models.PositiveIntegerField(default=0)
+    creado_en = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(cola__in=["retiros.revocaciones"]), name="ck_aviso_cola"),
+        ]
+
+    def __str__(self):
+        return f"Aviso {self.pk} ({self.cola})"
+
+
 class PersonaBloqueada(models.Model):
     """Persona que no puede retirar a un estudiante. Sus reglas llegan con BE-2.6."""
 
