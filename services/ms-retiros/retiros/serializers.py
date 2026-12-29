@@ -24,7 +24,10 @@ class AbrirSesionSerializer(serializers.Serializer):
     )
     modalidad = serializers.ChoiceField(
         choices=Modalidad.choices,
-        help_text="NORMAL: de 06:00 a la hora de salida. ANTICIPADA: antes de la hora de salida, dura 20 minutos.",
+        help_text=(
+            "NORMAL: desde la hora de apertura del plantel hasta la hora de salida más la holgura. "
+            "ANTICIPADA: solo antes de la hora de salida, por los minutos que configuró el plantel."
+        ),
     )
 
 
@@ -40,6 +43,50 @@ class CodigoDinamicoSerializer(serializers.Serializer):
     expira_en = serializers.DateTimeField(
         source="pase.expira_en", help_text="Fin de este código, 30 segundos después de crearlo. Rote antes."
     )
+
+
+class ValidarSerializer(serializers.Serializer):
+    token = serializers.RegexField(
+        r"\A[A-Za-z0-9_-]{43}\Z",
+        help_text="Contenido del QR, 43 caracteres. No se guarda en claro.",
+    )
+    puerta_id = serializers.IntegerField(min_value=1, max_value=MAX_ID)
+
+
+class FotoDocumentoSerializer(serializers.Serializer):
+    contenido = serializers.CharField(help_text="Imagen en base64, solo para esta respuesta.")
+    tipo = serializers.CharField(help_text="Tipo MIME. Empieza por `image/`.")
+
+
+class PersonaPuertaSerializer(serializers.Serializer):
+    nombres = serializers.CharField()
+    apellidos = serializers.CharField()
+    numero_documento = serializers.CharField()
+    foto_documento = FotoDocumentoSerializer(
+        allow_null=True,
+        help_text="Null en el pase del propio padre. El fijo y el temporal sí la traen.",
+    )
+
+
+class EstudiantePuertaSerializer(serializers.Serializer):
+    estudiante_id = serializers.IntegerField()
+    nombres = serializers.CharField()
+    apellidos = serializers.CharField()
+    numero_documento = serializers.CharField()
+    foto_documento = FotoDocumentoSerializer()
+    pendiente = serializers.BooleanField(
+        help_text="True si ese estudiante aún no tiene un retiro registrado en el día local."
+    )
+
+
+class ValidacionSerializer(serializers.Serializer):
+    pase_id = serializers.IntegerField()
+    tipo = serializers.CharField()
+    modalidad = serializers.CharField(
+        allow_null=True, help_text="NORMAL o ANTICIPADA. Null en el QR estático del temporal."
+    )
+    quien_retira = PersonaPuertaSerializer()
+    estudiantes = EstudiantePuertaSerializer(many=True)
 
 
 class CodigoEstaticoSerializer(serializers.Serializer):

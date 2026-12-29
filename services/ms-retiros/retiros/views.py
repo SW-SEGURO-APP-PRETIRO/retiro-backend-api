@@ -1,13 +1,18 @@
+import logging
+
 from django.conf import settings
 from django.db import connection
 from drf_spectacular.utils import OpenApiResponse, OpenApiTypes, extend_schema
+from redis import RedisError
 from rest_framework import status
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from retiros import emision, puertos
+from retiros import emision, puertos, validacion
+from retiros.consumo import AutorizacionNegada, PaseConsumido, PaseInvalido, PaseVencido, PuertaEquivocada
+from retiros.puertos import ServicioNoDisponible
 from retiros.serializers import (
     AbrirSesionSerializer,
     CodigoDinamicoSerializer,
@@ -15,8 +20,13 @@ from retiros.serializers import (
     DetalleErrorSerializer,
     EmitirEstaticoSerializer,
     HealthSerializer,
+    ValidacionSerializer,
+    ValidarSerializer,
 )
+from shared.event_bus import ip_cliente
 from shared.jwt_auth import RolePermission
+
+logger = logging.getLogger(__name__)
 
 ERRORES = {
     401: OpenApiResponse(DetalleErrorSerializer, "Falta el access, no es válido o fue revocado."),
@@ -40,6 +50,15 @@ def health(request):
     return Response({"estado": "ok", "servicio": settings.SERVICE_NAME})
 
 
+class SoloGuardia(BasePermission):
+    """DRF la instancia sin argumentos. El mensaje queda en español, en `detalle`."""
+
+    message = "Esta acción requiere el rol GUARDIA."
+
+    def has_permission(self, request, view) -> bool:
+        return getattr(request.user, "rol", None) == "GUARDIA"
+
+
 class CodigoView(APIView):
     """La respuesta lleva el código en claro: ningún intermediario debe guardarla."""
 
@@ -57,8 +76,9 @@ class SesionView(CodigoView):
         tags=["Pases"],
         summary="Abrir la sesión de salida y recibir el primer QR dinámico",
         description=(
-            "`PADRE` con su propio pase, o `CUIDADOR_FIJO`. No pide `step_up`. La sesión NORMAL vence a la hora de "
-            "salida más la holgura; la ANTICIPADA, a los 20 minutos. Abrir otra cierra la anterior."
+            "`PADRE` con su propio pase, o `CUIDADOR_FIJO`. No pide `step_up`. La sesión NORMAL se abre desde la "
+            "hora de apertura del plantel y vence a la hora de salida más la holgura. La ANTICIPADA solo se genera "
+            "antes de la salida y dura los minutos que configuró el plantel. Abrir otra cierra la anterior."
         ),
         request=AbrirSesionSerializer,
         responses={
@@ -134,3 +154,72 @@ class EstaticoView(CodigoView):
             CodigoEstaticoSerializer(codigo).data,
             status=status.HTTP_201_CREATED if codigo.creado else status.HTTP_200_OK,
         )
+
+
+class ValidarView(APIView):
+    """La respuesta lleva fotos descifradas: ningún intermediario debe guardarla."""
+
+    permission_classes = [IsAuthenticated, SoloGuardia]
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        response["Cache-Control"] = "no-store"
+        response["Pragma"] = "no-cache"
+        return response
+
+    @extend_schema(
+        operation_id="validar_pase",
+        tags=["Pases"],
+        summary="Validar un QR en la puerta y mostrar a quién se entrega",
+        description=(
+            "Solo `GUARDIA`, en su puerta y dentro de su jornada. No pide `step_up` y no registra el retiro. "
+            "El QR normal y el del temporal se aceptan desde el margen previo a la salida hasta la salida más "
+            "la holgura. Uno presentado antes se rechaza sin consumirlo y sin contar para las alertas. "
+            "La salida anticipada se acepta mientras su sesión siga vigente. Si una dependencia no responde, "
+            "no se autoriza el retiro. La foto del padre no se envía en su propio pase."
+        ),
+        request=ValidarSerializer,
+        responses={
+            200: ValidacionSerializer,
+            400: DATOS_INVALIDOS,
+            403: OpenApiResponse(
+                DetalleErrorSerializer,
+                "No es guardia, está fuera de su jornada, la puerta no es la suya o la autorización no permite retirar.",
+            ),
+            404: OpenApiResponse(DetalleErrorSerializer, "El código no es válido."),
+            409: OpenApiResponse(
+                DetalleErrorSerializer, "Todavía no es hora, el código ya se usó o ya no está vigente."
+            ),
+            401: ERRORES[401],
+            503: OpenApiResponse(
+                DetalleErrorSerializer, "Una dependencia no responde. No se autorizó el retiro."
+            ),
+        },
+    )
+    def post(self, request):
+        datos = ValidarSerializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        try:
+            resultado = validacion.validar(
+                request.user,
+                datos.validated_data["token"],
+                puerta_id=datos.validated_data["puerta_id"],
+                deps=puertos.conectar(request.auth),
+                ip_origen=ip_cliente(request),
+            )
+        except PaseInvalido as exc:
+            return Response({"detalle": str(exc)}, status=status.HTTP_404_NOT_FOUND)
+        except (PaseConsumido, PaseVencido) as exc:
+            return Response({"detalle": str(exc)}, status=status.HTTP_409_CONFLICT)
+        except (PuertaEquivocada, AutorizacionNegada) as exc:
+            return Response({"detalle": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        except (ServicioNoDisponible, RedisError) as exc:
+            logger.error(
+                "Dependencia no disponible al validar: %s",
+                exc if isinstance(exc, ServicioNoDisponible) else "Redis",
+            )
+            return Response(
+                {"detalle": "No se pudo comprobar el pase. No se autorizó el retiro."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return Response(ValidacionSerializer(resultado).data)

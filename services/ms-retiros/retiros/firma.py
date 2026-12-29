@@ -29,6 +29,7 @@ def firmar(pase: PaseQR) -> str:
             "id": sesion.pk,
             "institucion_id": sesion.institucion_id,
             "cuidador_id": sesion.cuidador_id,
+            "modalidad": sesion.modalidad,
             "inicia_en": _instante(sesion.inicia_en),
             "expira_en": _instante(sesion.expira_en),
         },

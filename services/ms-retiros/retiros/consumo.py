@@ -1,7 +1,8 @@
 """Consumo de un código en la puerta (BE-3.2): cada código sirve una vez; el del temporal, una por día.
 
-Aún no tiene endpoint: lo llamará `POST /retiros/validar/` (BE-3.4), que ya habrá comprobado el rol y
-la jornada, y obtenido de ms-identidades la puerta asignada al guardia.
+`POST /retiros/validar/` (BE-3.4) lo llama después del rol, la jornada y la ventana de aceptación.
+`reconocer` y `clasificar` no escriben: la puerta las usa para no decir «todavía no es hora» a un
+código vencido o repetido, y para no consumir uno que aún no es hora.
 
 Las consultas a otros servicios van antes de la transacción. Dentro, con la fila bloqueada, se
 comprueba todo otra vez: de varios escaneos simultáneos solo uno encuentra el pase sin usar.
@@ -65,6 +66,26 @@ class PuertaEquivocada(PaseRechazado):
 
 class AutorizacionNegada(PaseRechazado, PermisoDenegado):
     """El código está bien, pero hoy la autorización no permite retirar."""
+
+
+def reconocer(institucion_id: int, codigo: str) -> PaseQR:
+    """Localiza el pase y comprueba la firma. No audita ni escribe."""
+    pase = _buscar(institucion_id, codigo)
+    _exigir_firma(pase)
+    return pase
+
+
+def clasificar(pase: PaseQR, ahora: datetime, zona: ZoneInfo) -> str:
+    """`usar`, `vencido` o `repetido`. No escribe. Una sesión ya cerrada cuenta como vencida."""
+    if pase.sesion_id is not None and pase.sesion.estado != SesionSalida.Estado.VIGENTE:
+        return "vencido"
+    try:
+        _exigir_disponible(pase, ahora, zona)
+    except PaseConsumido:
+        return "repetido"
+    except PaseVencido:
+        return "vencido"
+    return "usar"
 
 
 def consumir(

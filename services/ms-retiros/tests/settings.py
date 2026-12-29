@@ -35,6 +35,7 @@ with tempfile.TemporaryDirectory() as _carpeta:
         MS_CUIDADORES_URL="http://ms-cuidadores:8000",
         MS_ESTUDIANTES_URL="http://ms-estudiantes:8000",
         MS_INSTITUCIONES_URL="http://ms-instituciones:8000",
+        MS_IDENTIDADES_URL="http://ms-identidades:8000",
         INTERNAL_SERVICE_TOKEN="token-interno-solo-para-pruebas-0123456789",
     )
     from config.settings import *  # noqa: F403,E402

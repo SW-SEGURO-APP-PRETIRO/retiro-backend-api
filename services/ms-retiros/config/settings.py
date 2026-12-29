@@ -33,5 +33,6 @@ if len(HMAC_PASES_KEY) < 32:
 MS_CUIDADORES_URL = env("MS_CUIDADORES_URL", default="").strip().rstrip("/")
 MS_ESTUDIANTES_URL = env("MS_ESTUDIANTES_URL", default="").strip().rstrip("/")
 MS_INSTITUCIONES_URL = env("MS_INSTITUCIONES_URL", default="").strip().rstrip("/")
+MS_IDENTIDADES_URL = env("MS_IDENTIDADES_URL", default="").strip().rstrip("/")
 DEPENDENCIAS_TIMEOUT_SECONDS = env.float("DEPENDENCIAS_TIMEOUT_SECONDS", default=5.0)
 INTERNAL_SERVICE_TOKEN = env("INTERNAL_SERVICE_TOKEN", default="").strip()

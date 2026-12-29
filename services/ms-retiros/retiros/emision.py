@@ -14,7 +14,7 @@ from django.utils import timezone
 
 from retiros import copias, tokens
 from retiros.firma import firma_valida, firmar
-from retiros.horario import ANTICIPADA, ROTACION, Horario
+from retiros.horario import ROTACION, Horario
 from retiros.models import PaseEstudiante, PaseQR, SesionSalida
 from retiros.puertos import Dependencias, Estudiante, ServicioNoDisponible, SinAcceso, Verificacion
 from shared.drf_jwt import entero_positivo
@@ -75,6 +75,7 @@ def abrir_sesion(actor, *, autorizacion_id: int, modalidad: str, deps: Dependenc
             cuidador_id=autorizacion.cuidador_id,
             inicia_en=ahora,
             expira_en=expira_en,
+            modalidad=modalidad,
         )
         codigo = _emitir_rotacion(sesion, [(autorizacion.estudiante_id, autorizacion_id)], ahora)
     logger.info(
@@ -215,7 +216,14 @@ def _horario(actor, estudiante: Estudiante, deps: Dependencias) -> Horario:
             hora = deps.instituciones.hora_salida(institucion_id=actor.institucion_id, curso_id=estudiante.curso_id)
     except SinAcceso as exc:
         raise PermisoDenegado("La institución no se encuentra activa.") from exc
-    return Horario(zona=plantel.zona, hora_salida=hora, holgura=plantel.holgura)
+    return Horario(
+        zona=plantel.zona,
+        hora_salida=hora,
+        holgura=plantel.holgura,
+        apertura_hora=plantel.apertura,
+        margen=plantel.margen,
+        duracion_anticipada=plantel.duracion_anticipada,
+    )
 
 
 def _vencimiento_sesion(horario: Horario, modalidad: str, ahora: datetime) -> datetime:
@@ -223,9 +231,14 @@ def _vencimiento_sesion(horario: Horario, modalidad: str, ahora: datetime) -> da
     if modalidad == Modalidad.ANTICIPADA:
         if ahora >= horario.salida(hoy):
             raise ConflictoPase("La salida anticipada solo se genera antes de la hora de salida.")
-        return ahora + ANTICIPADA
-    if not horario.apertura(hoy) <= ahora <= horario.salida(hoy):
-        raise ConflictoPase("La salida normal se abre desde las 06:00 hasta la hora de salida.")
+        return ahora + horario.duracion_anticipada
+    if modalidad != Modalidad.NORMAL:
+        raise ConflictoPase("La modalidad no es válida.")
+    # En el instante exacto de vencimiento la sesión ya estaría vencida: no se abre.
+    if not horario.apertura(hoy) <= ahora < horario.vence(hoy):
+        raise ConflictoPase(
+            "La salida normal se abre desde la hora de apertura hasta la hora de salida más la holgura."
+        )
     return horario.vence(hoy)
 
 

@@ -16,17 +16,26 @@ class SesionSalida(models.Model):
         EXPIRADA = "EXPIRADA", "Expirada"
         ANULADA = "ANULADA", "Anulada"
 
+    class Modalidad(models.TextChoices):
+        NORMAL = "NORMAL", "Normal"
+        ANTICIPADA = "ANTICIPADA", "Anticipada"
+
     institucion_id = models.PositiveBigIntegerField()
     cuidador_id = models.PositiveBigIntegerField()
     inicia_en = models.DateTimeField(default=timezone.now)
     expira_en = models.DateTimeField()
     rotacion_actual = models.PositiveIntegerField(default=1)
     estado = models.CharField(max_length=8, choices=Estado.choices, default=Estado.VIGENTE)
+    # Entra en la firma de cada pase: cambiarla en la base invalida el código.
+    modalidad = models.CharField(max_length=10, choices=Modalidad.choices, default=Modalidad.NORMAL)
 
     class Meta:
         constraints = [
             models.CheckConstraint(
                 condition=Q(estado__in=["VIGENTE", "EXPIRADA", "ANULADA"]), name="ck_sesion_estado"
+            ),
+            models.CheckConstraint(
+                condition=Q(modalidad__in=["NORMAL", "ANTICIPADA"]), name="ck_sesion_modalidad"
             ),
         ]
         indexes = [models.Index(fields=["institucion_id", "cuidador_id", "estado"], name="ix_sesion_inst_cuid_estado")]

@@ -1,17 +1,27 @@
-"""Consultas a otros servicios. Todas fallan cerradas: sin una respuesta clara, no se emite.
+"""Consultas a otros servicios. Todas fallan cerradas: sin una respuesta clara, no se emite ni se valida.
 
-- `ms-cuidadores`: si la autorización permite retirar (token interno) y quién la pidió (JWT).
-- `ms-estudiantes`: estado, curso y hora especial del estudiante (JWT).
-- `ms-instituciones`: zona horaria, holgura y hora de salida del curso (JWT).
+- `ms-cuidadores`: si la autorización permite retirar, quién la pidió y la ficha de quien retira.
+- `ms-estudiantes`: estado y curso al emitir (JWT) y la ficha del estudiante en la puerta (token interno).
+- `ms-instituciones`: zona, holgura, horario del QR, hora de salida del curso y la puerta (JWT).
+- `ms-identidades`: jornada y puerta asignada del guardia (JWT). El teléfono de esa respuesta se descarta.
+
+El cortacircuito solo cuenta fallos de red y HTTP 500 o más. Un 403, un 404 o un JSON mal formado
+no lo abren: son respuestas, no una caída.
 """
+import base64
+import binascii
 import json
 import threading
 from dataclasses import dataclass
 from datetime import date, time, timedelta
 from zoneinfo import ZoneInfo
 
+import pybreaker
 import urllib3
 from django.conf import settings
+
+# Un base64 más largo que esto no se decodifica ni se copia al texto del error.
+_TOPE_FOTO = 8_000_000
 
 
 class ServicioNoDisponible(Exception):
@@ -44,9 +54,58 @@ class Estudiante:
 
 
 @dataclass(frozen=True)
+class Foto:
+    contenido: str
+    tipo: str
+
+
+@dataclass(frozen=True)
+class FichaQuienRetira:
+    autorizacion_id: int
+    estudiante_id: int
+    cuidador_id: int
+    es_titular: bool
+    nombres: str
+    apellidos: str
+    numero_documento: str
+    foto: Foto | None
+
+
+@dataclass(frozen=True)
+class FichaEstudiante:
+    estudiante_id: int
+    nombres: str
+    apellidos: str
+    numero_documento: str
+    curso_id: int
+    hora_salida_especial: time | None
+    activo: bool
+    foto: Foto | None
+
+
+@dataclass(frozen=True)
+class Jornada:
+    puerta_id: int
+    inicio: time
+    fin: time
+    dias: frozenset[int]
+    activa: bool
+
+
+@dataclass(frozen=True)
+class Puerta:
+    puerta_id: int
+    institucion_id: int
+    activa: bool
+
+
+@dataclass(frozen=True)
 class Plantel:
     zona: ZoneInfo
     holgura: timedelta
+    apertura: time
+    margen: timedelta
+    duracion_anticipada: timedelta
 
 
 class _Cliente:
@@ -60,17 +119,9 @@ class _Cliente:
         """El JSON de un 200, None si es 404. Un 403 es SinAcceso; lo demás, ServicioNoDisponible."""
         if not self._base_url:
             raise ServicioNoDisponible(f"La dirección de {self.servicio} no está configurada.")
-        plazo = settings.DEPENDENCIAS_TIMEOUT_SECONDS
         try:
-            respuesta = _pool().request(
-                "GET",
-                f"{self._base_url}{ruta}",
-                fields=campos,
-                headers={"Accept": "application/json", **cabeceras},
-                timeout=urllib3.Timeout(connect=plazo, read=plazo),
-                redirect=False,
-            )
-        except (urllib3.exceptions.HTTPError, OSError) as exc:
+            respuesta = _breaker(self.servicio).call(self._transportar, ruta, cabeceras, campos)
+        except pybreaker.CircuitBreakerError as exc:
             raise ServicioNoDisponible(f"{self.servicio} no responde.") from exc
         if respuesta.status == 404:
             return None
@@ -85,6 +136,24 @@ class _Cliente:
         if not isinstance(datos, dict):
             raise self._inesperada()
         return datos
+
+    def _transportar(self, ruta: str, cabeceras: dict, campos: dict | None):
+        """Solo red y HTTP 500 o más. Así un 403 o un JSON raro no abren el cortacircuito."""
+        plazo = settings.DEPENDENCIAS_TIMEOUT_SECONDS
+        try:
+            respuesta = _pool().request(
+                "GET",
+                f"{self._base_url}{ruta}",
+                fields=campos,
+                headers={"Accept": "application/json", **cabeceras},
+                timeout=urllib3.Timeout(connect=plazo, read=plazo),
+                redirect=False,
+            )
+        except (urllib3.exceptions.HTTPError, OSError) as exc:
+            raise ServicioNoDisponible(f"{self.servicio} no responde.") from exc
+        if respuesta.status >= 500:
+            raise ServicioNoDisponible(f"{self.servicio} respondió HTTP {respuesta.status}.")
+        return respuesta
 
     def _inesperada(self) -> ServicioNoDisponible:
         return ServicioNoDisponible(f"{self.servicio} devolvió una respuesta inesperada.")
@@ -129,6 +198,38 @@ class Cuidadores(_Cliente):
         except (KeyError, TypeError, ValueError) as exc:
             raise self._inesperada() from exc
 
+    def ficha(self, *, institucion_id: int, autorizacion_id: int) -> FichaQuienRetira | None:
+        """Nombres, cédula y, si no es el titular, la foto. None si no existe. Sin teléfono ni correo."""
+        if not settings.INTERNAL_SERVICE_TOKEN:
+            raise ServicioNoDisponible("INTERNAL_SERVICE_TOKEN no está configurado.")
+        try:
+            datos = self._get(
+                f"/api/v1/cuidadores/internos/autorizaciones/{autorizacion_id}/ficha/",
+                {"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN},
+                {"institucion_id": str(institucion_id)},
+            )
+        except SinAcceso as exc:
+            raise ServicioNoDisponible(str(exc)) from exc
+        if datos is None:
+            return None
+        try:
+            if _id(datos["autorizacion_id"]) != autorizacion_id or _id(datos["institucion_id"]) != institucion_id:
+                raise ValueError
+            es_titular = datos["es_titular"] is True
+            return FichaQuienRetira(
+                autorizacion_id=autorizacion_id,
+                estudiante_id=_id(datos["estudiante_id"]),
+                cuidador_id=_id(datos["cuidador_id"]),
+                es_titular=es_titular,
+                nombres=_texto(datos["nombres"]),
+                apellidos=_texto(datos["apellidos"]),
+                numero_documento=_texto(datos["numero_documento"]),
+                # El padre no muestra su foto en su propio pase, aunque el otro servicio la envíe.
+                foto=None if es_titular else _foto(datos.get("foto_documento")),
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise self._inesperada() from exc
+
     def solicitada_por(self, autorizacion_id: int) -> int | None:
         """Perfil del padre que la pidió. None si el padre del token no la ve."""
         try:
@@ -163,6 +264,37 @@ class Estudiantes(_Cliente):
         except (KeyError, TypeError, ValueError) as exc:
             raise self._inesperada() from exc
 
+    def ficha(self, *, institucion_id: int, estudiante_id: int) -> FichaEstudiante | None:
+        """Para la puerta. None si no existe en el plantel. Sin fecha de nacimiento ni clave de la foto."""
+        if not settings.INTERNAL_SERVICE_TOKEN:
+            raise ServicioNoDisponible("INTERNAL_SERVICE_TOKEN no está configurado.")
+        try:
+            datos = self._get(
+                f"/api/v1/estudiantes/internos/{estudiante_id}/ficha/",
+                {"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN},
+                {"institucion_id": str(institucion_id)},
+            )
+        except SinAcceso as exc:
+            raise ServicioNoDisponible(str(exc)) from exc
+        if datos is None:
+            return None
+        try:
+            if _id(datos["id"]) != estudiante_id or _id(datos["institucion_id"]) != institucion_id:
+                raise ValueError
+            especial = datos["hora_salida_especial"]
+            return FichaEstudiante(
+                estudiante_id=estudiante_id,
+                nombres=_texto(datos["nombres"]),
+                apellidos=_texto(datos["apellidos"]),
+                numero_documento=_texto(datos["numero_documento"]),
+                curso_id=_id(datos["curso_id"]),
+                hora_salida_especial=None if especial is None else _hora(especial),
+                activo=datos["estado"] == "ACTIVO",
+                foto=_foto(datos.get("foto_documento")),
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise self._inesperada() from exc
+
 
 class Instituciones(_Cliente):
     servicio = "ms-instituciones"
@@ -176,8 +308,31 @@ class Instituciones(_Cliente):
             holgura = datos["holgura_minutos"]
             if _id(datos["id"]) != institucion_id or type(holgura) is not int or not 15 <= holgura <= 45:
                 raise ValueError
-            return Plantel(zona=ZoneInfo(datos["zona_horaria"]), holgura=timedelta(minutes=holgura))
+            apertura = _hora(datos["hora_apertura_qr"])
+            if not time(5, 0) <= apertura <= time(10, 0):
+                raise ValueError
+            return Plantel(
+                zona=ZoneInfo(datos["zona_horaria"]),
+                holgura=timedelta(minutes=holgura),
+                apertura=apertura,
+                margen=timedelta(minutes=_minutos(datos["margen_previo_minutos"], 0, 30)),
+                duracion_anticipada=timedelta(minutes=_minutos(datos["duracion_anticipada_minutos"], 5, 30)),
+            )
         except (KeyError, TypeError, ValueError, OSError) as exc:
+            raise self._inesperada() from exc
+
+    def puerta(self, puerta_id: int, institucion_id: int) -> Puerta | None:
+        """None si no existe. SinAcceso si quien pregunta no puede verla."""
+        datos = self._get(f"/api/v1/instituciones/puertas/{puerta_id}/", self._jwt)
+        if datos is None:
+            return None
+        try:
+            if _id(datos["id"]) != puerta_id or _id(datos["institucion_id"]) != institucion_id:
+                raise ValueError
+            if type(datos["activa"]) is not bool:
+                raise ValueError
+            return Puerta(puerta_id=puerta_id, institucion_id=institucion_id, activa=datos["activa"])
+        except (KeyError, TypeError, ValueError) as exc:
             raise self._inesperada() from exc
 
     def hora_salida(self, *, institucion_id: int, curso_id: int) -> time:
@@ -193,19 +348,56 @@ class Instituciones(_Cliente):
             raise ServicioNoDisponible(f"El curso {curso_id} no tiene una hora de salida utilizable.") from exc
 
 
+class Identidades(_Cliente):
+    servicio = "ms-identidades"
+
+    def mi_jornada(self) -> Jornada:
+        """Puerta y jornada del guardia. No conserva el teléfono ni los nombres del perfil."""
+        datos = self._get("/api/v1/identidades/mi-perfil/", self._jwt)
+        if datos is None:
+            raise ServicioNoDisponible("ms-identidades no encontró el perfil.")
+        membresia = datos.get("membresia")
+        if not isinstance(membresia, dict):
+            raise self._inesperada()
+        try:
+            inicio, fin = _hora(membresia["hora_inicio"]), _hora(membresia["hora_fin"])
+            # El modelo de identidades prohíbe un tramo que cruce la medianoche.
+            if fin <= inicio:
+                raise ValueError
+            dias = membresia["dias_semana"]
+            if (
+                not isinstance(dias, list)
+                or not dias
+                or len(dias) != len(set(dias))
+                or any(type(dia) is not int or not 1 <= dia <= 7 for dia in dias)
+            ):
+                raise ValueError
+            return Jornada(
+                puerta_id=_id(membresia["puerta_id"]),
+                inicio=inicio,
+                fin=fin,
+                dias=frozenset(dias),
+                activa=membresia.get("estado") == "ACTIVA",
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise self._inesperada() from exc
+
+
 @dataclass(frozen=True)
 class Dependencias:
     cuidadores: Cuidadores
     estudiantes: Estudiantes
     instituciones: Instituciones
+    identidades: Identidades
 
 
 def conectar(token: str) -> Dependencias:
-    """Los tres servicios, con el JWT de quien hace la petición."""
+    """Los cuatro servicios, con el JWT de quien hace la petición."""
     return Dependencias(
         cuidadores=Cuidadores(settings.MS_CUIDADORES_URL, token),
         estudiantes=Estudiantes(settings.MS_ESTUDIANTES_URL, token),
         instituciones=Instituciones(settings.MS_INSTITUCIONES_URL, token),
+        identidades=Identidades(settings.MS_IDENTIDADES_URL, token),
     )
 
 
@@ -219,12 +411,58 @@ def _id(valor) -> int:
 def _hora(valor: str) -> time:
     hora = time.fromisoformat(valor)
     if hora.tzinfo is not None:
-        raise ValueError("La hora de salida es local, sin zona.")
+        raise ValueError("La hora es local, sin zona.")
     return hora
+
+
+def _minutos(valor, minimo: int, maximo: int) -> int:
+    if type(valor) is not int or not minimo <= valor <= maximo:
+        raise ValueError("Minutos fuera de rango.")
+    return valor
+
+
+def _texto(valor) -> str:
+    if not isinstance(valor, str) or not valor.strip() or len(valor) > 120:
+        raise ValueError("Texto inválido.")
+    return valor
+
+
+def _foto(valor) -> Foto | None:
+    """None si no hay foto. Rechaza un base64 enorme sin copiarlo al error."""
+    if valor is None:
+        return None
+    if not isinstance(valor, dict):
+        raise ValueError("La foto no tiene la forma esperada.")
+    contenido, tipo = valor.get("contenido"), valor.get("tipo")
+    if not isinstance(contenido, str) or not isinstance(tipo, str) or not tipo.startswith("image/"):
+        raise ValueError("La foto no es utilizable.")
+    if len(contenido) > _TOPE_FOTO or len(tipo) > 64:
+        raise ValueError("La foto no es utilizable.")
+    try:
+        base64.b64decode(contenido, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise ValueError("La foto no es utilizable.") from exc
+    return Foto(contenido=contenido, tipo=tipo)
 
 
 _candado = threading.Lock()
 _http = None
+_cortacircuitos: dict[str, pybreaker.CircuitBreaker] = {}
+
+
+def _breaker(servicio: str) -> pybreaker.CircuitBreaker:
+    with _candado:
+        breaker = _cortacircuitos.get(servicio)
+        if breaker is None:
+            breaker = pybreaker.CircuitBreaker(fail_max=5, reset_timeout=30, name=servicio)
+            _cortacircuitos[servicio] = breaker
+        return breaker
+
+
+def reiniciar_cortacircuitos() -> None:
+    """Cada prueba empieza con los circuitos cerrados. En el proceso real no se llama."""
+    with _candado:
+        _cortacircuitos.clear()
 
 
 def _pool() -> urllib3.PoolManager:
