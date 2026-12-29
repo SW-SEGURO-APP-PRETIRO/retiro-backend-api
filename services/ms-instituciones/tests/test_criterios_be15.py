@@ -326,7 +326,7 @@ def test_http_provisionador_envia_contrato_exacto_de_ms_auth_y_mapea_409():
     assert llamadas[1]["url"] == f"http://ms-auth:8000/api/v1/auth/internos/postulantes/{inst_id}/activar/"
     assert llamadas[1]["body"] == {"institucion_id": inst_id, "usuario_id": 321}
 
-    # Caso 2: ms-auth devuelve 409 (correo/cédula duplicados) -> 409 Conflict, rollback local y sin compensación extra.
+    # Caso 2: ms-auth devuelve 409 (correo/cédula duplicados) -> 409 genérico, rollback local y sin compensación extra.
     llamadas.clear()
     prov._http = FakeHttp([(409, {"detalle": "Ya existe una cuenta con ese correo."})])
     resp_409 = APIClient().post(
@@ -335,8 +335,52 @@ def test_http_provisionador_envia_contrato_exacto_de_ms_auth_y_mapea_409():
         format="json",
     )
     assert resp_409.status_code == 409, resp_409.json()
+    assert resp_409.json() == {"detalle": "No se pudo registrar la postulación con esos datos."}
     assert Institucion.objects.filter(ruc="1790012346001").count() == 0
     assert len(llamadas) == 1  # No dispara compensar innecesariamente tras un 409 explícito.
+
+
+def test_postulacion_conflictos_devuelven_mismo_409_generico_sin_enumerar():
+    """RUC repetido, correo de plantel repetido y cuenta existente en ms-auth responden exactamente igual."""
+    resp_inicial = APIClient().post(INSTITUCIONES_URL, _payload_postulacion(), format="json")
+    assert resp_inicial.status_code == 201
+
+    resp_ruc = APIClient().post(
+        INSTITUCIONES_URL,
+        _payload_postulacion(correo="distinto@losandes.edu.ec"),
+        format="json",
+    )
+    resp_correo = APIClient().post(
+        INSTITUCIONES_URL,
+        _payload_postulacion(ruc="1790012346001", correo="info@losandes.edu.ec"),
+        format="json",
+    )
+    resp_correo_mayus = APIClient().post(
+        INSTITUCIONES_URL,
+        _payload_postulacion(ruc="1790012347001", correo="INFO@LOSANDES.EDU.EC"),
+        format="json",
+    )
+
+    class FakeHttp409:
+        def request(self, method, url, body=None, headers=None, timeout=None):
+            return SimpleNamespace(status=409, data=json.dumps({"detalle": "Correo ya existe"}).encode("utf-8"))
+
+    prov = HttpProvisionadorCuenta("http://ms-auth:8000", internal_token="secreto-interno")
+    prov._http = FakeHttp409()
+    set_provisionador_cuenta(prov)
+    resp_cuenta = APIClient().post(
+        INSTITUCIONES_URL,
+        _payload_postulacion(ruc="1790012348001", correo="nuevo@losandes.edu.ec"),
+        format="json",
+    )
+
+    esperado = {"detalle": "No se pudo registrar la postulación con esos datos."}
+    for respuesta in (resp_ruc, resp_correo, resp_correo_mayus, resp_cuenta):
+        assert respuesta.status_code == 409, (respuesta.status_code, respuesta.data)
+        assert respuesta.json() == esperado
+        texto = respuesta.json()["detalle"].lower()
+        for pista in ("ruc", "correo", "cédula", "cedula", "cuenta", "institución", "institucion"):
+            assert pista not in texto
 
 
 def test_postulacion_rechaza_telefono_admin_con_mas_de_15_digitos():

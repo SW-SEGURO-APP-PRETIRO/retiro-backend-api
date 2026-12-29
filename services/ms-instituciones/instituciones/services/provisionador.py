@@ -11,7 +11,11 @@ from django.contrib.auth.hashers import make_password
 from django.views.decorators.debug import sensitive_variables
 
 from instituciones.models import Institucion
-from instituciones.services.excepciones import ConflictoInstitucionError, ProvisionadorCuentaError
+from instituciones.services.excepciones import (
+    MENSAJE_CONFLICTO_POSTULACION,
+    ConflictoInstitucionError,
+    ProvisionadorCuentaError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -124,9 +128,7 @@ class HttpProvisionadorCuenta:
                 timeout=urllib3.Timeout(connect=self._timeout, read=self._timeout),
             )
             if conflicto_en_409 and resp.status == 409:
-                raise ConflictoInstitucionError(
-                    "El correo o la cédula del administrador escolar ya se encuentran registrados."
-                )
+                raise ConflictoInstitucionError(MENSAJE_CONFLICTO_POSTULACION)
             if not (200 <= resp.status < 300):
                 raise ProvisionadorCuentaError(
                     f"ms-auth respondió estado HTTP {resp.status} al provisionar la cuenta."

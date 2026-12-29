@@ -47,6 +47,10 @@ class AdminEscolarPostulanteSerializer(serializers.Serializer):
 
 
 class RegistroInstitucionSerializer(serializers.ModelSerializer):
+    # Sin UniqueValidator de DRF: evita distinguir en 400 si el RUC o correo ya existen
+    # frente a un 409 de ms-auth (ambos devuelven el mismo 409 genérico desde el servicio).
+    ruc = serializers.CharField(max_length=13, validators=[validar_ruc_ec])
+    correo = serializers.EmailField(max_length=254)
     admin_escolar = AdminEscolarPostulanteSerializer(write_only=True)
 
     class Meta:
