@@ -73,15 +73,14 @@ def validar(guardia, codigo: str, *, puerta_id: int, deps: Dependencias, ip_orig
     ahora = timezone.now()
     if consumo.clasificar(pase, ahora, plantel.zona) != "usar":
         # Vencido o repetido: el mensaje lo da el consumo, no «todavía no es hora».
-        pase = _consumir(guardia, codigo, puerta_id, deps, ip_origen)
-        quien, fichas, horario = _fichas(pase, plantel, deps)
-        return _resultado(pase, quien, fichas, horario.dia(ahora))
+        _consumir(guardia, codigo, puerta_id, deps, ip_origen)
+        raise AssertionError("consumir debió rechazar el código")
 
     quien, fichas, horario = _fichas(pase, plantel, deps)
     _negar_si_no_se_puede_mostrar(guardia, pase, quien, fichas, puerta_id, ip_origen)
     if not _autorizado_si_es_estatico(pase, horario.dia(ahora), deps):
-        pase = _consumir(guardia, codigo, puerta_id, deps, ip_origen)
-        return _resultado(pase, quien, fichas, horario.dia(ahora))
+        _consumir(guardia, codigo, puerta_id, deps, ip_origen)
+        raise AssertionError("consumir debió rechazar el código")
 
     if _demasiado_temprano(pase, horario, ahora):
         _auditar(guardia, motivo="TODAVIA_NO_ES_HORA", puerta_id=puerta_id, pase_id=pase.pk, ip_origen=ip_origen)
@@ -178,13 +177,14 @@ def _autorizado_si_es_estatico(pase: PaseQR, dia, deps: Dependencias) -> bool:
 
 
 def _demasiado_temprano(pase: PaseQR, horario: Horario, ahora: datetime) -> bool:
-    """La anticipada se acepta durante su sesión. El fin firmado no se adelanta si el colegio cambia la hora."""
+    """La anticipada se acepta durante su sesión. El fin firmado no se alarga si el colegio atrasa la salida."""
     if pase.tipo == PaseQR.Tipo.DINAMICO and pase.sesion.modalidad == Modalidad.ANTICIPADA:
         return False
     dia = horario.dia(ahora)
     inicio = horario.inicio_aceptacion(dia)
     fin = _fin_firmado(pase, ahora, horario)
-    if inicio >= fin:
+    # Pasado el fin firmado, el mensaje lo da el consumo. Antes de ese fin, el margen nuevo sí niega.
+    if ahora >= fin:
         return False
     return ahora < inicio
 

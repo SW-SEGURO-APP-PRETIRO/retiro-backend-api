@@ -12,6 +12,7 @@ from tests.conftest import (
     FOTO_PNG,
     GUARDIA,
     OTRA_PUERTA,
+    PADRE,
     PLANTEL,
     PUERTA,
     TEMPORAL,
@@ -152,6 +153,67 @@ def test_si_el_colegio_atrasa_la_salida_el_limite_firmado_sigue_vencido(reloj, r
     red.curso["hora_salida"] = "18:00:00"
     reloj(local("14:00"))
     assert dato(validar(token), 409)["detalle"] == "El código ya no está vigente."
+
+
+def test_si_el_colegio_atrasa_la_salida_antes_del_margen_no_se_consume(reloj, red, redis_falso):
+    reloj(local("07:00"))
+    sesion = dato(abrir(), 201)
+    red.curso["hora_salida"] = "18:00:00"
+    reloj(local("11:00"))
+    token = dato(rotar(sesion["sesion_id"]), 200)["token"]
+    assert dato(validar(token), 409)["detalle"] == "Todavía no es hora."
+    actual = PaseQR.objects.get(numero_rotacion=2)
+    assert actual.estado == "VIGENTE" and actual.usado_en is None and not Retiro.objects.exists()
+    assert SesionSalida.objects.get().estado == "VIGENTE"
+    assert not any(clave.startswith("retiros:qr_rechazados:") for clave in redis_falso.datos)
+
+
+def test_si_el_colegio_atrasa_la_salida_el_temporal_tampoco_se_consume(reloj, red, redis_falso):
+    reloj(local("07:00"))
+    token = dato(estatico(), 201)["token"]
+    red.curso["hora_salida"] = "18:00:00"
+    reloj(local("11:00"))
+    assert dato(validar(token), 409)["detalle"] == "Todavía no es hora."
+    pase = PaseQR.objects.get()
+    assert pase.estado == "VIGENTE" and pase.ultimo_dia_consumido is None
+    assert not any(clave.startswith("retiros:qr_rechazados:") for clave in redis_falso.datos)
+
+
+def test_la_anticipada_vencida_no_se_anuncia_como_temprano(reloj):
+    reloj(local("11:00"))
+    sesion = dato(abrir(modalidad="ANTICIPADA"), 201)
+    reloj(local("11:19:40"))
+    token = dato(rotar(sesion["sesion_id"]), 200)["token"]
+    reloj(local("11:20"))
+    assert dato(validar(token), 409)["detalle"] == "El código ya no está vigente."
+    assert SesionSalida.objects.get().estado == "VIGENTE"
+    assert PaseQR.objects.get(numero_rotacion=2).estado == "VIGENTE"
+
+
+def test_la_entrega_parcial_deja_al_hermano_sin_entregar(reloj, red):
+    reloj(local("12:50"))
+    token = dato(abrir(), 201)["token"]
+    pase = PaseQR.objects.get()
+    otra = red._autorizacion(200, 50, "FIJO", PADRE, es_titular=True)
+    otra["estudiante_id"] = 6
+    red.autorizaciones[200] = otra
+    red.estudiantes_extra[6] = {
+        "id": 6, "institucion_id": PLANTEL, "nombres": "Lua", "apellidos": "Paz",
+        "numero_documento": "1799999999", "estado": "ACTIVO", "curso_id": CURSO,
+        "hora_salida_especial": None, "foto_documento": {"contenido": FOTO_PNG, "tipo": "image/png"},
+    }
+    PaseEstudiante.objects.create(institucion_id=PLANTEL, pase=pase, estudiante_id=6, autorizacion_id=200)
+    pase.firma_hmac = firmar(pase)
+    pase.save(update_fields=["firma_hmac"])
+    Retiro.objects.create(
+        pase=pase, institucion_id=PLANTEL, guardia_perfil_id=GUARDIA, puerta_id=PUERTA,
+        estudiante_id=ESTUDIANTE, fecha_local="2027-01-11",
+    )
+    por_id = {fila["estudiante_id"]: fila["pendiente"] for fila in dato(validar(token))["estudiantes"]}
+    assert por_id == {ESTUDIANTE: False, 6: True}
+    assert Retiro.objects.count() == 1
+    red.estudiante["id"] = 6
+    assert abrir(autorizacion_id=200).status_code == 201
 
 
 def test_a_las_13_20_el_normal_entra_y_la_anticipada_ya_no_se_genera(reloj):
