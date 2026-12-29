@@ -119,7 +119,7 @@ El modelo relacional global está compuesto por **25 tablas**, distribuidas en n
 * **Base de Datos Asignada:** `db_retiros` (Usuario de BD: `usr_retiros`)
 * **Tablas (4):**
   1. `SesionSalida`: Sesión del QR dinámico de un padre o cuidador fijo. No guarda la puerta ni la jornada del guardia; esa jornada vive en `MembresiaInstitucion`.
-  2. `PaseQR`: Token opaco. El QR muestra el token y la base guarda `hash_token`. Estático para temporales, válido cada día del rango hasta la hora de salida más la holgura. Dinámico para el padre y el fijo: rota cada 30 segundos y, en salida normal, vence a la hora de salida más la holgura. La salida anticipada solo se genera antes de esa hora y vence a los 20 minutos.
+  2. `PaseQR`: Token opaco. El QR muestra el token y la base guarda `hash_token`. Estático para temporales, válido cada día del rango hasta la hora de salida más la holgura. Dinámico para el padre y el fijo: rota cada 30 segundos y, en salida normal, se puede abrir hasta la hora de salida más la holgura, que es su vencimiento. La salida anticipada solo se genera antes de la hora de salida y vence a los minutos que configuró el plantel (`duracion_anticipada_minutos`, 20 por defecto).
   3. `PaseEstudiante`: Asocia los estudiantes incluidos en un QR grupal a sus autorizaciones individuales. Solo se agrupan hermanos del mismo padre con la misma hora de salida.
   4. `Retiro`: Evento individual de entrega por estudiante, con `UNIQUE(pase_id, estudiante_id)` y unicidad adicional por estudiante y día local. Guarda `foto_entrega_key` cifrada y `fecha_hora`.
 * **Responsabilidades de Seguridad y Reglas de Negocio:**
