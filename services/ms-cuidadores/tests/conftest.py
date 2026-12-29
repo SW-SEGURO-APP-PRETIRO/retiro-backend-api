@@ -48,6 +48,12 @@ class AlmacenEnMemoria:
     def guardar(self, key, data):
         self.objetos[key] = data
 
+    def obtener(self, key):
+        try:
+            return self.objetos[key]
+        except KeyError as exc:
+            raise KeyError("objeto") from exc
+
     def eliminar(self, key):
         del self.objetos[key]
 
