@@ -221,7 +221,7 @@ def test_los_fallos_del_ingreso_no_bloquean_la_reautenticacion(abrir, ingresar, 
 # --- Bloqueo de la cuenta y recuperación ---
 
 
-def test_bloquear_revoca_todo_y_avisa(abrir, ingresar, enviar, cola, reloj):
+def test_bloquear_revoca_todo_y_avisa(abrir, ingresar, enviar, cola, reloj, redis_falso):
     usuario, codigo, tokens = abrir()
     _, _, ajenos = abrir(email="ajena@example.com")
     delicado = reautenticar(enviar, tokens, codigo()).json()["datos"]
@@ -235,6 +235,7 @@ def test_bloquear_revoca_todo_y_avisa(abrir, ingresar, enviar, cola, reloj):
     assert evento.pop("ocurrido_en")
     assert evento == {"tipo": "cuenta.bloqueada", "institucion_id": None, "actor_id": 1, "usuario_id": usuario.pk}
     assert CORREO not in str(cola)
+    assert redis_falso.get(f"retiros:cuenta_revocada:{usuario.pk}:todos")
 
 
 @pytest.mark.parametrize("falla", ["redis", "rabbitmq"])

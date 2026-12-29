@@ -378,6 +378,49 @@ def test_reemitir_el_estatico_no_regala_un_segundo_retiro_el_mismo_dia(recibir, 
     escanear(nuevo)
 
 
+def test_la_puerta_niega_un_codigo_vigente_si_la_cuenta_ya_esta_marcada():
+    """La marca basta: no hace falta que el worker haya pasado la fila a ANULADO."""
+    codigo = estatico(ingreso()).json()["token"]
+    vigencia.anotar_cuenta(CUENTA, None, datetime.now(UTC))
+    with pytest.raises(PaseVencido) as rechazo:
+        escanear(codigo)
+    assert rechazo.value.motivo == "ANULADO"
+    assert estados() == ["VIGENTE"]
+
+
+def test_la_baja_de_otro_plantel_no_cierra_la_puerta():
+    codigo = abrir(ingreso()).json()["token"]
+    vigencia.anotar_cuenta(CUENTA, OTRO_PLANTEL, datetime.now(UTC))
+    assert escanear(codigo).estado == "USADO"
+
+
+def test_la_baja_del_plantel_cierra_la_puerta_aunque_la_fila_siga_vigente():
+    codigo = abrir(ingreso()).json()["token"]
+    vigencia.anotar_cuenta(CUENTA, PLANTEL, datetime.now(UTC))
+    with pytest.raises(PaseVencido) as rechazo:
+        escanear(codigo)
+    assert rechazo.value.motivo == "ANULADO"
+    assert estados() == ["VIGENTE"]
+
+
+def test_un_estatico_sin_emisor_no_parece_alterado_y_se_puede_reemitir(caplog):
+    viejo = estatico().json()["token"]
+    PaseQR.objects.update(emisor_id=None, acceso_emitido_en=None)
+    with pytest.raises(PaseVencido) as rechazo:
+        escanear(viejo)
+    assert rechazo.value.motivo == "ANULADO" and "Firma inválida" not in caplog.text
+    import importlib
+
+    from django.apps import apps
+
+    anular = importlib.import_module("retiros.migrations.0003_anular_pases_sin_emisor").anular_pases_sin_emisor
+    anular(apps, None)
+    assert estados() == ["ANULADO"]
+    nuevo = estatico(ingreso(hace=60))
+    assert nuevo.status_code == 201 and nuevo.json()["token"] != viejo
+    escanear(nuevo.json()["token"])
+
+
 def test_borrar_en_la_base_el_dia_usado_del_anulado_impide_reemitir(recibir):
     escanear(estatico(ingreso()).json()["token"])
     recibir(bloqueo())

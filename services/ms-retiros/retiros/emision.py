@@ -143,9 +143,12 @@ def emitir_estatico(actor, *, autorizacion_id: int, deps: Dependencias) -> Codig
         creado = pase is None or pase.estado != PaseQR.Estado.VIGENTE
         if creado:
             # El anterior se anuló al revocar la cuenta. Si ya se usó hoy, el nuevo tampoco sirve hoy.
-            if pase is not None:
+            # Sin emisor es anterior a guardar la cuenta: la firma no puede cuadrar y el día no es confiable.
+            if pase is not None and pase.emisor_id is not None:
                 _exigir_firma(pase)
-            ultimo_dia = pase and pase.ultimo_dia_consumido
+                ultimo_dia = pase.ultimo_dia_consumido
+            else:
+                ultimo_dia = None
             expira_en = horario.vence(autorizacion.fecha_fin)
             _exigir_a_tiempo(expira_en, ahora)
             token = tokens.nuevo_token()

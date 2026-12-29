@@ -46,7 +46,7 @@ estudiante o, si no tiene, la de su curso.
 
 ## Pases grupales
 
-`autorizacion_ids` admite hasta 10, una por estudiante. Un solo código sirve para todos y se consume una vez.
+`autorizacion_ids` admite hasta `MAX_HERMANOS_POR_PASE` (10 por defecto), una por estudiante. Un solo código sirve para todos y se consume una vez.
 
 | Regla | De dónde sale |
 |---|---|
@@ -91,7 +91,7 @@ pase debe morir. Repetir un aviso no encuentra nada nuevo que anular, así que n
 servicios y crear el pase cuando la revocación ya se atendió. Para eso:
 
 1. El worker y la emisión toman el mismo turno (`sp_getapplock`) por cuenta y por autorización.
-2. El worker deja en Redis una marca de 30 minutos; la emisión la mira con el turno tomado, antes de crear el código.
+2. Quien bloquea o da de baja, y también el worker, dejan en Redis una marca de 30 minutos. La emisión y la puerta la miran antes de entregar o aceptar el código.
 
 Orden de los bloqueos en todo el servicio: cuenta, autorizaciones de menor a mayor, `SesionSalida`, `PaseQR`.
 
@@ -100,12 +100,13 @@ repite: no lo pierde. Un pase con la firma mala no se vuelve a firmar; se cierra
 
 **Límites**
 
-- Mientras el worker o RabbitMQ estén caídos, el estático de una cuenta bloqueada sigue vivo. Los dinámicos no pasan
-  de 30 s: sin sesión no rotan. Una autorización revocada sí se niega siempre, porque la puerta pregunta a `ms-cuidadores`.
+- Si Redis responde, la puerta niega el estático en cuanto `ms-auth` bloquea la cuenta o `ms-identidades` da de baja
+  la membresía, aunque el worker o RabbitMQ estén caídos. Los dinámicos tampoco rotan: el access ya no sirve.
+  Una autorización revocada se niega siempre, porque la puerta pregunta a `ms-cuidadores`.
 - `ms-cuidadores` pierde `autorizacion.revocada` si RabbitMQ no responde al revocar (su README lo anota).
 - Los mensajes de RabbitMQ no van firmados: quien tenga su contraseña puede anular pases, pero no crearlos.
-- Los pases anteriores a la migración `0002` quedan con la firma inválida y no sirven, porque no se sabe qué cuenta los
-  pidió. Para un temporal de esos, el padre revoca la autorización y crea otra.
+- La migración `0003` anula los pases anteriores a guardar el emisor. No parecen alterados: la puerta dice que ya no
+  sirven, y el padre puede pedir otra vez el estático de esa autorización.
 
 ## El código (`retiros/tokens.py`)
 

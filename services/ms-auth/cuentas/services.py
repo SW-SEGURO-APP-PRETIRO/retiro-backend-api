@@ -12,7 +12,8 @@ from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
 from cuentas import correo as correos
-from cuentas import identidades, instituciones, sesiones, tickets, tokens, totp
+from cuentas import almacen, identidades, instituciones, sesiones, tickets, tokens, totp
+from cuentas.almacen import sin_redis_es_503
 from cuentas.auditoria import anotar
 from cuentas.errores import (
     AutenticacionFallida,
@@ -27,7 +28,7 @@ from cuentas.errores import (
     TokenInvalido,
 )
 from cuentas.models import TokenRecuperacion, Usuario, normalizar_correo
-from shared import event_bus
+from shared import event_bus, marcas_pase
 from shared.contrasenas import validar_contrasena
 
 MAX_INTENTOS = 3
@@ -203,10 +204,14 @@ def bloquear_cuenta(usuario_id: int, *, actor_id: int, comprobar: Callable[[], o
             usuario.estado_cuenta = Usuario.Estado.BLOQUEADA
             usuario.save(update_fields=["estado_cuenta", "estado_previo"])
         anotar("cuenta.bloqueada", usuario.pk, actor_id=actor_id)
+    ocurrido = timezone.localtime()
     sesiones.revocar(usuario_id, sesiones.vigentes(usuario_id))
+    # La puerta mira esta marca aunque el aviso a ms-retiros todavía no anule la fila.
+    with sin_redis_es_503():
+        marcas_pase.anotar_cuenta(almacen.cliente, usuario_id, None, ocurrido)
     evento = {
         "tipo": "cuenta.bloqueada",
-        "ocurrido_en": timezone.localtime().isoformat(),
+        "ocurrido_en": ocurrido.isoformat(),
         # La cuenta es global: el bloqueo no es de un plantel.
         "institucion_id": None,
         "actor_id": actor_id,

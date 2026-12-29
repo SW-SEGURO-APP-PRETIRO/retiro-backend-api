@@ -14,9 +14,9 @@ from rest_framework.exceptions import AuthenticationFailed
 from retiros.puertos import ServicioNoDisponible
 from shared.drf_jwt import entero_positivo
 from shared.jwt_plazos import VIDA_ACCESS_SEGUNDOS, VIDA_STEP_UP_SEGUNDOS
-
-# Pasada la vida de un access, el que existía al revocar ya venció. El doble cubre la petición en curso.
-VIDA_MARCA = 2 * VIDA_ACCESS_SEGUNDOS
+from shared.marcas_pase import VIDA_MARCA
+from shared.marcas_pase import anotar_cuenta as _anotar_cuenta
+from shared.marcas_pase import cuenta_revocada as _cuenta_revocada
 
 _redis = redis.Redis.from_url(settings.REDIS_URL, socket_timeout=3, socket_connect_timeout=3)
 
@@ -43,16 +43,13 @@ def emisor_de(actor) -> Emisor:
 
 def anotar_cuenta(usuario_id: int, institucion_id: int | None, hasta: datetime) -> None:
     """Los access emitidos hasta ese momento ya no emiten. Sin plantel, en ninguno."""
-    clave = _clave_cuenta(usuario_id, institucion_id)
-    anterior = _leer(clave)
-    # Un aviso atrasado no acorta una revocación más nueva.
-    if anterior is None or anterior < hasta:
-        _guardar(clave, hasta.isoformat())
+    _pedir_marca(lambda: _anotar_cuenta(_redis, usuario_id, institucion_id, hasta))
 
 
 def cuenta_revocada(emisor: Emisor) -> bool:
-    marcas = (_leer(_clave_cuenta(emisor.usuario_id, plantel)) for plantel in (None, emisor.institucion_id))
-    return any(hasta is not None and emisor.acceso_emitido_en <= hasta for hasta in marcas)
+    return _pedir_marca(
+        lambda: _cuenta_revocada(_redis, emisor.usuario_id, emisor.institucion_id, emisor.acceso_emitido_en)
+    )
 
 
 def anotar_autorizacion(institucion_id: int, autorizacion_id: int) -> None:
@@ -64,21 +61,19 @@ def autorizacion_revocada(institucion_id: int, autorizacion_id: int) -> bool:
     return _pedir("exists", _clave_autorizacion(institucion_id, autorizacion_id)) > 0
 
 
-def _clave_cuenta(usuario_id: int, institucion_id: int | None) -> str:
-    return f"retiros:cuenta_revocada:{usuario_id}:{institucion_id or 'todos'}"
-
-
 def _clave_autorizacion(institucion_id: int, autorizacion_id: int) -> str:
     return f"retiros:autorizacion_revocada:{institucion_id}:{autorizacion_id}"
 
 
-def _leer(clave: str) -> datetime | None:
-    valor = _pedir("get", clave)
-    return datetime.fromisoformat(valor.decode()) if valor else None
-
-
 def _guardar(clave: str, valor: str) -> None:
     _pedir("set", clave, valor.encode(), ex=VIDA_MARCA)
+
+
+def _pedir_marca(accion):
+    try:
+        return accion()
+    except redis.RedisError as exc:
+        raise ServicioNoDisponible("Redis no responde.") from exc
 
 
 def _pedir(orden: str, *args, **opciones):
