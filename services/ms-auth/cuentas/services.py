@@ -12,7 +12,7 @@ from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
 from cuentas import correo as correos
-from cuentas import almacen, identidades, instituciones, sesiones, tickets, tokens, totp
+from cuentas import almacen, avisos, identidades, instituciones, sesiones, tickets, tokens, totp
 from cuentas.almacen import sin_redis_es_503
 from cuentas.auditoria import anotar
 from cuentas.errores import (
@@ -22,13 +22,12 @@ from cuentas.errores import (
     CuentaNoEncontrada,
     PoliticaContrasena,
     ReautenticacionFallida,
-    ServicioNoDisponible,
     SesionInvalida,
     TicketInvalido,
     TokenInvalido,
 )
 from cuentas.models import TokenRecuperacion, Usuario, normalizar_correo
-from shared import event_bus, marcas_pase
+from shared import marcas_pase
 from shared.contrasenas import validar_contrasena
 
 MAX_INTENTOS = 3
@@ -186,11 +185,12 @@ def reautenticar(access: dict, *, contrasena: str, codigo_totp: str) -> dict:
 
 
 def bloquear_cuenta(usuario_id: int, *, actor_id: int, comprobar: Callable[[], object] | None = None) -> None:
-    """Corta el acceso de una cuenta y avisa a `ms-retiros` para que invalide sus pases.
+    """Corta el acceso de una cuenta y deja `cuenta.bloqueada` para que `ms-retiros` anule sus pases.
 
-    El bloqueo se confirma primero y no se deshace si Redis o RabbitMQ fallan: se responde 503 y
-    repetir la llamada completa lo que faltó. `comprobar` corre dentro de la transacción, antes del
-    cambio: si lanza un error, no se bloquea nada.
+    El aviso se guarda en la misma transacción que el bloqueo. Si RabbitMQ no responde, la cuenta
+    queda bloqueada igual y `enviar_avisos` lo reintenta. Si Redis no responde, se responde 503:
+    pueden quedar tokens sin revocar, y repetir la llamada cierra lo que faltó. `comprobar` corre
+    dentro de la transacción, antes del cambio: si lanza un error, no se bloquea nada.
     """
     with transaction.atomic():
         if comprobar:
@@ -204,24 +204,24 @@ def bloquear_cuenta(usuario_id: int, *, actor_id: int, comprobar: Callable[[], o
             usuario.estado_cuenta = Usuario.Estado.BLOQUEADA
             usuario.save(update_fields=["estado_cuenta", "estado_previo"])
         anotar("cuenta.bloqueada", usuario.pk, actor_id=actor_id)
-    ocurrido = timezone.localtime()
-    sesiones.revocar(usuario_id, sesiones.vigentes(usuario_id))
-    # La puerta mira esta marca aunque el aviso a ms-retiros todavía no anule la fila.
-    with sin_redis_es_503():
-        marcas_pase.anotar_cuenta(almacen.cliente, usuario_id, None, ocurrido)
-    evento = {
-        "tipo": "cuenta.bloqueada",
-        "ocurrido_en": ocurrido.isoformat(),
-        # La cuenta es global: el bloqueo no es de un plantel.
-        "institucion_id": None,
-        "actor_id": actor_id,
-        "usuario_id": usuario_id,
-    }
+        ocurrido = timezone.localtime()
+        avisos.encolar(
+            {
+                "tipo": "cuenta.bloqueada",
+                "ocurrido_en": ocurrido.isoformat(),
+                # La cuenta es global: el bloqueo no es de un plantel.
+                "institucion_id": None,
+                "actor_id": actor_id,
+                "usuario_id": usuario_id,
+            }
+        )
     try:
-        event_bus.publicar(event_bus.COLA_REVOCACIONES_RETIROS, evento)
-    except Exception as exc:  # noqa: BLE001
-        anotar("cuenta.bloqueada", usuario_id, fallo=True, motivo="sin_aviso_a_retiros", actor_id=actor_id)
-        raise ServicioNoDisponible from exc
+        sesiones.revocar(usuario_id, sesiones.vigentes(usuario_id))
+        # La puerta mira esta marca aunque el aviso a ms-retiros todavía no anule la fila.
+        with sin_redis_es_503():
+            marcas_pase.anotar_cuenta(almacen.cliente, usuario_id, None, ocurrido)
+    finally:
+        avisos.intentar_enviar()
 
 
 def _con_sesion(*tokens_leidos: dict) -> Usuario:

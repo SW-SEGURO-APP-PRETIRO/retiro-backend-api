@@ -233,25 +233,27 @@ def test_bloquear_revoca_todo_y_avisa(abrir, ingresar, enviar, cola, reloj, redi
     ((nombre, evento),) = cola
     assert nombre == "retiros.revocaciones"
     assert evento.pop("ocurrido_en")
+    assert evento.pop("event_id")
+    assert evento.pop("version") == event_bus.VERSION_EVENTO
     assert evento == {"tipo": "cuenta.bloqueada", "institucion_id": None, "actor_id": 1, "usuario_id": usuario.pk}
     assert CORREO not in str(cola)
     assert redis_falso.get(f"retiros:cuenta_revocada:{usuario.pk}:todos")
 
 
-@pytest.mark.parametrize("falla", ["redis", "rabbitmq"])
-def test_si_algo_falla_la_cuenta_queda_bloqueada_y_se_puede_repetir(falla, abrir, enviar, cola, redis_falso, monkeypatch):
+def test_si_redis_falla_la_cuenta_queda_bloqueada_y_se_puede_repetir(abrir, enviar, cola, redis_falso, monkeypatch):
     usuario, _, tokens = abrir()
 
     def caido(*args, **opciones):
-        raise redis.ConnectionError if falla == "redis" else OSError
+        raise redis.ConnectionError
 
     with monkeypatch.context() as caida:
-        caida.setattr(*((redis_falso, "hgetall") if falla == "redis" else (event_bus, "publicar")), caido)
+        caida.setattr(redis_falso, "hgetall", caido)
         with pytest.raises(ServicioNoDisponible):
             services.bloquear_cuenta(usuario.pk, actor_id=1)
     assert rechazo(enviar("refresh", refresh=tokens["refresh"])) == INVALIDO
+    # El aviso salió igual: no depende de Redis. Repetir el bloqueo manda otro, y los dos anulan lo mismo.
     services.bloquear_cuenta(usuario.pk, actor_id=1)
-    assert not vive(tokens["access"]) and len(cola) == 1
+    assert not vive(tokens["access"]) and len(cola) == 2
 
 
 def test_bloquear_una_cuenta_inexistente(db, cola):
