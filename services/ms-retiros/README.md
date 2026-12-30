@@ -72,7 +72,7 @@ Al abrir una sesión, al crear el estático y al confirmar una entrega, el aviso
 
 El cuerpo lleva identificadores. No lleva nombres, cédula, token ni la clave de la foto. El destinatario del aviso es la cuenta que pidió el pase (`emisor_id`): el padre en el titular y en el temporal, y el fijo cuando el QR lo pidió él. El texto de la pantalla bloqueada lo arma `ms-notificaciones`.
 
-Si RabbitMQ no responde, el pase o la entrega ya quedaron. Un proceso aparte, `ms-retiros-avisos`, lo reintenta:
+El primer intento sale en otro hilo, para que un broker que no contesta no deje esperando la respuesta. Si RabbitMQ no responde, el pase o la entrega ya quedaron. Un proceso aparte, `ms-retiros-avisos`, lo reintenta:
 
 ```bash
 python manage.py enviar_avisos

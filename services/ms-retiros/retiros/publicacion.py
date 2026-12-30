@@ -1,7 +1,8 @@
 """Publicación recuperable de `pase.emitido` y `retiro.confirmado` (#36).
 
 El aviso se guarda en la misma transacción que el pase o el retiro. Al confirmarse se intenta
-enviar; si RabbitMQ no responde, `enviar_avisos` lo reintenta. Las dos colas llevan el mismo
+enviar fuera del hilo de la petición: abrir RabbitMQ no debe retrasar la respuesta. Si no
+responde, `enviar_avisos` lo reintenta. Las dos colas llevan el mismo
 `event_id`: una copia repetida no crea otra auditoría ni otro aviso.
 
 El texto de la pantalla bloqueada lo arma `ms-notificaciones` a partir del `tipo`. Este
@@ -11,9 +12,10 @@ nombre, cédula, token, hash ni clave de foto. El destinatario es la cuenta que 
 """
 import json
 import logging
+import threading
 import uuid
 
-from django.db import DatabaseError, transaction
+from django.db import DatabaseError, close_old_connections, transaction
 from django.db.models import F
 
 from retiros.models import AvisoPendiente
@@ -126,15 +128,32 @@ def _encolar(
 
 
 def _enviar_tras_guardar(ids: list[int]) -> None:
-    """El pase o el retiro ya están confirmados: un fallo de la base aquí no debe ser un 500.
+    """El pase o el retiro ya están confirmados. Publicar no debe frenar la respuesta.
 
-    `enviar` ya atrapa los fallos de RabbitMQ. Esto cubre los de la base al anotar el intento o
-    borrar el aviso. Los avisos quedan guardados y los reintenta `enviar_avisos`.
+    `enviar` atrapa los fallos de RabbitMQ. `_enviar_sin_tumbar` cubre los de la base al anotar
+    el intento o borrar el aviso. Lo que no salga lo reintenta `enviar_avisos`.
     """
+    _en_segundo_plano(lambda: _enviar_sin_tumbar(ids))
+
+
+def _enviar_sin_tumbar(ids: list[int]) -> None:
     try:
         enviar(ids)
     except DatabaseError as exc:
         logger.warning("Avisos sin enviar tras guardar (causa=%s); los reintentará el worker.", type(exc).__name__)
+
+
+def _en_segundo_plano(objetivo) -> None:
+    """Hilo propio: la conexión de la petición no se cierra ni se comparte."""
+
+    def trabajo():
+        close_old_connections()
+        try:
+            objetivo()
+        finally:
+            close_old_connections()
+
+    threading.Thread(target=trabajo, daemon=True).start()
 
 
 def enviar(ids: list[int] | None = None, *, lote: int = LOTE) -> int:

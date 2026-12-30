@@ -85,6 +85,22 @@ def test_publicar_respeta_el_event_id_si_el_llamador_ya_lo_puso(canal_falso):
     assert publicado["event_id"] == "mio-123"
 
 
+def test_un_broker_bloqueado_no_espera_para_siempre(settings):
+    from shared import event_bus
+
+    settings.RABBITMQ_URL = "amqp://invitado:invitado@127.0.0.1:5672/"
+    parametros = event_bus._parametros()
+    assert parametros.blocked_connection_timeout == event_bus.ESPERA_BROKER_BLOQUEADO_SEGUNDOS
+
+
+def test_la_url_puede_fijar_la_espera_del_broker_bloqueado(settings):
+    from shared import event_bus
+
+    settings.RABBITMQ_URL = "amqp://invitado:invitado@127.0.0.1:5672/?blocked_connection_timeout=2"
+    parametros = event_bus._parametros()
+    assert parametros.blocked_connection_timeout == 2
+
+
 def test_colas_del_contrato_tienen_los_nombres_acordados():
     assert COLA_AUDITORIA == "audit.events"
     assert COLA_NOTIFICACIONES == "notificaciones.eventos"

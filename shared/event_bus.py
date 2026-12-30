@@ -105,8 +105,20 @@ def _sanitizar_detalle(detalle: dict | None) -> dict:
     }
 
 
+# El socket de pika ya corta solo. Si el broker acepta y luego bloquea la conexión,
+# sin este tope el publicador espera para siempre. La URL puede fijar otro valor.
+ESPERA_BROKER_BLOQUEADO_SEGUNDOS = 10
+
+
+def _parametros() -> pika.URLParameters:
+    parametros = pika.URLParameters(settings.RABBITMQ_URL)
+    if parametros.blocked_connection_timeout is None:
+        parametros.blocked_connection_timeout = ESPERA_BROKER_BLOQUEADO_SEGUNDOS
+    return parametros
+
+
 def _conexion() -> pika.BlockingConnection:
-    return pika.BlockingConnection(pika.URLParameters(settings.RABBITMQ_URL))
+    return pika.BlockingConnection(_parametros())
 
 
 def publicar(cola: str, evento: dict) -> dict:

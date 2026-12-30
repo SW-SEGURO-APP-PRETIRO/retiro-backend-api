@@ -7,6 +7,7 @@ from django.core.management import call_command
 from django.db import OperationalError, transaction
 
 from retiros import publicacion
+from retiros.publicacion import _en_segundo_plano as enviar_en_segundo_plano
 from retiros.almacen import AlmacenEnMemoria, usar
 from retiros.models import AvisoPendiente, PaseQR
 from shared.event_bus import CATALOGO_EVENTOS_MINIMO
@@ -55,6 +56,8 @@ def rabbitmq(monkeypatch):
     doble = Doble()
     doble.enviados = []
     monkeypatch.setattr(publicacion.event_bus, "publicar", doble.publicar)
+    # En producción el envío va a otro hilo. Aquí la base es SQLite en memoria: otro hilo no la ve.
+    monkeypatch.setattr(publicacion, "_en_segundo_plano", lambda objetivo: objetivo())
     return doble
 
 
@@ -173,6 +176,23 @@ def test_sin_rabbit_el_pase_queda_y_el_reintento_repite_el_evento(
     assert not AvisoPendiente.objects.exists()
     assert [evento for _cola, evento in rabbitmq.enviados] == [json.loads(cuerpo) for cuerpo in cuerpos]
     assert rabbitmq.enviados[0][1]["event_id"] == rabbitmq.enviados[1][1]["event_id"]
+
+
+def test_el_envio_tras_guardar_no_espera_a_rabbit(monkeypatch):
+    vistos = {}
+
+    class Hilo:
+        def __init__(self, target, daemon):
+            vistos["daemon"] = daemon
+            vistos["target"] = target
+
+        def start(self):
+            vistos["arranco"] = True
+
+    monkeypatch.setattr(publicacion.threading, "Thread", Hilo)
+    enviar_en_segundo_plano(lambda: vistos.setdefault("corrio", True))
+    assert vistos["daemon"] is True and vistos["arranco"] is True
+    assert "corrio" not in vistos
 
 
 def test_si_falla_la_base_al_enviar_el_pase_se_mantiene(reloj, monkeypatch, django_capture_on_commit_callbacks):
