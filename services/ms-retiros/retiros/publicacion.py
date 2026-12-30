@@ -8,8 +8,9 @@ proceso muere después de que el broker aceptó y antes de borrar, el reintento 
 
 El texto de la pantalla bloqueada lo arma `ms-notificaciones` a partir del `tipo`. Este
 productor no lo escribe. El cuerpo lleva identificadores y una frase genérica, sin nombre,
-cédula, token, hash ni clave de foto. El destinatario es la cuenta que pidió el pase
-(`emisor_id`): es el único usuario que guarda este servicio.
+cédula, token, hash ni clave de foto. `pase.emitido` va a la cuenta que pidió el pase
+(`emisor_id`). `retiro.confirmado` va a la cuenta del padre que pidió la autorización,
+retire quien retire. Si ese perfil ya no es un padre activo, queda la auditoría y no el aviso.
 """
 import json
 import logging
@@ -59,8 +60,13 @@ def anotar_pase(pase, estudiantes: list[tuple[int, int]], *, actor_id: int | Non
     )
 
 
-def anotar_retiro(pase, filas, *, actor_id: int | None, ip_origen: str | None) -> None:
-    """Un aviso por entrega, no por estudiante. Debe llamarse dentro de la transacción del retiro."""
+def anotar_retiro(
+    pase, filas, *, actor_id: int | None, ip_origen: str | None, destinatario_id: int | None,
+) -> None:
+    """Un aviso por entrega, no por estudiante. Debe llamarse dentro de la transacción del retiro.
+
+    `destinatario_id` es la cuenta del padre. None deja la auditoría y no encola el aviso.
+    """
     dia = filas[0].fecha_local.isoformat()
     detalle = {
         "pase_id": pase.pk,
@@ -79,7 +85,7 @@ def anotar_retiro(pase, filas, *, actor_id: int | None, ip_origen: str | None) -
         institucion_id=pase.institucion_id,
         actor_id=actor_id,
         ip_origen=ip_origen,
-        destinatario_id=pase.emisor_id,
+        destinatario_id=destinatario_id,
         referencia=f"retiro:{pase.pk}:{dia}",
         detalle=detalle,
     )

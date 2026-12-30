@@ -12,20 +12,24 @@ from django.utils import timezone
 from retiros import publicacion
 from retiros.publicacion import _en_segundo_plano as enviar_en_segundo_plano
 from retiros.almacen import AlmacenEnMemoria, usar
-from retiros.models import AvisoPendiente, PaseQR
+from retiros.models import AvisoPendiente, EvidenciaHuerfana, PaseQR, Retiro
 from shared.event_bus import CATALOGO_EVENTOS_MINIMO
 from tests.conftest import (
     CUENTA,
+    DEL_FIJO,
     DEL_PADRE,
     DEL_PADRE_HERMANO,
     ESTUDIANTE,
+    FIJO,
     GUARDIA,
     HERMANO,
+    OTRO_PADRE,
     abrir,
     cliente,
     estatico,
     local,
     rotar,
+    validar,
 )
 from tests.test_criterios_be35 import _consumido, _ficha_hermano, confirmar
 
@@ -312,3 +316,70 @@ def test_si_falla_la_base_al_enviar_el_pase_se_mantiene(reloj, monkeypatch, djan
         assert abrir().status_code == 201
     assert PaseQR.objects.count() == 1
     assert AvisoPendiente.objects.count() == 2
+
+def test_la_entrega_del_fijo_avisa_al_padre(
+    reloj, rabbitmq, fijo_visible, django_capture_on_commit_callbacks
+):
+    fijo = cliente("CUIDADOR_FIJO", FIJO, sub="770")
+    guardia = cliente("GUARDIA", GUARDIA, sub="900")
+    with django_capture_on_commit_callbacks(execute=True):
+        reloj(local("12:50"))
+        abierto = abrir(fijo, DEL_FIJO)
+        assert abierto.status_code == 201, abierto.json()
+        token = abierto.json()["token"]
+        assert validar(token).status_code == 200
+        assert confirmar(token, quien=guardia).status_code == 201
+    avisos = [evento for evento in _de(rabbitmq, "retiro.confirmado") if "destinatario_ids" in evento]
+    auditorias = [evento for evento in _de(rabbitmq, "retiro.confirmado") if evento.get("categoria") == "OPERATIVA"]
+    assert len(avisos) == len(auditorias) == 1
+    assert avisos[0]["destinatario_ids"] == [CUENTA]
+    assert avisos[0]["emisor_id"] is None
+    assert avisos[0]["mensaje"] == "Retiro registrado"
+    assert auditorias[0]["actor_id"] == 900
+    assert auditorias[0]["detalle"]["emisor_id"] == 770
+    pases = [evento for evento in _de(rabbitmq, "pase.emitido") if "destinatario_ids" in evento]
+    assert [evento["destinatario_ids"] for evento in pases] == [[770]]
+    texto = json.dumps(_de(rabbitmq, "retiro.confirmado"))
+    assert token not in texto
+    assert "Paz" not in texto and "1710034065" not in texto
+
+
+def test_dos_padres_en_la_misma_entrega_no_se_registra(
+    reloj, red, rabbitmq, caplog, django_capture_on_commit_callbacks
+):
+    _ficha_hermano(red)
+    with caplog.at_level(logging.ERROR), django_capture_on_commit_callbacks(execute=True):
+        token = _consumido(reloj, DEL_PADRE, DEL_PADRE_HERMANO)
+        red.solicitantes[DEL_PADRE_HERMANO] = OTRO_PADRE
+        assert confirmar(token, (ESTUDIANTE, HERMANO)).status_code == 503
+    assert (Retiro.objects.count(), EvidenciaHuerfana.objects.count()) == (0, 0)
+    assert _de(rabbitmq, "retiro.confirmado") == []
+    assert "no tiene un solo padre" in caplog.text
+    assert "Paz" not in caplog.text
+
+
+def test_sin_padre_activo_la_entrega_queda_y_solo_se_audita(
+    reloj, red, rabbitmq, caplog, django_capture_on_commit_callbacks
+):
+    with caplog.at_level(logging.WARNING), django_capture_on_commit_callbacks(execute=True):
+        token = _consumido(reloj, DEL_PADRE)
+        red.solicitantes[DEL_PADRE] = 999
+        assert confirmar(token).status_code == 201
+    assert Retiro.objects.count() == 1
+    eventos = _de(rabbitmq, "retiro.confirmado")
+    assert len(eventos) == 1
+    assert eventos[0]["categoria"] == "OPERATIVA"
+    assert "destinatario_ids" not in eventos[0]
+    assert "Entrega sin aviso al padre" in caplog.text
+    assert "Paz" not in caplog.text and "1710034065" not in caplog.text
+
+
+def test_si_identidades_no_responde_la_cuenta_no_se_registra_la_entrega(
+    reloj, red, rabbitmq, django_capture_on_commit_callbacks
+):
+    with django_capture_on_commit_callbacks(execute=True):
+        token = _consumido(reloj, DEL_PADRE)
+        red.padre_caido = True
+        assert confirmar(token).status_code == 503
+    assert (Retiro.objects.count(), EvidenciaHuerfana.objects.count()) == (0, 0)
+    assert _de(rabbitmq, "retiro.confirmado") == []
