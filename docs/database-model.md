@@ -333,6 +333,7 @@ erDiagram
         bigint institucion_id
         string tipo
         string nombre
+        string pareja "UK con institucion_id y tipo"
         datetime creada_en
     }
     SalaParticipante {

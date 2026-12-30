@@ -1,0 +1,643 @@
+openapi: 3.0.3
+info:
+  title: Retiro Escolar Seguro · ms-chat
+  version: 0.1.0
+  description: Salas, mensajes y presencia del chat institucional.
+paths:
+  /api/v1/chat/conectados/:
+    get:
+      operationId: listar_conectados
+      summary: Cuentas de mi plantel con el chat abierto
+      tags:
+      - Personas
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conectados'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access o no es válido.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El rol no usa el chat (`ADMIN_SISTEMA`).
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No se pudo comprobar la sesión o el plantel.
+  /api/v1/chat/contactos/:
+    get:
+      operationId: listar_contactos
+      summary: Cuentas con las que tengo una conversación privada
+      tags:
+      - Personas
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Contactos'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access o no es válido.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El rol no usa el chat (`ADMIN_SISTEMA`).
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No se pudo comprobar la sesión o el plantel.
+  /api/v1/chat/mensajes/{mensaje_id}/leido/:
+    post:
+      operationId: marcar_mensaje_leido
+      description: Repetirla no cambia nada. El autor no figura como lector.
+      summary: Marcar un mensaje como leído
+      parameters:
+      - in: path
+        name: mensaje_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Mensajes
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mensaje'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El mensaje no existe o no tiene acceso.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access o no es válido.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El rol no usa el chat (`ADMIN_SISTEMA`).
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No se pudo comprobar la sesión o el plantel.
+  /api/v1/chat/salas/:
+    get:
+      operationId: listar_salas
+      summary: La sala general del plantel y mis conversaciones privadas
+      tags:
+      - Salas
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SalaResumen'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access o no es válido.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El rol no usa el chat (`ADMIN_SISTEMA`).
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No se pudo comprobar la sesión o el plantel.
+    post:
+      operationId: abrir_sala_privada
+      summary: Abrir una conversación privada, o recuperar la que ya existe
+      tags:
+      - Salas
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AbrirPrivada'
+        required: true
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sala'
+          description: Ya existía.
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sala'
+          description: Se creó.
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: Errores por campo, o `detalle`.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El destinatario no existe en la institución.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access o no es válido.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El rol no usa el chat (`ADMIN_SISTEMA`).
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No se pudo comprobar la sesión o el plantel.
+  /api/v1/chat/salas/{sala_id}/mensajes/:
+    get:
+      operationId: listar_mensajes
+      description: Hasta 50, del más antiguo al más nuevo. Para los anteriores, `antes_de`
+        con el primer id.
+      summary: Mensajes más recientes de una sala
+      parameters:
+      - in: query
+        name: antes_de
+        schema:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        description: Id del mensaje más antiguo que ya se tiene.
+      - in: path
+        name: sala_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Mensajes
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginaMensajes'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: Errores por campo, o `detalle`.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: La sala no existe o no tiene acceso.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access o no es válido.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El rol no usa el chat (`ADMIN_SISTEMA`).
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No se pudo comprobar la sesión o el plantel.
+    post:
+      operationId: enviar_mensaje
+      description: Se quitan las etiquetas HTML. Los conectados lo reciben por `/ws/chat/`.
+      summary: Enviar un mensaje a una sala
+      parameters:
+      - in: path
+        name: sala_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Mensajes
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnviarMensaje'
+        required: true
+      security:
+      - BearerJWT: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mensaje'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: Errores por campo, o `detalle`.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: La sala no existe o no tiene acceso.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access o no es válido.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El rol no usa el chat (`ADMIN_SISTEMA`).
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No se pudo comprobar la sesión o el plantel.
+  /api/v1/chat/salas/general/:
+    get:
+      operationId: listar_mensajes_general
+      summary: Mensajes más recientes de la sala general
+      parameters:
+      - in: query
+        name: antes_de
+        schema:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        description: Id del mensaje más antiguo que ya se tiene.
+      tags:
+      - Mensajes
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginaMensajes'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: Errores por campo, o `detalle`.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access o no es válido.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El rol no usa el chat (`ADMIN_SISTEMA`).
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No se pudo comprobar la sesión o el plantel.
+    post:
+      operationId: enviar_mensaje_general
+      summary: Enviar un mensaje a la sala general
+      tags:
+      - Mensajes
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnviarMensaje'
+        required: true
+      security:
+      - BearerJWT: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mensaje'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: Errores por campo, o `detalle`.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access o no es válido.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El rol no usa el chat (`ADMIN_SISTEMA`).
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No se pudo comprobar la sesión o el plantel.
+  /health:
+    get:
+      operationId: salud
+      tags:
+      - Salud
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Salud'
+          description: ''
+components:
+  schemas:
+    AbrirPrivada:
+      type: object
+      properties:
+        destinatario_id:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        nombre:
+          type: string
+          default: ''
+          maxLength: 100
+      required:
+      - destinatario_id
+    Conectados:
+      type: object
+      properties:
+        disponible:
+          type: boolean
+          description: False si no se pudo consultar la presencia.
+        usuarios:
+          type: array
+          items:
+            type: integer
+      required:
+      - disponible
+      - usuarios
+    Contactos:
+      type: object
+      properties:
+        contactos:
+          type: array
+          items:
+            type: integer
+      required:
+      - contactos
+    DetalleError:
+      type: object
+      properties:
+        detalle:
+          type: string
+      required:
+      - detalle
+    EnviarMensaje:
+      type: object
+      properties:
+        contenido:
+          type: string
+          maxLength: 2000
+      required:
+      - contenido
+    Mensaje:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        sala:
+          type: integer
+          readOnly: true
+        autor_id:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+        contenido:
+          type: string
+          maxLength: 2000
+        enviado_en:
+          type: string
+          format: date-time
+          readOnly: true
+        leido_por:
+          type: array
+          items:
+            type: integer
+          readOnly: true
+      required:
+      - autor_id
+      - contenido
+      - enviado_en
+      - id
+      - leido_por
+      - sala
+    PaginaMensajes:
+      type: object
+      properties:
+        sala:
+          $ref: '#/components/schemas/Sala'
+        mensajes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Mensaje'
+        hay_mas:
+          type: boolean
+          description: Quedan mensajes anteriores.
+      required:
+      - hay_mas
+      - mensajes
+      - sala
+    Sala:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        tipo:
+          $ref: '#/components/schemas/TipoEnum'
+        nombre:
+          type: string
+          maxLength: 100
+        creada_en:
+          type: string
+          format: date-time
+          readOnly: true
+        participantes:
+          type: array
+          items:
+            type: integer
+          readOnly: true
+          description: Solo en las privadas. En la general va vacío.
+      required:
+      - creada_en
+      - id
+      - participantes
+      - tipo
+    SalaResumen:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        tipo:
+          $ref: '#/components/schemas/TipoEnum'
+        nombre:
+          type: string
+          maxLength: 100
+        creada_en:
+          type: string
+          format: date-time
+          readOnly: true
+        participantes:
+          type: array
+          items:
+            type: integer
+          readOnly: true
+          description: Solo en las privadas. En la general va vacío.
+        ultimo_mensaje:
+          allOf:
+          - $ref: '#/components/schemas/UltimoMensaje'
+          readOnly: true
+          nullable: true
+      required:
+      - creada_en
+      - id
+      - participantes
+      - tipo
+      - ultimo_mensaje
+    Salud:
+      type: object
+      properties:
+        estado:
+          type: string
+        servicio:
+          type: string
+      required:
+      - estado
+      - servicio
+    TipoEnum:
+      enum:
+      - GENERAL
+      - PRIVADA
+      type: string
+      description: |-
+        * `GENERAL` - Sala general del plantel
+        * `PRIVADA` - Conversación privada
+    UltimoMensaje:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        autor_id:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+        contenido:
+          type: string
+          maxLength: 2000
+        enviado_en:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - autor_id
+      - contenido
+      - enviado_en
+      - id
+  securitySchemes:
+    BearerJWT:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Token JWT RS256 emitido por ms-auth (ver contracts/jwt.md).
