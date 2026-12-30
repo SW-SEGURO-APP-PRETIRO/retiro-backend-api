@@ -253,12 +253,9 @@ def test_si_redis_falla_la_cuenta_queda_bloqueada_y_se_puede_repetir(
 
     with monkeypatch.context() as caida:
         caida.setattr(redis_falso, "hgetall", caido)
-        # El aviso ya se confirmó: se publica aunque esta llamada responda 503.
-        with django_capture_on_commit_callbacks() as al_confirmar:
-            with pytest.raises(ServicioNoDisponible):
-                services.bloquear_cuenta(usuario.pk, actor_id=1)
-    for pendiente in al_confirmar:
-        pendiente()
+        # El aviso sale después de intentar cortar los tokens, aunque esta llamada responda 503.
+        with pytest.raises(ServicioNoDisponible):
+            services.bloquear_cuenta(usuario.pk, actor_id=1)
     assert rechazo(enviar("refresh", refresh=tokens["refresh"])) == INVALIDO
     # Repetir el bloqueo manda otro aviso, y los dos anulan lo mismo.
     with django_capture_on_commit_callbacks(execute=True):

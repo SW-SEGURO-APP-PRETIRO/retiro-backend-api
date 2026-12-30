@@ -30,18 +30,20 @@ def _cuerpo():
 
 
 def test_el_aviso_esta_guardado_antes_de_publicarlo(abrir, monkeypatch, django_capture_on_commit_callbacks):
-    usuario, _, _ = abrir()
+    usuario, _, tokens = abrir()
     visto = {}
 
     def publicar(cola, evento):
         visto["en_tabla"] = AvisoPendiente.objects.count()
         visto["cola"] = cola
         visto["evento"] = evento
+        # El access ya no sirve cuando el aviso sale: RabbitMQ puede tardar.
+        visto["access_revocado"] = not vive(tokens["access"])
 
     monkeypatch.setattr(event_bus, "publicar", publicar)
     with django_capture_on_commit_callbacks(execute=True):
         services.bloquear_cuenta(usuario.pk, actor_id=1)
-    assert visto["en_tabla"] == 1
+    assert visto["en_tabla"] == 1 and visto["access_revocado"]
     assert visto["cola"] == event_bus.COLA_REVOCACIONES_RETIROS
     assert AvisoPendiente.objects.count() == 0
     assert visto["evento"]["event_id"]

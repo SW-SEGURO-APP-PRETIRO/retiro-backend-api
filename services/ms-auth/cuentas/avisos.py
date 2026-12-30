@@ -1,7 +1,8 @@
 """`cuenta.bloqueada` con reintento: llega aunque RabbitMQ esté caído al bloquear (#21).
 
-Se guarda como `AvisoPendiente` en la misma transacción que el bloqueo. Quien bloquea intenta
-enviarlo al salir; si falla, `python manage.py enviar_avisos` lo reintenta hasta que salga.
+Se guarda como `AvisoPendiente` en la misma transacción que el bloqueo. Quien bloquea lo envía
+después de cortar los tokens, y solo si la transacción se confirmó. Si RabbitMQ no responde,
+`python manage.py enviar_avisos` lo reintenta hasta que salga.
 Un aviso puede salir dos veces (por ejemplo, si el proceso cae entre publicar y borrar): las dos
 copias llevan el mismo `event_id`. `ms-retiros` no anula nada nuevo la segunda vez.
 """
@@ -9,7 +10,7 @@ import json
 import logging
 import uuid
 
-from django.db import DatabaseError, transaction
+from django.db import DatabaseError
 from django.db.models import F
 
 from cuentas.models import AvisoPendiente
@@ -21,16 +22,14 @@ LOTE = 100
 COLA = AvisoPendiente.Cola.RETIROS
 
 
-def encolar(evento: dict) -> dict:
-    """Guarda el aviso. Debe llamarse dentro de la transacción del bloqueo.
+def encolar(evento: dict) -> int:
+    """Guarda el aviso y devuelve su id. Debe llamarse dentro de la transacción del bloqueo.
 
-    El envío queda para cuando esa transacción se confirme, y solo de esta fila. Si una
-    transacción exterior la deshace, el aviso no sale.
+    No lo envía: quien bloquea lo hace después de cortar los tokens, y solo si la transacción
+    quedó confirmada.
     """
     evento = {"event_id": str(uuid.uuid4()), "version": event_bus.VERSION_EVENTO, **evento}
-    aviso_id = AvisoPendiente.objects.create(cola=COLA, cuerpo=json.dumps(evento)).pk
-    transaction.on_commit(lambda: _enviar_tras_el_bloqueo([aviso_id]))
-    return evento
+    return AvisoPendiente.objects.create(cola=COLA, cuerpo=json.dumps(evento)).pk
 
 
 def _enviar_tras_el_bloqueo(ids: list[int]) -> None:
