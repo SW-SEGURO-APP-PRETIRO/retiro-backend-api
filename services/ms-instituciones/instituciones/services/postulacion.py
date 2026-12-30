@@ -6,7 +6,11 @@ from django.views.decorators.debug import sensitive_variables
 
 from instituciones.eventos import sincronizar_estado_institucion_redis
 from instituciones.models import Institucion
-from instituciones.services.excepciones import ConflictoInstitucionError, ProvisionadorCuentaError
+from instituciones.services.excepciones import (
+    MENSAJE_CONFLICTO_POSTULACION,
+    ConflictoInstitucionError,
+    ProvisionadorCuentaError,
+)
 from instituciones.services.provisionador import (
     ProvisionadorCuentaPort,
     _compensar_postulante_seguro,
@@ -73,6 +77,8 @@ def registrar_institucion(
                 )
             institucion.creada_por_id = creador_id
             institucion.save(update_fields=["creada_por_id"])
+    except ConflictoInstitucionError:
+        raise
     except IntegrityError as exc:
         if registro_remoto_iniciado and institucion_id_local is not None:
             _compensar_postulante_seguro(
@@ -81,7 +87,7 @@ def registrar_institucion(
                 usuario_id=creador_id,
                 correo=datos_admin_seguros["correo"],
             )
-        raise ConflictoInstitucionError("Ya existe una institución registrada con ese RUC o correo.") from exc
+        raise ConflictoInstitucionError(MENSAJE_CONFLICTO_POSTULACION) from exc
     except Exception:
         if registro_remoto_iniciado and institucion_id_local is not None:
             _compensar_postulante_seguro(
