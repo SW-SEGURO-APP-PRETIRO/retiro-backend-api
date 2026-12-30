@@ -12,6 +12,7 @@ paths:
       - api
       security:
       - JWTAuth: []
+      deprecated: true
       responses:
         '200':
           content:
@@ -28,6 +29,7 @@ paths:
       - api
       security:
       - JWTAuth: []
+      deprecated: true
       responses:
         '200':
           content:
@@ -51,6 +53,7 @@ paths:
       - api
       security:
       - JWTAuth: []
+      deprecated: true
       responses:
         '200':
           content:
@@ -73,6 +76,7 @@ paths:
       - api
       security:
       - JWTAuth: []
+      deprecated: true
       responses:
         '200':
           content:
@@ -102,6 +106,7 @@ paths:
         required: true
       security:
       - JWTAuth: []
+      deprecated: true
       responses:
         '201':
           content:
@@ -129,6 +134,7 @@ paths:
       - api
       security:
       - JWTAuth: []
+      deprecated: true
       responses:
         '200':
           content:
@@ -167,6 +173,7 @@ paths:
         required: true
       security:
       - JWTAuth: []
+      deprecated: true
       responses:
         '201':
           content:
@@ -195,6 +202,7 @@ paths:
       - api
       security:
       - JWTAuth: []
+      deprecated: true
       responses:
         '200':
           content:
@@ -228,6 +236,7 @@ paths:
         required: true
       security:
       - JWTAuth: []
+      deprecated: true
       responses:
         '201':
           content:
