@@ -103,12 +103,13 @@ class MarcarTodasLeidasView(APIView):
         return Response({"actualizadas": actualizadas})
 
 
+# Chat obsoleto en este servicio: lo atiende ms-chat y sale de aquí en #43.
 class SalaChatListCreateView(APIView):
     """GET lista mis salas generales; POST inicia/recupera una conversación privada."""
 
     permission_classes = [IsAuthenticated]
 
-    @extend_schema(responses=SalaChatSerializer(many=True))
+    @extend_schema(deprecated=True, responses=SalaChatSerializer(many=True))
     def get(self, request):
         institucion_id, error = _institucion_id_de_query(request)
         if error:
@@ -117,7 +118,11 @@ class SalaChatListCreateView(APIView):
         adjuntar_ultimo_mensaje(salas)
         return Response(SalaChatSerializer(salas, many=True).data)
 
-    @extend_schema(request=CrearSalaPrivadaSerializer, responses={201: SalaChatSerializer, 409: ErrorDetalleSerializer})
+    @extend_schema(
+        deprecated=True,
+        request=CrearSalaPrivadaSerializer,
+        responses={201: SalaChatSerializer, 409: ErrorDetalleSerializer},
+    )
     def post(self, request):
         serializer = CrearSalaPrivadaSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -138,7 +143,7 @@ class SalaMensajesView(APIView):
 
     permission_classes = [IsAuthenticated]
 
-    @extend_schema(responses={200: SalaConMensajesSerializer, 404: ErrorDetalleSerializer})
+    @extend_schema(deprecated=True, responses={200: SalaConMensajesSerializer, 404: ErrorDetalleSerializer})
     def get(self, request, sala_id):
         try:
             sala, mensajes = listar_mensajes_sala(request.user, sala_id=sala_id)
@@ -147,6 +152,7 @@ class SalaMensajesView(APIView):
         return Response({"sala": SalaChatSerializer(sala).data, "mensajes": MensajeChatSerializer(mensajes, many=True).data})
 
     @extend_schema(
+        deprecated=True,
         request=EnviarMensajeChatSerializer,
         responses={201: MensajeChatSerializer, 400: ErrorDetalleSerializer, 404: ErrorDetalleSerializer},
     )
@@ -167,7 +173,7 @@ class SalaGeneralMensajesView(APIView):
 
     permission_classes = [IsAuthenticated]
 
-    @extend_schema(responses={200: SalaConMensajesSerializer, 404: ErrorDetalleSerializer})
+    @extend_schema(deprecated=True, responses={200: SalaConMensajesSerializer, 404: ErrorDetalleSerializer})
     def get(self, request):
         institucion_id, error = _institucion_id_de_query(request)
         if error:
@@ -179,6 +185,7 @@ class SalaGeneralMensajesView(APIView):
         return Response({"sala": SalaChatSerializer(sala).data, "mensajes": MensajeChatSerializer(mensajes, many=True).data})
 
     @extend_schema(
+        deprecated=True,
         request=EnviarMensajeChatSerializer,
         responses={201: MensajeChatSerializer, 400: ErrorDetalleSerializer, 404: ErrorDetalleSerializer},
     )
@@ -203,7 +210,7 @@ class ContactosChatView(APIView):
 
     permission_classes = [IsAuthenticated]
 
-    @extend_schema(responses=ContactosSerializer)
+    @extend_schema(deprecated=True, responses=ContactosSerializer)
     def get(self, request):
         return Response({"contactos": listar_contactos_chat(request.user)})
 
@@ -213,7 +220,7 @@ class UsuariosConectadosView(APIView):
 
     permission_classes = [IsAuthenticated]
 
-    @extend_schema(responses=UsuariosConectadosSerializer)
+    @extend_schema(deprecated=True, responses=UsuariosConectadosSerializer)
     def get(self, request):
         institucion_id, error = _institucion_id_de_query(request)
         if error:
@@ -228,7 +235,7 @@ class MarcarMensajeLeidoView(APIView):
 
     permission_classes = [IsAuthenticated]
 
-    @extend_schema(request=None, responses={200: MensajeChatSerializer, 404: ErrorDetalleSerializer})
+    @extend_schema(deprecated=True, request=None, responses={200: MensajeChatSerializer, 404: ErrorDetalleSerializer})
     def post(self, request, mensaje_id):
         try:
             mensaje = marcar_mensaje_leido(request.user, mensaje_id)
