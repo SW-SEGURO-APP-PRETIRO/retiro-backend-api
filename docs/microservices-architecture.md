@@ -310,7 +310,7 @@ Con este esquema, el motor unificado de SQL Server consume únicamente **$\sim 2
 4. **Publicación de eventos asíncronos:** Al confirmar la entrega, `ms-retiros` guarda `retiro.confirmado` en la misma transacción. Lo publica al confirmarse y, si RabbitMQ no responde, un proceso aparte lo reintenta con el mismo `event_id`. Así no se pierden la auditoría ni el aviso si el proceso cae entre la escritura y el envío. El cuerpo lleva identificadores y la frase genérica de la bandeja; en auditoría también categoría, resultado e IP. El texto del push lo arma `ms-notificaciones`.
 5. **Procesamiento Desacoplado:**
    * `ms-auditoria` consume el mensaje desde su cola, computa el hash SHA-256 encadenado y lo registra de forma inmutable en `db_auditoria`.
-   * `ms-notificaciones` consume el mensaje para despachar una alerta push inmediata mediante Firebase Cloud Messaging al dispositivo del padre de familia, mientras que `ms-chat` gestiona en paralelo los eventos de mensajería y salas WSS en tiempo real de la institución.
+   * `ms-notificaciones` consume el mensaje para despachar una alerta push inmediata mediante Firebase Cloud Messaging al dispositivo de la cuenta que pidió el pase (el padre en el titular y en el temporal; el fijo, si el QR lo pidió él). `ms-chat` gestiona en paralelo los eventos de mensajería y salas WSS en tiempo real de la institución.
 
 ## 5. Propuesta de despliegue para pruebas en clase (finales de enero de 2027)
 

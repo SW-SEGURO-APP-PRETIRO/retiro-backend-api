@@ -47,7 +47,14 @@ AVISOS_LOTE = env.int("AVISOS_LOTE", default=100)
 AVISOS_ESPERA_SEGUNDOS = env.int("AVISOS_ESPERA_SEGUNDOS", default=5)
 AVISOS_ARRENDAMIENTO_SEGUNDOS = env.int("AVISOS_ARRENDAMIENTO_SEGUNDOS", default=60)
 AVISOS_MAX_INTENTOS_CUERPO = env.int("AVISOS_MAX_INTENTOS_CUERPO", default=5)
-if min(AVISOS_LOTE, AVISOS_ESPERA_SEGUNDOS, AVISOS_ARRENDAMIENTO_SEGUNDOS, AVISOS_MAX_INTENTOS_CUERPO) < 1:
+AVISOS_HILOS_MAX = env.int("AVISOS_HILOS_MAX", default=4)
+if min(
+    AVISOS_LOTE,
+    AVISOS_ESPERA_SEGUNDOS,
+    AVISOS_ARRENDAMIENTO_SEGUNDOS,
+    AVISOS_MAX_INTENTOS_CUERPO,
+    AVISOS_HILOS_MAX,
+) < 1:
     raise ImproperlyConfigured("Los límites de avisos deben ser al menos 1.")
 
 # Cifra la evidencia de entrega. Archivo fuera de la base y del repo (/run/secrets/fernet_key).

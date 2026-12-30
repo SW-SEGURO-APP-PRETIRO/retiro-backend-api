@@ -1,10 +1,13 @@
 """Criterios de aceptación de BE-3.6 (#36): publicar retiro.confirmado y pase.emitido."""
 import json
 import logging
+import threading
+from datetime import timedelta
 
 import pytest
 from django.core.management import call_command
 from django.db import OperationalError, transaction
+from django.utils import timezone
 
 from retiros import publicacion
 from retiros.publicacion import _en_segundo_plano as enviar_en_segundo_plano
@@ -237,6 +240,53 @@ def test_un_cuerpo_ilegible_no_frena_y_se_aparta(rabbitmq, settings):
     assert publicacion.enviar() == 0
     malo.refresh_from_db()
     assert malo.intentos == 2
+
+
+def test_un_arriendo_vencido_se_puede_volver_a_tomar(rabbitmq, settings):
+    cuerpo = json.dumps({"event_id": "e-8", "version": "1.0", "tipo": "pase.emitido"})
+    aviso = AvisoPendiente.objects.create(
+        cola="audit.events",
+        clave="pase.emitido:8",
+        cuerpo=cuerpo,
+        reclamado_en=timezone.now() - timedelta(seconds=settings.AVISOS_ARRENDAMIENTO_SEGUNDOS + 5),
+    )
+    assert publicacion.enviar() == 1
+    assert not AvisoPendiente.objects.filter(pk=aviso.pk).exists()
+
+
+def test_soltar_no_borra_el_arriendo_de_otro_intento():
+    aviso = AvisoPendiente.objects.create(
+        cola="audit.events", clave="pase.emitido:4", cuerpo="{}", reclamado_en=timezone.now()
+    )
+    aviso.refresh_from_db()
+    publicacion._soltar(aviso.pk, aviso.reclamado_en - timedelta(seconds=30))
+    aviso.refresh_from_db()
+    assert aviso.reclamado_en is not None
+
+
+def test_un_fallo_que_no_es_el_cuerpo_no_aparta_el_aviso(rabbitmq, monkeypatch, settings):
+    settings.AVISOS_MAX_INTENTOS_CUERPO = 1
+
+    def publicar(cola, evento):
+        raise ValueError("broker")
+
+    monkeypatch.setattr(publicacion.event_bus, "publicar", publicar)
+    aviso = AvisoPendiente.objects.create(
+        cola="audit.events",
+        clave="pase.emitido:6",
+        cuerpo=json.dumps({"event_id": "e-6", "version": "1.0", "tipo": "pase.emitido"}),
+        intentos=50,
+    )
+    assert publicacion.enviar() == 0
+    aviso.refresh_from_db()
+    assert aviso.detenido is False and aviso.intentos == 51 and aviso.reclamado_en is None
+
+
+def test_sin_cupo_el_hilo_no_arranca(monkeypatch):
+    monkeypatch.setattr(publicacion, "_cupo", threading.BoundedSemaphore(0))
+    vistos = {}
+    enviar_en_segundo_plano(lambda: vistos.setdefault("corrio", True))
+    assert "corrio" not in vistos
 
 
 def test_un_fallo_de_red_no_aparta_el_aviso(rabbitmq, settings):

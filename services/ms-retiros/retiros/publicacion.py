@@ -26,6 +26,8 @@ from retiros.models import AvisoPendiente
 from shared import event_bus
 
 logger = logging.getLogger(__name__)
+# Tope de la petición. Si no hay cupo, la fila queda y la reintenta ms-retiros-avisos.
+_cupo = threading.BoundedSemaphore(settings.AVISOS_HILOS_MAX)
 # Frases de la bandeja. No son el push: ese texto sale de `tipo` en ms-notificaciones.
 _FRASES = {
     "pase.emitido": ("Pase emitido", "Pase emitido"),
@@ -146,7 +148,12 @@ def _enviar_sin_tumbar(ids: list[int]) -> None:
 
 
 def _en_segundo_plano(objetivo) -> None:
-    """Hilo propio: la conexión de la petición no se cierra ni se comparte."""
+    """Hilo propio: la conexión de la petición no se cierra ni se comparte.
+
+    Sin cupo no se abre otro hilo. La fila ya está guardada y la publica el worker.
+    """
+    if not _cupo.acquire(blocking=False):
+        return
 
     def trabajo():
         close_old_connections()
@@ -154,46 +161,48 @@ def _en_segundo_plano(objetivo) -> None:
             objetivo()
         finally:
             close_old_connections()
+            if connection.vendor != "sqlite":
+                _cupo.release()
 
     hilo = threading.Thread(target=trabajo, daemon=True)
     hilo.start()
     # La suite usa SQLite en memoria. Esperar deja el envío visible en la misma prueba.
     if connection.vendor == "sqlite":
-        hilo.join()
+        try:
+            hilo.join()
+        finally:
+            _cupo.release()
 
 
-def _es_de_cuerpo(exc: BaseException) -> bool:
-    """Un JSON ilegible no se arregla reintentando. Una caída de red sí."""
-    return isinstance(exc, (TypeError, ValueError, KeyError))
-
-
-def _reclamar(aviso, ahora, vencido) -> bool:
-    """Un solo proceso publica la fila. Si ese proceso muere, el arriendo vence y otro la toma."""
-    return (
+def _reclamar(aviso, vencido):
+    """Marca la fila con la hora de este intento. Si el proceso muere, el arriendo vence."""
+    marca = timezone.now()
+    tomado = (
         AvisoPendiente.objects.filter(pk=aviso.pk, detenido=False)
         .filter(Q(reclamado_en__isnull=True) | Q(reclamado_en__lt=vencido))
-        .update(reclamado_en=ahora, intentos=F("intentos") + 1)
+        .update(reclamado_en=marca, intentos=F("intentos") + 1)
         == 1
     )
+    return marca if tomado else None
 
 
-def _soltar(pk: int) -> None:
-    AvisoPendiente.objects.filter(pk=pk).update(reclamado_en=None)
+def _soltar(pk: int, marca) -> None:
+    AvisoPendiente.objects.filter(pk=pk, reclamado_en=marca).update(reclamado_en=None)
 
 
-def _apartar_si_el_cuerpo_no_sirve(aviso) -> None:
-    intento = AvisoPendiente.objects.filter(pk=aviso.pk).values_list("intentos", flat=True).first()
+def _apartar_si_el_cuerpo_no_sirve(aviso, marca) -> None:
+    intento = AvisoPendiente.objects.filter(pk=aviso.pk, reclamado_en=marca).values_list("intentos", flat=True).first()
     if intento is None:
         return
     if intento >= settings.AVISOS_MAX_INTENTOS_CUERPO:
-        AvisoPendiente.objects.filter(pk=aviso.pk).update(detenido=True, reclamado_en=None)
+        AvisoPendiente.objects.filter(pk=aviso.pk, reclamado_en=marca).update(detenido=True, reclamado_en=None)
         logger.error(
             "Aviso apartado (aviso_id=%s, cola=%s): el cuerpo no se puede publicar.",
             aviso.pk,
             aviso.cola,
         )
         return
-    _soltar(aviso.pk)
+    _soltar(aviso.pk, marca)
     logger.warning(
         "Aviso con cuerpo ilegible (aviso_id=%s, cola=%s, intentos=%s); se reintentará.",
         aviso.pk,
@@ -214,8 +223,7 @@ def enviar(ids: list[int] | None = None, *, lote: int | None = None) -> int:
     """
     if lote is None:
         lote = settings.AVISOS_LOTE
-    ahora = timezone.now()
-    vencido = ahora - timedelta(seconds=settings.AVISOS_ARRENDAMIENTO_SEGUNDOS)
+    vencido = timezone.now() - timedelta(seconds=settings.AVISOS_ARRENDAMIENTO_SEGUNDOS)
     pendientes = (
         AvisoPendiente.objects.filter(detenido=False)
         .filter(Q(reclamado_en__isnull=True) | Q(reclamado_en__lt=vencido))
@@ -225,15 +233,21 @@ def enviar(ids: list[int] | None = None, *, lote: int | None = None) -> int:
         pendientes = pendientes.filter(pk__in=ids)
     enviados = 0
     for aviso in list(pendientes[:lote]):
-        if not _reclamar(aviso, ahora, vencido):
+        marca = _reclamar(aviso, vencido)
+        if marca is None:
             continue
         try:
-            event_bus.publicar(aviso.cola, json.loads(aviso.cuerpo))
+            cuerpo = json.loads(aviso.cuerpo)
+        except json.JSONDecodeError:
+            _apartar_si_el_cuerpo_no_sirve(aviso, marca)
+            continue
+        if not isinstance(cuerpo, dict):
+            _apartar_si_el_cuerpo_no_sirve(aviso, marca)
+            continue
+        try:
+            event_bus.publicar(aviso.cola, cuerpo)
         except Exception as exc:  # noqa: BLE001 - el hecho ya está guardado; el aviso espera
-            if _es_de_cuerpo(exc):
-                _apartar_si_el_cuerpo_no_sirve(aviso)
-                continue
-            _soltar(aviso.pk)
+            _soltar(aviso.pk, marca)
             logger.warning(
                 "Aviso pendiente sin enviar (aviso_id=%s, cola=%s, causa=%s); se reintentará.",
                 aviso.pk,
@@ -241,6 +255,6 @@ def enviar(ids: list[int] | None = None, *, lote: int | None = None) -> int:
                 type(exc).__name__,
             )
             return enviados
-        AvisoPendiente.objects.filter(pk=aviso.pk).delete()
+        AvisoPendiente.objects.filter(pk=aviso.pk, reclamado_en=marca).delete()
         enviados += 1
     return enviados
