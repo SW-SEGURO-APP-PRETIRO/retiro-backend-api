@@ -78,14 +78,20 @@ class SesionView(CodigoView):
         description=(
             "`PADRE` con su propio pase, o `CUIDADOR_FIJO`. No pide `step_up`. La sesión NORMAL se abre desde la "
             "hora de apertura del plantel y vence a la hora de salida más la holgura. La ANTICIPADA solo se genera "
-            "antes de la salida y dura los minutos que configuró el plantel. Abrir otra cierra la anterior."
+            "antes de la salida y dura los minutos que configuró el plantel. Abrir otra cierra la anterior. Con "
+            "varias autorizaciones, un solo código sirve para los hermanos; si una se revoca, muere entero y se "
+            "puede abrir otra sesión con las demás."
         ),
         request=AbrirSesionSerializer,
         responses={
             201: CodigoDinamicoSerializer,
             400: DATOS_INVALIDOS,
             404: AJENA,
-            409: OpenApiResponse(DetalleErrorSerializer, "Fuera del horario de esa modalidad."),
+            409: OpenApiResponse(
+                DetalleErrorSerializer,
+                "Fuera del horario de esa modalidad, o los estudiantes no son del mismo padre o no salen a la "
+                "misma hora.",
+            ),
             **ERRORES,
         },
     )
@@ -94,7 +100,7 @@ class SesionView(CodigoView):
         datos.is_valid(raise_exception=True)
         codigo = emision.abrir_sesion(
             request.user,
-            autorizacion_id=datos.validated_data["autorizacion_ids"][0],
+            autorizacion_ids=datos.validated_data["autorizacion_ids"],
             modalidad=datos.validated_data["modalidad"],
             deps=puertos.conectar(request.auth),
         )

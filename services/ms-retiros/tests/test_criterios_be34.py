@@ -225,8 +225,7 @@ def test_la_entrega_parcial_deja_al_hermano_sin_entregar(reloj, red):
     por_id = {fila["estudiante_id"]: fila["pendiente"] for fila in dato(validar(token))["estudiantes"]}
     assert por_id == {ESTUDIANTE: False, 6: True}
     assert Retiro.objects.count() == 1
-    red.estudiante["id"] = 6
-    assert abrir(autorizacion_id=200).status_code == 201
+    assert abrir(None, 200).status_code == 201
 
 
 def test_a_las_13_20_el_normal_entra_y_la_anticipada_ya_no_se_genera(reloj):

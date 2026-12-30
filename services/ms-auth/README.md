@@ -34,10 +34,6 @@ docker compose exec ms-auth python manage.py crear_admin_sistema --correo admin@
 
 Envía una clave temporal al correo y no la muestra en pantalla. Si falla a medias, se puede repetir. No asciende una cuenta que ya existe. Necesita `ms-identidades` en marcha y un servidor de correo configurado.
 
-## Qué falta
-
-- **Invalidar los pases al bloquear una cuenta:** el aviso `cuenta.bloqueada` ya se envía, pero `ms-retiros` todavía no lo lee (#33).
-
 ## Administrar cuentas (BE-1.10)
 
 Solo `ADMIN_SISTEMA`. El código está en `cuentas/administracion.py`.

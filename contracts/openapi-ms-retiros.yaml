@@ -79,7 +79,9 @@ paths:
       description: '`PADRE` con su propio pase, o `CUIDADOR_FIJO`. No pide `step_up`.
         La sesión NORMAL se abre desde la hora de apertura del plantel y vence a la
         hora de salida más la holgura. La ANTICIPADA solo se genera antes de la salida
-        y dura los minutos que configuró el plantel. Abrir otra cierra la anterior.'
+        y dura los minutos que configuró el plantel. Abrir otra cierra la anterior.
+        Con varias autorizaciones, un solo código sirve para los hermanos; si una
+        se revoca, muere entero y se puede abrir otra sesión con las demás.'
       summary: Abrir la sesión de salida y recibir el primer QR dinámico
       tags:
       - Pases
@@ -116,7 +118,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DetalleError'
-          description: Fuera del horario de esa modalidad.
+          description: Fuera del horario de esa modalidad, o los estudiantes no son
+            del mismo padre o no salen a la misma hora.
         '401':
           content:
             application/json:
@@ -279,9 +282,10 @@ components:
             maximum: 9223372036854775807
             minimum: 1
             format: int64
-          description: La autorización propia. Por ahora solo una; los pases grupales
-            llegan con BE-3.3.
-          maxItems: 1
+          description: 'Las autorizaciones propias, una por estudiante y sin repetir.
+            Varias forman un pase grupal: solo hermanos del mismo padre con la misma
+            hora de salida.'
+          maxItems: 10
           minItems: 1
         modalidad:
           allOf:

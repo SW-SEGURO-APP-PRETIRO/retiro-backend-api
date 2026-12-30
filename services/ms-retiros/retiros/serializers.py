@@ -1,3 +1,4 @@
+from django.conf import settings
 from rest_framework import serializers
 
 from retiros.emision import Modalidad
@@ -15,12 +16,12 @@ class DetalleErrorSerializer(serializers.Serializer):
 
 
 class AbrirSesionSerializer(serializers.Serializer):
-    # Lista de un elemento: BE-3.3 admitirá hermanos sin cambiar la forma de la petición.
     autorizacion_ids = serializers.ListField(
         child=serializers.IntegerField(min_value=1, max_value=MAX_ID),
         min_length=1,
-        max_length=1,
-        help_text="La autorización propia. Por ahora solo una; los pases grupales llegan con BE-3.3.",
+        max_length=settings.MAX_HERMANOS_POR_PASE,
+        help_text="Las autorizaciones propias, una por estudiante y sin repetir. Varias forman un pase grupal: solo "
+        "hermanos del mismo padre con la misma hora de salida.",
     )
     modalidad = serializers.ChoiceField(
         choices=Modalidad.choices,
@@ -29,6 +30,11 @@ class AbrirSesionSerializer(serializers.Serializer):
             "ANTICIPADA: solo antes de la hora de salida, por los minutos que configuró el plantel."
         ),
     )
+
+    def validate_autorizacion_ids(self, ids):
+        if len(set(ids)) != len(ids):
+            raise serializers.ValidationError("No repita autorizaciones.")
+        return ids
 
 
 class EmitirEstaticoSerializer(serializers.Serializer):

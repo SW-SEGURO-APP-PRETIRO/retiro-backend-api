@@ -15,13 +15,15 @@ from django.conf import settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from retiros import antirrepeticion, avisos, consumo, copias, puertos
+from retiros import antirrepeticion, avisos, consumo, copias, puertos, vigencia
 from shared import jwt_auth
 from shared.jwt_plazos import VIDA_ACCESS_SEGUNDOS
 
 PLANTEL, OTRO_PLANTEL = 1, 2
 PADRE, OTRO_PADRE, FIJO, OTRO_FIJO = 10, 11, 77, 78
 ESTUDIANTE, CURSO = 5, 3
+# Hermano de ESTUDIANTE: otro curso, con la misma hora de salida.
+HERMANO, OTRO_CURSO = 6, 4
 GUARDIA, PUERTA, OTRA_PUERTA = 90, 7, 8
 # 1x1 PNG. El padre también lo trae en el doble, para comprobar que la puerta lo descarta.
 FOTO_PNG = (
@@ -29,6 +31,8 @@ FOTO_PNG = (
 )
 # Autorizaciones que conoce el ms-cuidadores simulado.
 DEL_PADRE, DEL_FIJO, DE_OTRO_FIJO, TEMPORAL = 100, 101, 102, 103
+DEL_PADRE_HERMANO, DEL_FIJO_HERMANO = 110, 111
+CUENTA = 500  # `sub` del JWT si no se indica otro
 ECUADOR = ZoneInfo("America/Guayaquil")
 SESIONES = "/api/v1/retiros/sesiones/"
 ESTATICOS = "/api/v1/retiros/pases/estaticos/"
@@ -126,7 +130,14 @@ class Red:
             "estado": "ACTIVO",
         }
         self.estudiantes_extra = {}
+        self.otro_curso = {**self.curso, "id": OTRO_CURSO}
+        self.hermano = {**self.estudiante, "id": HERMANO, "curso_id": OTRO_CURSO}
+        self.solicitantes = {}  # autorización -> perfil del padre que la pidió; si falta, PADRE
         self.autorizaciones = {
+            DEL_PADRE_HERMANO: self._autorizacion(
+                DEL_PADRE_HERMANO, 50, "FIJO", PADRE, es_titular=True, estudiante_id=HERMANO
+            ),
+            DEL_FIJO_HERMANO: self._autorizacion(DEL_FIJO_HERMANO, 51, "FIJO", FIJO, estudiante_id=HERMANO),
             DEL_PADRE: self._autorizacion(DEL_PADRE, 50, "FIJO", PADRE, es_titular=True),
             DEL_FIJO: self._autorizacion(DEL_FIJO, 51, "FIJO", FIJO),
             DE_OTRO_FIJO: self._autorizacion(DE_OTRO_FIJO, 52, "FIJO", OTRO_FIJO),
@@ -136,9 +147,12 @@ class Red:
         }
 
     @staticmethod
-    def _autorizacion(pk, cuidador_id, tipo, perfil_id, *, es_titular=False, fecha_inicio=None, fecha_fin=None):
+    def _autorizacion(
+        pk, cuidador_id, tipo, perfil_id, *, es_titular=False, fecha_inicio=None, fecha_fin=None,
+        estudiante_id=ESTUDIANTE,
+    ):
         return {
-            "autorizacion_id": pk, "institucion_id": PLANTEL, "estudiante_id": ESTUDIANTE,
+            "autorizacion_id": pk, "institucion_id": PLANTEL, "estudiante_id": estudiante_id,
             "cuidador_id": cuidador_id, "tipo": tipo, "es_titular": es_titular, "perfil_id": perfil_id,
             "estado": "APROBADA", "fecha_inicio": fecha_inicio, "fecha_fin": fecha_fin,
             "puede_retirar": True, "motivo": "VIGENTE",
@@ -184,14 +198,20 @@ class Red:
         if partes[0] == "identidades" and partes[1:] == ["mi-perfil"]:
             return (200, self.guardia) if quien["perfil_id"] == str(GUARDIA) else (404, {})
         if partes[0] == "cuidadores":
-            return (200, {"solicitada_por_perfil_id": PADRE}) if quien["perfil_id"] == str(PADRE) else (404, {})
+            # La ven el padre que la pidió y el fijo autorizado, como en ms-cuidadores.
+            fila, padre = self.autorizaciones[int(partes[2])], self.solicitantes.get(int(partes[2]), PADRE)
+            visible = quien["perfil_id"] in (str(padre), str(fila["perfil_id"]))
+            return (200, {"solicitada_por_perfil_id": padre}) if visible else (404, {})
         if partes[0] == "estudiantes":
             # Como hoy en ms-estudiantes: el fijo recibe 403.
-            return (200, self.estudiante) if quien["perfil_id"] == str(PADRE) else (403, {})
+            fila = self.hermano if partes[1] == str(HERMANO) else self.estudiante
+            return (200, fila) if quien["perfil_id"] == str(PADRE) else (403, {})
         if partes[0] == "instituciones" and len(partes) > 2 and partes[1] == "puertas":
             puerta = self.puertas.get(int(partes[2]))
             return (200, puerta) if puerta else (404, {})
-        return 200, self.plantel if partes[1] == "mi-institucion" else self.curso
+        if partes[1] == "mi-institucion":
+            return 200, self.plantel
+        return 200, self.otro_curso if partes[2] == str(OTRO_CURSO) else self.curso
 
     def _ficha_quien(self, fila):
         # El titular también «envía» foto: la puerta tiene que dejarla en null.
@@ -228,6 +248,7 @@ def redis_falso(monkeypatch):
     monkeypatch.setattr(jwt_auth, "_redis", falso)
     monkeypatch.setattr(copias, "_redis", falso)
     monkeypatch.setattr(antirrepeticion, "_redis", falso)
+    monkeypatch.setattr(vigencia, "_redis", falso)
     return falso
 
 
@@ -251,7 +272,7 @@ def fijo_visible(monkeypatch):
     """Puerto simulado: ms-estudiantes como si ya atendiera al cuidador fijo."""
 
     def obtener(self, *, institucion_id, estudiante_id):
-        assert (institucion_id, estudiante_id) == (PLANTEL, ESTUDIANTE)
+        assert institucion_id == PLANTEL and estudiante_id in (ESTUDIANTE, HERMANO)
         return puertos.Estudiante(curso_id=CURSO, hora_salida_especial=None, activo=True)
 
     monkeypatch.setattr(puertos.Estudiantes, "obtener", obtener)
@@ -271,7 +292,7 @@ def reloj(monkeypatch):
 def cliente(rol="PADRE", perfil_id=PADRE, institucion_id=PLANTEL, **claims) -> APIClient:
     ahora = int(time.time())
     contenido = {
-        "sub": "500", "perfil_id": str(perfil_id), "rol": rol, "institucion_id": institucion_id,
+        "sub": str(CUENTA), "perfil_id": str(perfil_id), "rol": rol, "institucion_id": institucion_id,
         "token_type": "access", "jti": str(uuid.uuid4()), "iat": ahora, "exp": ahora + VIDA_ACCESS_SEGUNDOS,
         "step_up": False, **claims,
     }
@@ -281,8 +302,8 @@ def cliente(rol="PADRE", perfil_id=PADRE, institucion_id=PLANTEL, **claims) -> A
     return api
 
 
-def abrir(quien=None, autorizacion_id=DEL_PADRE, modalidad="NORMAL", **extra):
-    cuerpo = {"autorizacion_ids": [autorizacion_id], "modalidad": modalidad, **extra}
+def abrir(quien=None, *autorizacion_ids, modalidad="NORMAL", **extra):
+    cuerpo = {"autorizacion_ids": autorizacion_ids or [DEL_PADRE], "modalidad": modalidad, **extra}
     return (quien or cliente()).post(SESIONES, cuerpo, format="json")
 
 

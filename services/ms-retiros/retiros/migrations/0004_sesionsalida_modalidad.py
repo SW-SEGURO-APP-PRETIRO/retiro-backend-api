@@ -4,7 +4,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("retiros", "0001_initial"),
+        ("retiros", "0003_anular_pases_sin_emisor"),
     ]
 
     operations = [
