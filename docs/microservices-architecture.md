@@ -296,9 +296,9 @@ Con este esquema, el motor unificado de SQL Server consume únicamente **$\sim 2
     |                  |                  |-- PyBreaker: Puerta Activa -------------------------------->|               |               |               |
     |                  |                  |<-- 200 OK (Puerta Habilitada) ------------------------------|               |               |               |
     |                  |                  |-- [Verifica Anti-Replay Redis 30s]                                          |               |               |
-    |                  |                  |-- [Sube Evidencia Cifrada MinIO]                                            |               |               |
-    |                  |                  |-- [Persiste Retiro ACID en db_retiros]                                      |               |               |
-    |                  |                  |-- [Publica Evento: retiro.confirmado] ------------------------------------->|               |               |
+    |                  |                  |-- POST /retiros/ sube evidencia cifrada a MinIO                             |               |               |
+    |                  |                  |-- [Persiste Retiro en db_retiros]                                           |               |               |
+    |                  |                  |-- retiro.confirmado queda para BE-3.6; esta confirmación no lo publica      |               |               |
     |                  |                  |                                                                             |-- Audit Event>|               |
     |<-- 201 Created --|<-- Retorna 201 --|                                                                             |               |-- [HashChain] |
     |                  |                  |                                                                             |-- Push/WSS ------------------>|
@@ -306,8 +306,8 @@ Con este esquema, el motor unificado de SQL Server consume únicamente **$\sim 2
 
 1. **Petición Perimetral:** El guardia escanea el QR desde la app móvil. La petición `POST /api/v1/retiros/validar/` viaja cifrada con TLS al API Gateway (Caddy), el cual valida cabeceras, aplica rate limiting y redirige el tráfico a `ms-retiros`.
 2. **Validación y Circuit Breaker:** `ms-retiros` valida el JWT localmente. Para contrastar la vigencia operativa, consulta a `ms-cuidadores` (autorización y lista `PersonaBloqueada`), `ms-estudiantes` (estado del estudiante) y `ms-instituciones` (estado de puerta asignada). Estas llamadas pueden usar `pybreaker`; si falla una validación necesaria para la seguridad, el retiro se deniega de forma segura (fail closed), nunca se aprueba por degradación.
-3. **Consumo y persistencia:** Un escaneo válido consume el QR inmediatamente. El guardia confirma qué estudiantes fueron efectivamente entregados; `ms-retiros` registra una fila `Retiro` por cada uno y permite completar el pase parcialmente. No se puede reutilizar el QR consumido. La unicidad incluye pase/estudiante y estudiante/día local. La evidencia se cifra con Fernet antes de subirla a MinIO/S3.
-4. **Publicación de eventos asíncronos:** Tras persistir los retiros, `ms-retiros` publica `retiro.confirmado` en RabbitMQ. La publicación debe ser recuperable e idempotente para no perder auditoría/notificaciones si el proceso cae entre la escritura y el envío.
+3. **Consumo y persistencia:** `POST /api/v1/retiros/validar/` consume el QR y no escribe `Retiro`. El guardia confirma después, con `POST /api/v1/retiros/`, qué estudiantes fueron entregados. Hay una fila por estudiante y una foto cifrada con Fernet por cada uno, en MinIO. Quien no va en esa confirmación puede salir el mismo día con otro pase. No se puede reutilizar el QR consumido. La unicidad incluye pase/estudiante y estudiante/día local.
+4. **Publicación de eventos asíncronos:** `retiro.confirmado` no sale de esta confirmación. Lo publica BE-3.6, de forma recuperable e idempotente, para no perder auditoría ni notificaciones si el proceso cae entre la escritura y el envío.
 5. **Procesamiento Desacoplado:**
    * `ms-auditoria` consume el mensaje desde su cola, computa el hash SHA-256 encadenado y lo registra de forma inmutable en `db_auditoria`.
    * `ms-notificaciones` consume el mensaje para despachar una alerta push inmediata mediante Firebase Cloud Messaging al dispositivo del padre de familia, mientras que `ms-chat` gestiona en paralelo los eventos de mensajería y salas WSS en tiempo real de la institución.

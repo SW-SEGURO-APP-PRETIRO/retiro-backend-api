@@ -1007,17 +1007,26 @@ def test_compose_registra_ms_retiros_con_su_propia_llave_hmac():
     assert ret["environment"]["DB_NAME"] == "db_retiros"
     assert ret["environment"]["DB_USER"] == "usr_retiros"
     assert ret["environment"]["HMAC_PASES_KEY_PATH"] == "/run/secrets/hmac_pases_key"
-    assert [s["source"] for s in ret["secrets"]] == ["jwt_public_key", "hmac_pases_key"]
-    for nombre in ("ms-cuidadores", "ms-estudiantes", "ms-instituciones"):
+    assert ret["environment"]["FERNET_KEY_PATH"] == "/run/secrets/fernet_key"
+    assert ret["environment"]["MINIO_BUCKET_EVIDENCIAS"] == "evidencias-retiro"
+    assert [s["source"] for s in ret["secrets"]] == ["jwt_public_key", "hmac_pases_key", "fernet_key"]
+    for nombre in ("ms-cuidadores", "ms-estudiantes", "ms-instituciones", "ms-identidades"):
         assert ret["environment"][f"{nombre.upper().replace('-', '_')}_URL"] == f"http://{nombre}:8000"
     assert ret["environment"]["INTERNAL_SERVICE_TOKEN"] == services["ms-cuidadores"]["environment"]["INTERNAL_SERVICE_TOKEN"]
+    assert {nombre: dep["condition"] for nombre, dep in ret["depends_on"].items()} == {
+        "sql-init": "service_completed_successfully",
+        "redis": "service_healthy",
+        "rabbitmq": "service_healthy",
+        "minio-init": "service_completed_successfully",
+    }
 
     # Quien firma pases no firma autorizaciones, y al revés (decisión d).
     def con(secreto):
         return [n for n, svc in services.items() if any(s["source"] == secreto for s in svc.get("secrets", []))]
 
-    # El worker también: al anular un pase lo vuelve a firmar (#33).
-    assert con("hmac_pases_key") == ["ms-retiros", "ms-retiros-worker"]
+    # El worker también: al anular un pase lo vuelve a firmar (#33). La purga lo monta solo para arrancar.
+    # `docker compose config` emite los servicios en orden alfabético.
+    assert con("hmac_pases_key") == ["ms-retiros", "ms-retiros-retencion", "ms-retiros-worker"]
     # El worker de retención es parte de ms-cuidadores: comprueba y actualiza la firma de lo que vence.
     assert con("hmac_autorizaciones_key") == ["ms-cuidadores", "ms-cuidadores-retencion"]
 
@@ -1034,8 +1043,10 @@ def test_compose_registra_el_worker_de_revocaciones_de_ms_retiros():
     # Anula en la misma base, deja la marca en el mismo Redis y firma con la misma llave.
     for variable in ("REDIS_URL", "RABBITMQ_URL", "DB_NAME", "DB_USER", "DB_PASSWORD", "HMAC_PASES_KEY_PATH"):
         assert worker["environment"][variable] == ret["environment"][variable]
-    # No llama a otros servicios.
+    # No llama a otros servicios ni descifra la evidencia.
     assert "INTERNAL_SERVICE_TOKEN" not in worker["environment"]
+    assert worker["environment"]["FERNET_KEY_PATH"] == "/run/secrets/jwt_public_key"
+    assert "fernet_key" not in [s["source"] for s in worker["secrets"]]
 
 
 def test_compose_registra_el_worker_de_ms_auth_sin_sus_secretos():
@@ -1122,6 +1133,32 @@ def test_compose_programa_la_retencion_de_fotos_de_ms_cuidadores():
     assert set(cron["networks"]) == {"backend_internal"} and not cron.get("ports")
     assert {nombre: dep["condition"] for nombre, dep in cron["depends_on"].items()} == {
         "ms-cuidadores": "service_healthy",
+        "minio-init": "service_completed_successfully",
+    }
+
+
+def test_compose_programa_la_purga_de_evidencia_de_ms_retiros():
+    services = _resolve_compose_config()["services"]
+    cron, api = services["ms-retiros-retencion"], services["ms-retiros"]
+
+    orden = " ".join(cron["command"])
+    assert "python manage.py purgar_evidencias ||" in orden and "while true" in orden
+    assert "sleep $${RETENCION_EVIDENCIA_INTERVALO_SEGUNDOS}" in orden
+    assert cron["environment"]["RETENCION_EVIDENCIA_INTERVALO_SEGUNDOS"] == "3600"
+    assert cron["environment"]["MS_INSTITUCIONES_URL"] == "http://ms-instituciones:8000"
+    assert cron["environment"]["MINIO_BUCKET_EVIDENCIAS"] == api["environment"]["MINIO_BUCKET_EVIDENCIAS"]
+    assert cron["environment"]["DB_NAME"] == api["environment"]["DB_NAME"]
+    assert cron["environment"]["HMAC_PASES_KEY_PATH"] == api["environment"]["HMAC_PASES_KEY_PATH"]
+    # Lee el plazo con el token interno y borra objetos. No recibe la llave Fernet: no descifra.
+    assert [s["source"] for s in cron["secrets"]] == ["jwt_public_key", "hmac_pases_key"]
+    assert cron["environment"]["FERNET_KEY_PATH"] == "/run/secrets/jwt_public_key"
+    assert cron["environment"]["INTERNAL_SERVICE_TOKEN"] == api["environment"]["INTERNAL_SERVICE_TOKEN"]
+    assert cron["build"] == api["build"]
+    assert cron["restart"] == "unless-stopped"
+    assert cron.get("init") is True
+    assert set(cron["networks"]) == {"backend_internal"} and not cron.get("ports")
+    assert {nombre: dep["condition"] for nombre, dep in cron["depends_on"].items()} == {
+        "ms-retiros": "service_healthy",
         "minio-init": "service_completed_successfully",
     }
 

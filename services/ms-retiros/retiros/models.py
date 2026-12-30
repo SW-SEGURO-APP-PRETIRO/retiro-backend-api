@@ -129,7 +129,7 @@ class PaseEstudiante(models.Model):
 
 
 class Retiro(models.Model):
-    """Entrega de un estudiante. La registra BE-3.5; aquí solo existe la tabla."""
+    """Entrega de un estudiante. La escribe la confirmación del guardia (BE-3.5)."""
 
     institucion_id = models.PositiveBigIntegerField()
     pase = models.ForeignKey(PaseQR, on_delete=models.PROTECT, related_name="retiros")

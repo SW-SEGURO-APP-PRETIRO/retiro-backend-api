@@ -1,7 +1,10 @@
+import json
+
 from django.conf import settings
 from rest_framework import serializers
 
 from retiros.emision import Modalidad
+from shared.fotos_documento import MAX_FOTO_BYTES
 
 MAX_ID = 2**63 - 1
 
@@ -104,3 +107,71 @@ class CodigoEstaticoSerializer(serializers.Serializer):
         allow_null=True, help_text="Hora de salida de hoy más la holgura. Null si hoy no está en el rango."
     )
     expira_en = serializers.DateTimeField(source="pase.expira_en", help_text="Fin del último día del rango.")
+
+
+class ListaIds(serializers.ListField):
+    """Acepta el mismo campo repetido o un JSON `[1, 2]`. El multipart no entrega una lista solo."""
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("child", serializers.IntegerField(min_value=1, max_value=MAX_ID))
+        kwargs.setdefault("min_length", 1)
+        kwargs.setdefault("max_length", settings.MAX_HERMANOS_POR_PASE)
+        super().__init__(**kwargs)
+
+    def get_value(self, dictionary):
+        if hasattr(dictionary, "getlist"):
+            valores = dictionary.getlist(self.field_name)
+            if not valores:
+                return serializers.empty
+            if len(valores) == 1 and isinstance(valores[0], str) and valores[0].lstrip().startswith("["):
+                try:
+                    return json.loads(valores[0])
+                except ValueError:
+                    return valores
+            return valores
+        return super().get_value(dictionary)
+
+
+class RegistrarSerializer(serializers.Serializer):
+    token = serializers.RegexField(
+        r"\A[A-Za-z0-9_-]{43}\Z",
+        help_text="Contenido del QR ya consumido hoy. No se guarda en claro.",
+    )
+    puerta_id = serializers.IntegerField(min_value=1, max_value=MAX_ID)
+    estudiante_ids = ListaIds(
+        help_text="Estudiantes efectivamente entregados. Quien no va en la lista puede salir hoy con otro pase."
+    )
+    foto = serializers.FileField(help_text="Una foto PNG o JPEG, de hasta 5 MB, para toda la confirmación.")
+
+    def validate_estudiante_ids(self, ids):
+        if len(set(ids)) != len(ids):
+            raise serializers.ValidationError("No repita estudiantes.")
+        return ids
+
+    def validate_foto(self, archivo):
+        if archivo.size > MAX_FOTO_BYTES:
+            raise serializers.ValidationError(
+                f"El archivo supera el tamaño máximo permitido de {MAX_FOTO_BYTES} bytes."
+            )
+        return archivo
+
+
+class RetiroSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    estudiante_id = serializers.IntegerField()
+    fecha_hora = serializers.DateTimeField()
+    tiene_evidencia = serializers.SerializerMethodField()
+
+    def get_tiene_evidencia(self, obj) -> bool:
+        return bool(obj.foto_entrega_key)
+
+
+class RegistroSerializer(serializers.Serializer):
+    retiros = RetiroSerializer(many=True)
+
+
+class PaginaRetirosSerializer(serializers.Serializer):
+    count = serializers.IntegerField()
+    next = serializers.CharField(allow_null=True)
+    previous = serializers.CharField(allow_null=True)
+    results = RetiroSerializer(many=True)
