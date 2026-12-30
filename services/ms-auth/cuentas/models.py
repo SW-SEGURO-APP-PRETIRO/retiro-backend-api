@@ -79,3 +79,28 @@ class TokenRecuperacion(models.Model):
 
     def __str__(self):
         return f"Token de recuperación {self.pk}"
+
+
+class AvisoPendiente(models.Model):
+    """`cuenta.bloqueada` que todavía no llega a RabbitMQ (#21).
+
+    Se guarda en la misma transacción que el bloqueo. Si RabbitMQ está caído, el bloqueo no falla
+    y el aviso espera aquí hasta que `enviar_avisos` lo publique. Al publicarse se borra.
+    `cuerpo` es el evento en JSON, solo con ids: sin correo, clave ni cédula.
+    """
+
+    class Cola(models.TextChoices):
+        RETIROS = "retiros.revocaciones", "ms-retiros"
+
+    cola = models.CharField(max_length=30, choices=Cola.choices)
+    cuerpo = models.TextField()
+    intentos = models.PositiveIntegerField(default=0)
+    creado_en = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(cola="retiros.revocaciones"), name="ck_aviso_bloqueo_cola"),
+        ]
+
+    def __str__(self):
+        return f"Aviso {self.pk}"

@@ -36,9 +36,9 @@ La nueva arquitectura se rige bajo principios formales de diseño de software y 
 | **Observabilidad y Salud** | Prometheus + Grafana + Endpoints `/health` | Elastic Stack (ELK) / Datadog | Recolección de métricas de telemetría operativa, paneles visuales de rendimiento y bitácoras estructuradas. | Integración con *django-prometheus* (monitoreo de latencia y tasas de error HTTP), tableros Grafana, logs estructurados JSON sanitizados sin credenciales (`FAU_GEN.1`). |
 | **Contenerización y CI/CD** | Docker Compose + GitHub Actions | Podman + GitLab CI | Empaquetamiento desacoplado en contenedores y automatización de pruebas y compilación continua. | Un Dockerfile optimizado por microservicio, pipeline automatizado de validación con *pytest*, linters de seguridad (*bandit*) y compilación de imágenes para despliegue Cloud. |
 
-## 3. Arquitectura de los 9 Microservicios y Distribución de las 25 Tablas
+## 3. Arquitectura de los 9 Microservicios y Distribución de las 26 Tablas
 
-El modelo relacional global está compuesto por **25 tablas**, distribuidas en nueve microservicios por responsabilidad de dominio. El número de tablas por servicio no es un criterio de diseño ni una cuota. Las transacciones ACID solo abarcan datos propiedad de un mismo servicio. `EvidenciaHuerfana` es una cola operativa de `ms-retiros` y no entra en esas 25.
+El modelo relacional global está compuesto por **26 tablas**, distribuidas en nueve microservicios por responsabilidad de dominio. El número de tablas por servicio no es un criterio de diseño ni una cuota. Las transacciones ACID solo abarcan datos propiedad de un mismo servicio. `EvidenciaHuerfana` es una cola operativa de `ms-retiros` y no entra en esas 26.
 
 ```text
 +---------------------------------------------------------------------------------------------------------------------------------------------------+
@@ -49,7 +49,7 @@ El modelo relacional global está compuesto por **25 tablas**, distribuidas en n
 +--------------+  +-----------------+  +--------------+  +--------------+  +---------------+  +--------------+  +-----------------+  +--------+  +---------+
 |   ms-auth    |  |ms-instituciones |  |ms-identidades|  |ms-estudiantes|  | ms-cuidadores |  |  ms-retiros  |  |ms-notificaciones|  |ms-chat |  |ms-audit.|
 |   db_auth    |  |db_instituciones |  |db_identidades|  |db_estudiantes|  | db_cuidadores |  |  db_retiros  |  |db_notificaciones|  |db_chat |  |db_audit |
-|   2 Tablas   |  |    3 Tablas     |  |   3 Tablas   |  |   2 Tablas   |  |   4 Tablas    |  |   4 Tablas   |  |    2 Tablas     |  |4 Tablas|  | 1 Tabla |
+|   3 Tablas   |  |    3 Tablas     |  |   3 Tablas   |  |   2 Tablas   |  |   4 Tablas    |  |   4 Tablas   |  |    2 Tablas     |  |4 Tablas|  | 1 Tabla |
 +--------------+  +-----------------+  +--------------+  +--------------+  +---------------+  +--------------+  +-----------------+  +--------+  +---------+
        |                                                                                             |                   ^               ^          ^
        |                                                                                             +--[ RabbitMQ ]-----+---------------+----------+
@@ -59,9 +59,10 @@ El modelo relacional global está compuesto por **25 tablas**, distribuidas en n
 ### 3.1. MS 1: `ms-auth` (Servicio de Identidad y Autenticación)
 
 * **Base de Datos Asignada:** `db_auth` (Usuario de BD: `usr_auth`)
-* **Tablas (2):**
+* **Tablas (3):**
   1. `Usuario`: Identificador primario `bigint` (consistente con el ER), email, contraseña hash, secret TOTP (2FA), último paso TOTP aceptado (cada código sirve una vez), estado de bloqueo, intentos fallidos acumulados y vencimiento de contraseña temporal.
   2. `TokenRecuperacion`: Token criptográfico unívoco, `usuario_id`, vigencia temporal, estado de utilización.
+  3. `AvisoPendiente`: `cuenta.bloqueada` guardado hasta que RabbitMQ lo recibe. El cuerpo es JSON y solo lleva ids.
 * **Responsabilidades de Seguridad y Reglas de Negocio:**
   * **RS-01:** Derivación de contraseñas con Argon2id (`FCS_COP.1`): al menos 19 MiB, 2 iteraciones y paralelismo 1 (`m=19456`, `t=2`, `p=1`). No hay caducidad periódica de la clave elegida.
   * **RS-02:** Detección de anomalías de ingreso y bloqueo temporal de 15 minutos (o definitivo por administración) tras **3 intentos fallidos consecutivos** de autenticación (`FIA_AFL.1`).
@@ -83,9 +84,10 @@ El modelo relacional global está compuesto por **25 tablas**, distribuidas en n
 ### 3.3. MS 3: `ms-identidades` (Servicio de Perfiles Civiles y Membresías Institucionales)
 
 * **Base de Datos Asignada:** `db_identidades` (Usuario de BD: `usr_identidades`)
-* **Tablas (2):**
+* **Tablas (3):**
   1. `PerfilPersona`: Datos civiles de personas con cuenta (cédula/identificación, nombres, apellidos y teléfono), asociados a `Usuario`. No se crea perfil para cuidadores temporales.
   2. `MembresiaInstitucion`: Asignación formal por institución para Administrador Escolar, Guardia, Padre y Cuidador Fijo; incluye la puerta asignada al Guardia. El Administrador del Sistema es global y no tiene membresía escolar.
+  3. `AvisoPendiente`: `membresia.desactivada` guardado hasta que RabbitMQ lo recibe, una copia para `auth.revocaciones` y otra para `retiros.revocaciones`. El cuerpo es JSON y solo lleva ids. Es otra tabla, en otra base, que la de `ms-auth`.
 * **Responsabilidades de Seguridad y Reglas de Negocio:**
   * Gestión de Control de Acceso Basado en Roles (RBAC - `FMT_SMR.1`) y aislamiento multi-tenant por membresía institucional.
   * Principio de separación de cuentas: el registro de credenciales de autenticación (`db_auth`) permanece desacoplado de las identidades civiles y laborales (`db_identidades`).

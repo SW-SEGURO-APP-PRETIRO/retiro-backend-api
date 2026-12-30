@@ -177,7 +177,7 @@ Controles de red obligatorios:
    - Reemplazar los archivos apuntados por `JWT_PRIVATE_KEY_FILE` y `JWT_PUBLIC_KEY_FILE`.
    - Recrear `ms-auth` y todos los servicios consumidores:
      ```bash
-     docker compose up -d --force-recreate ms-auth ms-auth-worker ms-instituciones ms-identidades ms-identidades-worker ms-estudiantes ms-cuidadores ms-retiros ms-retiros-worker ms-auditoria ms-auditoria-worker ms-notificaciones ms-notificaciones-worker ms-alertas-worker
+     docker compose up -d --force-recreate ms-auth ms-auth-worker ms-auth-avisos ms-instituciones ms-identidades ms-identidades-worker ms-estudiantes ms-cuidadores ms-retiros ms-retiros-worker ms-auditoria ms-auditoria-worker ms-notificaciones ms-notificaciones-worker ms-alertas-worker
      ```
    - **Impacto esperado:** todos los `access` y `refresh` firmados con la clave anterior quedan rechazados de inmediato; los usuarios deberán volver a autenticarse. En caso de compromiso de `jwt_private.pem`, ejecutar esta rotación inmediatamente.
 
