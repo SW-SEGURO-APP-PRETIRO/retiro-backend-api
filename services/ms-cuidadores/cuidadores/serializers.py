@@ -215,6 +215,9 @@ class VerificacionSerializer(serializers.Serializer):
     fecha_fin = serializers.DateField(allow_null=True)
     puede_retirar = serializers.BooleanField(help_text="Solo es verdadero si motivo es VIGENTE.")
     motivo = serializers.ChoiceField(choices=["VIGENTE", "NO_VIGENTE", "FIRMA_INVALIDA", "PERSONA_BLOQUEADA"])
+    solicitada_por_perfil_id = serializers.IntegerField(
+        help_text="Perfil del padre que pidió la autorización."
+    )
 
 
 class ConsultaVerificacionSerializer(serializers.Serializer):

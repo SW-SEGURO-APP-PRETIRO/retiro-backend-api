@@ -140,9 +140,9 @@ Controles de red obligatorios:
 |---|---|---|---|
 | `jwt_private_key` | Archivo montado `/run/secrets/jwt_private_key` | Solo `ms-auth` | Git, imagen Docker, BD, logs |
 | `jwt_public_key` | Archivo montado `/run/secrets/jwt_public_key` | Todos los microservicios y workers | — (clave pública; igual fuera de Git por higiene) |
-| `fernet_key` | Archivo montado `/run/secrets/fernet_key` | `ms-auth` (TOTP), `ms-identidades` (foto de padre), `ms-estudiantes`, `ms-cuidadores` y `ms-retiros` (evidencia de entrega). `ms-retiros-worker` y `ms-retiros-retencion` no la montan | Git, imagen Docker, BD, logs |
+| `fernet_key` | Archivo montado `/run/secrets/fernet_key` | `ms-auth` (TOTP), `ms-identidades` (foto de padre), `ms-estudiantes`, `ms-cuidadores` y `ms-retiros` (evidencia de entrega). `ms-retiros-worker`, `ms-retiros-retencion` y `ms-retiros-avisos` no la montan | Git, imagen Docker, BD, logs |
 | `hmac_autorizaciones_key` | Archivo montado `/run/secrets/hmac_autorizaciones_key` | Solo `ms-cuidadores` y su worker `ms-cuidadores-retencion` | Git, imagen Docker, BD, logs |
-| `hmac_pases_key` | Archivo montado `/run/secrets/hmac_pases_key` | `ms-retiros` y `ms-retiros-worker` firman los pases QR. `ms-retiros-retencion` la monta solo para arrancar; no firma | Git, imagen Docker, BD, logs |
+| `hmac_pases_key` | Archivo montado `/run/secrets/hmac_pases_key` | `ms-retiros` y `ms-retiros-worker` firman los pases QR. `ms-retiros-retencion` la monta solo para arrancar; no firma. `ms-retiros-avisos` no la monta | Git, imagen Docker, BD, logs |
 | `sqlserver_tls_key` / `sqlserver_tls_cert` | Secretos Compose `/run/secrets/sqlserver_tls_*` | Solo `sqlserver` (copiados a `/tmp/sqlserver-tls/` en arranque) | Git, imagen Docker, volumen `sqlserver_data`, logs |
 | `sqlserver_ca.pem` / `sqlserver_ca.key` | `sqlserver_ca.pem` montado `:ro` en `/usr/local/share/ca-certificates/retiro-sqlserver-ca.crt`; `sqlserver_ca.key` fuera de Compose | Todos los microservicios, workers y `ms-auditoria-migrate` (solo `.pem`) | Nunca montar `sqlserver_ca.key` en contenedores ni versionar en Git |
 | `INTERNAL_SERVICE_TOKEN` | Variable `.env` (≥ 32 chars) | `ms-auth`, `ms-instituciones`, `ms-identidades`, `ms-cuidadores`, `ms-retiros` y `ms-retiros-retencion` (lee el plazo) | Git, gateway, frontend/móvil |
@@ -177,7 +177,7 @@ Controles de red obligatorios:
    - Reemplazar los archivos apuntados por `JWT_PRIVATE_KEY_FILE` y `JWT_PUBLIC_KEY_FILE`.
    - Recrear `ms-auth` y todos los servicios consumidores:
      ```bash
-     docker compose up -d --force-recreate ms-auth ms-auth-worker ms-auth-avisos ms-instituciones ms-identidades ms-identidades-worker ms-estudiantes ms-cuidadores ms-cuidadores-worker ms-cuidadores-retencion ms-retiros ms-retiros-worker ms-auditoria ms-auditoria-worker ms-notificaciones ms-notificaciones-worker ms-alertas-worker
+     docker compose up -d --force-recreate ms-auth ms-auth-worker ms-auth-avisos ms-instituciones ms-identidades ms-identidades-worker ms-estudiantes ms-cuidadores ms-cuidadores-worker ms-cuidadores-retencion ms-retiros ms-retiros-worker ms-retiros-avisos ms-auditoria ms-auditoria-worker ms-notificaciones ms-notificaciones-worker ms-alertas-worker
      ```
    - **Impacto esperado:** todos los `access` y `refresh` firmados con la clave anterior quedan rechazados de inmediato; los usuarios deberán volver a autenticarse. En caso de compromiso de `jwt_private.pem`, ejecutar esta rotación inmediatamente.
 
@@ -235,7 +235,7 @@ Controles de red obligatorios:
 | `src/apps/autenticacion/` | `services/ms-auth/` | Servicio + worker + Compose + pruebas `BE-1.7` (`#103`) en `main` | Cerrar `#18` (`BE-1.7`) y prueba integrada completa con `ms-identidades` | **No** (espera cierre de `#18`) |
 | `src/apps/cuentas/` | `services/ms-identidades/` + `services/ms-estudiantes/` | Ambos servicios + `ms-identidades-worker` en `main` (`#90`, `#91`, `#94`, `#95`); PRs `#101` (`#20`) y `#106` (`#21`) en curso | Cerrar `#18`, `#20`, `#21` y pruebas integradas del dominio | **No** (espera `#20`, `#21` y cierre de `#18`) |
 | `src/apps/cuidadores/` | `services/ms-cuidadores/` | Servicio + OpenAPI + Compose en `main` (`#92`); PR `#102` (`#27`) en curso | Cerrar `#27`, `#28`, `#29` y pruebas integradas con `ms-estudiantes`/`ms-auth` | **No** (espera `#27`–`#29`) |
-| `src/apps/retiros/` | `services/ms-retiros/` | Emisión de pases QR (`#31`, `#104`) en `main` | Completar `#32`–`#36` y cerrar `#37` (`BE-3.7`) | **No** (bloqueado por `#32`–`#37`) |
+| `src/apps/retiros/` | `services/ms-retiros/` | Emisión, consumo, revocación, puerta, evidencia y avisos `retiro.confirmado` / `pase.emitido` (`#31`–`#36`) | Cerrar `#37` (`BE-3.7`) | **No** (bloqueado por `#37`) |
 | `src/apps/chat/` | `services/ms-notificaciones/` + `services/ms-chat/` | `ms-notificaciones` existe; `ms-chat` aún no existe (`#42`–`#43`) | Implementar `ms-chat` (`#42`), extraer chat (`#43`) y cerrar `#44` (`BE-4.7`) | **No** (bloqueado por `BE-4.5`–`BE-4.7`) |
 | `src/apps/auditoria/` | `services/ms-auditoria/` | Servicio + worker + `ms-auditoria-migrate` (`#100`) en `main` | Cerrar observaciones finales de `#38`, `#39` y `#44` | **No** (espera cierre de `#38`, `#39`, `#44`) |
 | `src/apps/panel_escolar/` | Repositorio `retiro-admin-web` (Vue 3) | Migración web en curso (`WEB-3.*`) | Superar pruebas de integración web (`WEB-4.1`, `WEB-4.2`) | **No** (referencia funcional para web) |

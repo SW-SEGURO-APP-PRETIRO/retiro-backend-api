@@ -830,10 +830,11 @@ paths:
   /api/v1/cuidadores/internos/autorizaciones/{id}/verificacion/:
     get:
       operationId: verificar_autorizacion
-      description: Para ms-retiros, antes de emitir o validar un pase, con `X-Internal-Service-Token`.
+      description: Para ms-retiros, antes de emitir, validar o confirmar, con `X-Internal-Service-Token`.
         `puede_retirar` solo es verdadero si está aprobada, sin vencer, con la firma
         correcta y la persona no está bloqueada para ese estudiante. Ante cualquier
-        error, ms-retiros debe denegar.
+        error, ms-retiros debe denegar. `solicitada_por_perfil_id` es el perfil del
+        padre que la pidió.
       summary: Comprobar si una autorización permite retirar hoy
       parameters:
       - in: path
@@ -1627,6 +1628,9 @@ components:
           description: Solo es verdadero si motivo es VIGENTE.
         motivo:
           $ref: '#/components/schemas/MotivoEnum'
+        solicitada_por_perfil_id:
+          type: integer
+          description: Perfil del padre que pidió la autorización.
       required:
       - autorizacion_id
       - cuidador_id
@@ -1639,6 +1643,7 @@ components:
       - motivo
       - perfil_id
       - puede_retirar
+      - solicitada_por_perfil_id
       - tipo
   securitySchemes:
     BearerJWT:

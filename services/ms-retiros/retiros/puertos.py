@@ -5,6 +5,8 @@
 - `ms-instituciones`: zona, holgura, horario del QR, hora de salida del curso y la puerta (JWT).
 - `ms-identidades`: jornada y puerta asignada del guardia (JWT). El teléfono de esa respuesta se descarta.
   Si el pase es del padre, la foto de su documento se pide por la ruta interna y no se guarda.
+  Al confirmar la entrega, esa misma ruta del padre se usa solo para saber su `usuario_id`.
+  La cédula y los nombres de esa respuesta se descartan.
 
 El cortacircuito solo cuenta fallos de red y HTTP 500 o más. Un 403, un 404 o un JSON mal formado
 no lo abren: son respuestas, no una caída.
@@ -49,6 +51,7 @@ class Verificacion:
     fecha_fin: date | None
     puede_retirar: bool
     motivo: str
+    solicitada_por_perfil_id: int
 
 
 @dataclass(frozen=True)
@@ -207,6 +210,7 @@ class Cuidadores(_Cliente):
                 fecha_fin=date.fromisoformat(datos["fecha_fin"]) if tipo == "TEMPORAL" else None,
                 puede_retirar=datos["puede_retirar"] is True,
                 motivo=str(datos["motivo"]),
+                solicitada_por_perfil_id=_id(datos["solicitada_por_perfil_id"]),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise self._inesperada() from exc
@@ -452,6 +456,32 @@ class Identidades(_Cliente):
                 dias=frozenset(dias),
                 activa=membresia.get("estado") == "ACTIVA",
             )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise self._inesperada() from exc
+
+
+    def usuario_de_padre(self, *, perfil_id: int, institucion_id: int) -> int | None:
+        """Cuenta del padre activo en ese plantel.
+
+        None si el perfil no existe o no es un padre activo: la ruta responde 404 sin decir por qué.
+        La respuesta también trae cédula y nombres; no se copian.
+        """
+        if not settings.INTERNAL_SERVICE_TOKEN:
+            raise ServicioNoDisponible("INTERNAL_SERVICE_TOKEN no está configurado.")
+        try:
+            datos = self._get(
+                f"/api/v1/identidades/internos/padres/{perfil_id}/",
+                {"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN},
+                {"institucion_id": str(institucion_id)},
+            )
+        except SinAcceso as exc:
+            raise ServicioNoDisponible(str(exc)) from exc
+        if datos is None:
+            return None
+        try:
+            if _id(datos["perfil_id"]) != perfil_id:
+                raise ValueError
+            return _id(datos["usuario_id"])
         except (KeyError, TypeError, ValueError) as exc:
             raise self._inesperada() from exc
 

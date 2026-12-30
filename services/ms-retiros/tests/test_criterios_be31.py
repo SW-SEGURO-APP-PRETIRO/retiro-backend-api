@@ -47,6 +47,7 @@ def test_existen_las_tablas_del_er():
         "retiros_paseestudiante",
         "retiros_retiro",
         "retiros_evidenciahuerfana",
+        "retiros_avisopendiente",
     }
 
 

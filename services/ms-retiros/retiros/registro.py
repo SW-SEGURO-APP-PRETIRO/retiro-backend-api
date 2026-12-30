@@ -2,7 +2,8 @@
 
 Una foto para toda la confirmación. Cada estudiante entregado queda con su propio objeto cifrado:
 borrar uno no borra el de otro. Quien no va en la lista no tiene fila y puede salir ese día con otro pase.
-No publica `retiro.confirmado`: eso es BE-3.6.
+`retiro.confirmado` se encola en la misma transacción, una vez por confirmación, y el
+destinatario es el padre que pidió la autorización (BE-3.6).
 """
 import logging
 from dataclasses import dataclass
@@ -13,7 +14,7 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from retiros import consumo, vigencia
+from retiros import consumo, publicacion, vigencia
 from retiros.consumo import PaseInvalido
 from retiros.almacen import Almacen, AlmacenSinConfigurar
 from retiros.emision import ConflictoPase, NoEncontrado, PermisoDenegado
@@ -44,7 +45,7 @@ class _MismoConjunto(Exception):
 
 def registrar(
     guardia, codigo: str, *, puerta_id: int, estudiante_ids: list[int], foto: bytes, deps: Dependencias,
-    almacen: Almacen,
+    almacen: Almacen, ip_origen: str | None = None,
 ) -> Registro:
     """Crea una fila `Retiro` por estudiante entregado, o devuelve la misma si el conjunto ya se registró."""
     plantel = _exigir_turno(guardia, puerta_id, deps)
@@ -76,7 +77,7 @@ def registrar(
         raise ConflictoPase("Ese pase ya tiene otra entrega.")
     if _ya_entregados_hoy(institucion_id, dia, pedidos):
         raise ConflictoPase("El estudiante ya fue entregado hoy.")
-    _revalidar(pase, pedidos, del_pase, dia, deps)
+    padre_usuario_id = _revalidar(pase, pedidos, del_pase, dia, deps)
     perfil_id = entero_positivo(guardia.perfil_id)
     if perfil_id is None:
         raise PermisoDenegado("No puede registrar el retiro en esta puerta.")
@@ -120,6 +121,13 @@ def registrar(
             )
             PaseEstudiante.objects.filter(pase=bloqueado, estudiante_id__in=pedidos).update(retirado_en=ahora)
             EvidenciaHuerfana.objects.filter(clave__in=[clave for _, clave in claves]).delete()
+            publicacion.anotar_retiro(
+                bloqueado,
+                _los_de(bloqueado.pk, dia),
+                actor_id=entero_positivo(guardia.id),
+                ip_origen=ip_origen,
+                destinatario_id=padre_usuario_id,
+            )
         logger.info(
             "Retiro registrado: pase_id=%s institucion_id=%s cantidad=%s",
             pase.pk, institucion_id, len(pedidos),
@@ -169,13 +177,19 @@ def _consumido_hoy(pase: PaseQR, dia, zona: ZoneInfo) -> bool:
     return pase.tipo == PaseQR.Tipo.ESTATICO and pase.estado == PaseQR.Estado.VIGENTE and pase.ultimo_dia_consumido == dia
 
 
-def _revalidar(pase: PaseQR, pedidos: set[int], del_pase: dict[int, int], dia, deps: Dependencias) -> None:
+def _revalidar(pase: PaseQR, pedidos: set[int], del_pase: dict[int, int], dia, deps: Dependencias) -> int | None:
+    """Comprueba la entrega y devuelve la cuenta del padre que debe recibir el aviso.
+
+    None si ese perfil ya no es un padre activo: la entrega se registra igual y solo queda la auditoría.
+    Si identidades no responde, o la entrega no tiene un solo padre, no se registra.
+    """
     if pase.emisor_id is None or pase.acceso_emitido_en is None:
         raise PermisoDenegado("El código ya no está vigente.")
     emisor = Emisor(pase.emisor_id, pase.institucion_id, pase.acceso_emitido_en)
     if vigencia.cuenta_revocada(emisor):
         raise PermisoDenegado("El código ya no está vigente.")
     estatico = pase.tipo == PaseQR.Tipo.ESTATICO
+    padres: set[int] = set()
     for estudiante_id in sorted(pedidos):
         autorizacion_id = del_pase[estudiante_id]
         actual = deps.cuidadores.verificar(institucion_id=pase.institucion_id, autorizacion_id=autorizacion_id)
@@ -186,11 +200,19 @@ def _revalidar(pase: PaseQR, pedidos: set[int], del_pase: dict[int, int], dia, d
             raise ServicioNoDisponible(f"La autorización {autorizacion_id} no coincide con el pase {pase.pk}.")
         if estatico and not actual.fecha_inicio <= dia <= actual.fecha_fin:
             raise PermisoDenegado("La autorización no es para hoy.")
+        padres.add(actual.solicitada_por_perfil_id)
         ficha = deps.estudiantes.ficha(institucion_id=pase.institucion_id, estudiante_id=estudiante_id)
         if ficha is None:
             raise ServicioNoDisponible(f"No hay ficha para el pase {pase.pk}.")
         if not ficha.activo:
             raise PermisoDenegado("El estudiante no está activo.")
+    if len(padres) != 1:
+        raise ServicioNoDisponible(f"La entrega del pase {pase.pk} no tiene un solo padre.")
+    perfil_padre = padres.pop()
+    usuario_id = deps.identidades.usuario_de_padre(perfil_id=perfil_padre, institucion_id=pase.institucion_id)
+    if usuario_id is None:
+        logger.warning("Entrega sin aviso al padre: pase_id=%s perfil_id=%s", pase.pk, perfil_padre)
+    return usuario_id
 
 
 def _los_de(pase_id: int, dia, *, bloquear: bool = False) -> list[Retiro]:

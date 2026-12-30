@@ -13,7 +13,7 @@ from django.db.models import TextChoices
 from django.utils import timezone
 from rest_framework.exceptions import AuthenticationFailed
 
-from retiros import copias, tokens, vigencia
+from retiros import copias, publicacion, tokens, vigencia
 from retiros.firma import firma_valida, firmar
 from retiros.horario import ROTACION, Horario
 from retiros.models import PaseEstudiante, PaseQR, SesionSalida
@@ -63,7 +63,9 @@ class CodigoEstatico:
     creado: bool
 
 
-def abrir_sesion(actor, *, autorizacion_ids: list[int], modalidad: str, deps: Dependencias) -> CodigoDinamico:
+def abrir_sesion(
+    actor, *, autorizacion_ids: list[int], modalidad: str, deps: Dependencias, ip_origen: str | None = None,
+) -> CodigoDinamico:
     """El padre o el fijo abren su sesión y reciben el primer código. Con varias autorizaciones es grupal."""
     emisor = emisor_de(actor)
     comprobadas = [_comprobar(actor, pk, deps, tipo="FIJO") for pk in autorizacion_ids]
@@ -82,7 +84,10 @@ def abrir_sesion(actor, *, autorizacion_ids: list[int], modalidad: str, deps: De
             expira_en=expira_en,
             modalidad=modalidad,
         )
-        codigo = _emitir_rotacion(sesion, [(a.estudiante_id, a.autorizacion_id) for a in autorizaciones], emisor, ahora)
+        estudiantes = [(a.estudiante_id, a.autorizacion_id) for a in autorizaciones]
+        codigo = _emitir_rotacion(sesion, estudiantes, emisor, ahora)
+        # La rotación no avisa: es el mismo pase, con otro token. Solo la sesión nueva.
+        publicacion.anotar_pase(codigo.pase, estudiantes, actor_id=emisor.usuario_id, ip_origen=ip_origen)
     logger.info(
         "Sesión abierta: sesion_id=%s modalidad=%s institucion_id=%s autorizacion_ids=%s expira_en=%s",
         sesion.pk, modalidad, sesion.institucion_id, autorizacion_ids, expira_en.isoformat(),
@@ -124,7 +129,9 @@ def rotar(actor, sesion_id: int, *, deps: Dependencias) -> CodigoDinamico:
     return codigo
 
 
-def emitir_estatico(actor, *, autorizacion_id: int, deps: Dependencias) -> CodigoEstatico:
+def emitir_estatico(
+    actor, *, autorizacion_id: int, deps: Dependencias, ip_origen: str | None = None,
+) -> CodigoEstatico:
     """Código de un temporal. Repetir la llamada devuelve el mismo durante todo su rango."""
     emisor = emisor_de(actor)
     autorizacion, estudiante = _comprobar(actor, autorizacion_id, deps, tipo="TEMPORAL")
@@ -153,8 +160,9 @@ def emitir_estatico(actor, *, autorizacion_id: int, deps: Dependencias) -> Codig
             expira_en = horario.vence(autorizacion.fecha_fin)
             _exigir_a_tiempo(expira_en, ahora)
             token = tokens.nuevo_token()
+            estudiantes = [(autorizacion.estudiante_id, autorizacion_id)]
             pase = _crear_pase(
-                [(autorizacion.estudiante_id, autorizacion_id)],
+                estudiantes,
                 token,
                 emisor,
                 ultimo_dia_consumido=ultimo_dia,
@@ -164,6 +172,8 @@ def emitir_estatico(actor, *, autorizacion_id: int, deps: Dependencias) -> Codig
                 creado_en=ahora,
                 expira_en=expira_en,
             )
+            # Antes de Redis: si la copia falla, el pase y el aviso se deshacen juntos.
+            publicacion.anotar_pase(pase, estudiantes, actor_id=emisor.usuario_id, ip_origen=ip_origen)
             # Dentro de la transacción: si Redis falla, el pase tampoco queda.
             copias.guardar(pase, token, ahora)
         else:
