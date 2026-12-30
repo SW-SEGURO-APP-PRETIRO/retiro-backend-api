@@ -1,31 +1,23 @@
-"""Helpers de core/views.py que no dependen de autenticación ni de la base de datos."""
-from rest_framework.request import Request
-from rest_framework.test import APIRequestFactory
-
-from core.views import _institucion_id_de_query
-
-_factory = APIRequestFactory()
+"""Rutas que atiende ms-notificaciones."""
+import pytest
+from django.apps import apps
+from django.urls import Resolver404, resolve
 
 
-def _request(**params):
-    return Request(_factory.get("/cualquiera/", params))
+@pytest.mark.parametrize(
+    "ruta",
+    ["salas/", "salas/general/", "salas/1/mensajes/", "mensajes/1/leido/", "contactos/", "conectados/"],
+)
+def test_el_chat_ya_no_se_sirve_aqui(ruta):
+    """Lo atiende ms-chat (#43)."""
+    with pytest.raises(Resolver404):
+        resolve(f"/api/v1/chat/{ruta}")
 
 
-def test_institucion_id_ausente_devuelve_none_sin_error():
-    valor, error = _institucion_id_de_query(_request())
-    assert valor is None
-    assert error is None
+@pytest.mark.parametrize("ruta", ["", "leidas/", "1/leida/", "dispositivos-fcm/"])
+def test_las_rutas_de_notificaciones_siguen(ruta):
+    assert resolve(f"/api/v1/notificaciones/{ruta}")
 
 
-def test_institucion_id_numerico_se_convierte_a_entero():
-    valor, error = _institucion_id_de_query(_request(institucion_id="4"))
-    assert valor == 4
-    assert error is None
-
-
-def test_institucion_id_no_numerico_devuelve_400_en_vez_de_explotar():
-    """Fix: antes `int(institucion_id)` sin manejar lanzaba ValueError (500)."""
-    valor, error = _institucion_id_de_query(_request(institucion_id="abc"))
-    assert valor is None
-    assert error is not None
-    assert error.status_code == 400
+def test_solo_quedan_las_dos_tablas_propias():
+    assert {m.__name__ for m in apps.get_app_config("core").get_models()} == {"Notificacion", "DispositivoFCM"}

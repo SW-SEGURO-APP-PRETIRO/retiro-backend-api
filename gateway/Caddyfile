@@ -4,8 +4,7 @@
 # Variables opcionales (con valores seguros para desarrollo local):
 # - GATEWAY_SITE_ADDRESS: dominio o host (default: localhost)
 # - GATEWAY_TLS: `internal` en local o correo ACME en producción (default: internal)
-# - CHAT_UPSTREAM / CHAT_WS_UPSTREAM: destino de /api/v1/chat/* y /ws/chat/* (default: ms-chat:8000;
-#   durante la transición previa a BE-4.6 puede sobreescribirse a ms-notificaciones:8000)
+# - CHAT_UPSTREAM / CHAT_WS_UPSTREAM: destino de /api/v1/chat/* y /ws/chat/* (default: ms-chat:8000)
 # - GATEWAY_RATE_LIMIT_*_EVENTS / _WINDOW: umbrales de rate limiting contra DoS.
 {
 	auto_https disable_redirects
