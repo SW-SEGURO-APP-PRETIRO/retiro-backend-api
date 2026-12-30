@@ -13,7 +13,7 @@ Caddy v2 actúa como **único punto de entrada** HTTPS/WSS del backend en `docke
 | `/api/v1/cuidadores/*` | `ms-cuidadores:8000` | `api_zone` |
 | `/api/v1/retiros/*` | `ms-retiros:8000` | `api_zone` |
 | `/api/v1/notificaciones/*` | `ms-notificaciones:8000` | `api_zone` |
-| `/api/v1/chat/*` | `{$CHAT_UPSTREAM:ms-chat:8000}` | Configurable a `ms-notificaciones:8000` antes de BE-4.6 |
+| `/api/v1/chat/*` | `{$CHAT_UPSTREAM:ms-chat:8000}` | `api_zone` |
 | `/api/v1/auditoria/*` | `ms-auditoria:8000` | `api_zone` |
 | `/ws/notificaciones*` | `ms-notificaciones:8000` | WSS (`ws_zone`); JWT en el primer mensaje JSON |
 | `/ws/chat*` | `{$CHAT_WS_UPSTREAM:ms-chat:8000}` | WSS (`ws_zone`); JWT en el primer mensaje JSON |
