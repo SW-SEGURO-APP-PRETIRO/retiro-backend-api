@@ -1055,6 +1055,26 @@ def test_compose_registra_el_worker_de_ms_auth_sin_sus_secretos():
     assert worker["environment"]["INTERNAL_SERVICE_TOKEN"] != auth["environment"]["INTERNAL_SERVICE_TOKEN"]
 
 
+def test_compose_registra_el_reintento_de_avisos_de_ms_auth():
+    services = _resolve_compose_config()["services"]
+    worker, auth = services["ms-auth-avisos"], services["ms-auth"]
+    assert worker["command"] == ["python", "manage.py", "enviar_avisos"]
+    assert worker["restart"] == "unless-stopped"
+    assert set(worker["networks"].keys()) == {"backend_internal"} and not worker.get("ports")
+    # Espera a ms-auth: sus migraciones crean la tabla de avisos.
+    assert worker["depends_on"]["ms-auth"]["condition"] == "service_healthy"
+    assert {"sql-init", "rabbitmq"} <= set(worker["depends_on"])
+    for variable in ("RABBITMQ_URL", "DB_NAME", "DB_USER", "DB_PASSWORD"):
+        assert worker["environment"][variable] == auth["environment"][variable]
+    # No firma ni descifra: no recibe la llave privada, la Fernet ni el token interno.
+    assert [s["source"] for s in worker["secrets"]] == ["jwt_public_key"]
+    for variable in ("JWT_PRIVATE_KEY_PATH", "FERNET_KEY_PATH"):
+        assert worker["environment"][variable] == "/run/secrets/jwt_public_key"
+    assert worker["environment"]["INTERNAL_SERVICE_TOKEN"] != auth["environment"]["INTERNAL_SERVICE_TOKEN"]
+    assert len(worker["environment"]["INTERNAL_SERVICE_TOKEN"]) >= 32
+    assert worker["environment"]["PYTHONUNBUFFERED"] == "1"
+
+
 def test_compose_registra_el_worker_de_avisos_de_ms_identidades():
     services = _resolve_compose_config()["services"]
     worker, ids = services["ms-identidades-worker"], services["ms-identidades"]
@@ -1168,6 +1188,7 @@ def test_sqlserver_tls_usa_certificado_de_ca_y_contenedores_confian_en_la_ca():
     assert "ms-notificaciones-worker" in django_services
     assert "ms-alertas-worker" in django_services
     assert "ms-auth-worker" in django_services
+    assert "ms-auth-avisos" in django_services
     assert "ms-identidades-worker" in django_services
 
     for nombre in django_services:
