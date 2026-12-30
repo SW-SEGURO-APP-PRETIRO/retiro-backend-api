@@ -16,7 +16,6 @@ from core.services import (
     listar_mensajes_sala,
     listar_salas_de,
     marcar_mensaje_leido,
-    usuarios_conectados,
 )
 
 pytestmark = pytest.mark.django_db
@@ -105,13 +104,6 @@ def test_mensaje_privado_solo_lo_ven_sus_participantes():
     enviar_mensaje_sala(_U(1, institucion_id=4), sala_id=sala.pk, contenido="Hola")
     with pytest.raises(LookupError):
         listar_mensajes_sala(_U(3, institucion_id=4), sala_id=sala.pk)
-
-
-def test_usuarios_conectados_devuelve_no_disponible_sin_romper_nada():
-    """Con el Redis real caído, no debe reventar: ver core/services.usuarios_conectados."""
-    disponible, usuarios = usuarios_conectados(_U(1, institucion_id=4))
-    assert disponible is True  # con el Redis falso de conftest.py, sí responde (vacío)
-    assert usuarios == []
 
 
 def test_el_contenido_del_mensaje_se_sanitiza_sin_html():

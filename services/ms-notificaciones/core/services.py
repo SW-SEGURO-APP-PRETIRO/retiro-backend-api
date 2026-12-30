@@ -1,4 +1,4 @@
-"""Servicio central de notificaciones, chat y presencia.
+"""Servicio central de notificaciones y chat.
 
 Orden garantizado: primero se GUARDA en la base, después se EMITE por Channels.
 Si Redis no responde, el error se registra pero NO rompe el flujo: la notificación
@@ -47,10 +47,6 @@ def grupo_admin_escolar(institucion_id) -> str:
 
 def grupo_presencia(institucion_id) -> str:
     return f"presencia_{institucion_id}"
-
-
-def clave_presencia(usuario_id) -> str:
-    return f"presencia:{usuario_id}"
 
 
 def _sanitizar(texto: str) -> str:
@@ -458,44 +454,3 @@ def _emitir_mensaje_chat(sala, payload_msg) -> None:
             )
     except Exception:  # noqa: BLE001 - el mensaje ya quedó guardado; solo falla el aviso en vivo
         logger.exception("No se pudo emitir el mensaje de chat en tiempo real.")
-
-
-# ---------------------------------------------------------------------------- Presencia (en línea)
-# `presencia:{usuario_id}` -> hash {channel_name: "ACTIVO"|"AUSENTE"} con TTL 120s (una
-# pestaña = un campo; se renueva con cada "ping" del cliente, se borra su campo al cerrar).
-# `presencia_institucion:{institucion_id}` -> set de usuario_id con al menos una pestaña
-# abierta. No depende de la tabla Usuario: es autosuficiente dentro de este microservicio.
-PRESENCIA_TTL = 120
-
-
-def clave_presencia_institucion(institucion_id) -> str:
-    return f"presencia_institucion:{institucion_id}"
-
-
-def usuarios_conectados(user, institucion_id=None):
-    """(disponible, [{"id":, "es_usted":}]) — en línea en la institución pedida.
-
-    `disponible` es False si Redis no responde: la presencia es accesoria, nunca debe
-    romper el resto del chat.
-    """
-    import redis
-    from django.conf import settings
-
-    if user.rol != ADMIN_SISTEMA:
-        institucion_id = user.institucion_id
-    if not institucion_id:
-        return True, []
-    try:
-        cliente = redis.Redis.from_url(
-            settings.REDIS_URL, decode_responses=True, socket_timeout=2, socket_connect_timeout=2
-        )
-        try:
-            ids = cliente.smembers(clave_presencia_institucion(institucion_id))
-        finally:
-            cliente.close()
-    except Exception:  # noqa: BLE001
-        logger.warning("No se pudo consultar la presencia en Redis.", exc_info=True)
-        return False, []
-    conectados = [{"id": int(uid), "es_usted": int(uid) == user.id} for uid in ids]
-    conectados.sort(key=lambda u: (not u["es_usted"], u["id"]))
-    return True, conectados
