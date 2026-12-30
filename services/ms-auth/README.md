@@ -94,7 +94,7 @@ Lo recibe `ms-retiros` por la cola `retiros.revocaciones`, para invalidar los pa
 
 `institucion_id` va en `null` porque la cuenta es global. Puede llegar repetido: la segunda vez `ms-retiros` no encuentra nada nuevo que anular.
 
-El aviso se guarda en `AvisoPendiente`, en la misma transacción que el bloqueo, y solo lleva ids. Al confirmarse se intenta enviar. Si RabbitMQ no responde, la cuenta queda bloqueada, la llamada termina igual y `ms-auth-avisos` lo reintenta:
+El aviso se guarda en `AvisoPendiente`, en la misma transacción que el bloqueo, y solo lleva ids. Al confirmarse se intenta enviar solo ese aviso. Uno cuyo cuerpo no se puede leer se deja en la tabla y no frena a los demás. Si RabbitMQ no responde, la cuenta queda bloqueada, la llamada termina igual y `ms-auth-avisos` lo reintenta:
 
 ```bash
 python manage.py enviar_avisos

@@ -187,10 +187,11 @@ def reautenticar(access: dict, *, contrasena: str, codigo_totp: str) -> dict:
 def bloquear_cuenta(usuario_id: int, *, actor_id: int, comprobar: Callable[[], object] | None = None) -> None:
     """Corta el acceso de una cuenta y deja `cuenta.bloqueada` para que `ms-retiros` anule sus pases.
 
-    El aviso se guarda en la misma transacción que el bloqueo. Si RabbitMQ no responde, la cuenta
-    queda bloqueada igual y `enviar_avisos` lo reintenta. Si Redis no responde, se responde 503:
-    pueden quedar tokens sin revocar, y repetir la llamada cierra lo que faltó. `comprobar` corre
-    dentro de la transacción, antes del cambio: si lanza un error, no se bloquea nada.
+    El aviso se guarda en la misma transacción que el bloqueo y se intenta enviar al confirmarla,
+    solo esa fila. Si RabbitMQ no responde, la cuenta queda bloqueada igual y `enviar_avisos` lo
+    reintenta. Si Redis no responde, se responde 503: pueden quedar tokens sin revocar, y repetir
+    la llamada cierra lo que faltó. `comprobar` corre dentro de la transacción, antes del cambio:
+    si lanza un error, no se bloquea nada.
     """
     with transaction.atomic():
         if comprobar:
@@ -215,13 +216,10 @@ def bloquear_cuenta(usuario_id: int, *, actor_id: int, comprobar: Callable[[], o
                 "usuario_id": usuario_id,
             }
         )
-    try:
-        sesiones.revocar(usuario_id, sesiones.vigentes(usuario_id))
-        # La puerta mira esta marca aunque el aviso a ms-retiros todavía no anule la fila.
-        with sin_redis_es_503():
-            marcas_pase.anotar_cuenta(almacen.cliente, usuario_id, None, ocurrido)
-    finally:
-        avisos.intentar_enviar()
+    sesiones.revocar(usuario_id, sesiones.vigentes(usuario_id))
+    # La puerta mira esta marca aunque el aviso a ms-retiros todavía no anule la fila.
+    with sin_redis_es_503():
+        marcas_pase.anotar_cuenta(almacen.cliente, usuario_id, None, ocurrido)
 
 
 def _con_sesion(*tokens_leidos: dict) -> Usuario:

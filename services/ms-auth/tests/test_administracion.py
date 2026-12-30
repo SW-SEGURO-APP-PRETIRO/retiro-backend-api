@@ -43,8 +43,14 @@ def listar():
 
 
 @pytest.fixture
-def accion(enviar, cola):  # noqa: F811
-    return lambda nombre, usuario_id, access, **cuerpo: enviar(f"cuentas/{usuario_id}/{nombre}", access=access, **cuerpo)
+def accion(enviar, cola, django_capture_on_commit_callbacks):  # noqa: F811
+    """El aviso sale al confirmar. La prueba corre dentro de una transacción que no confirma."""
+
+    def _accion(nombre, usuario_id, access, **cuerpo):
+        with django_capture_on_commit_callbacks(execute=True):
+            return enviar(f"cuentas/{usuario_id}/{nombre}", access=access, **cuerpo)
+
+    return _accion
 
 
 def estado(usuario) -> str:

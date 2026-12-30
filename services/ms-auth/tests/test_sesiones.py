@@ -221,11 +221,14 @@ def test_los_fallos_del_ingreso_no_bloquean_la_reautenticacion(abrir, ingresar, 
 # --- Bloqueo de la cuenta y recuperación ---
 
 
-def test_bloquear_revoca_todo_y_avisa(abrir, ingresar, enviar, cola, reloj, redis_falso):
+def test_bloquear_revoca_todo_y_avisa(
+    abrir, ingresar, enviar, cola, reloj, redis_falso, django_capture_on_commit_callbacks
+):
     usuario, codigo, tokens = abrir()
     _, _, ajenos = abrir(email="ajena@example.com")
     delicado = reautenticar(enviar, tokens, codigo()).json()["datos"]
-    services.bloquear_cuenta(usuario.pk, actor_id=1)
+    with django_capture_on_commit_callbacks(execute=True):
+        services.bloquear_cuenta(usuario.pk, actor_id=1)
     assert not any(map(vive, (tokens["access"], tokens["refresh"], delicado["access"])))
     assert vive(ajenos["access"]) and vive(ajenos["refresh"])
     reloj.avanzar(30)
@@ -240,7 +243,9 @@ def test_bloquear_revoca_todo_y_avisa(abrir, ingresar, enviar, cola, reloj, redi
     assert redis_falso.get(f"retiros:cuenta_revocada:{usuario.pk}:todos")
 
 
-def test_si_redis_falla_la_cuenta_queda_bloqueada_y_se_puede_repetir(abrir, enviar, cola, redis_falso, monkeypatch):
+def test_si_redis_falla_la_cuenta_queda_bloqueada_y_se_puede_repetir(
+    abrir, enviar, cola, redis_falso, monkeypatch, django_capture_on_commit_callbacks
+):
     usuario, _, tokens = abrir()
 
     def caido(*args, **opciones):
@@ -248,11 +253,16 @@ def test_si_redis_falla_la_cuenta_queda_bloqueada_y_se_puede_repetir(abrir, envi
 
     with monkeypatch.context() as caida:
         caida.setattr(redis_falso, "hgetall", caido)
-        with pytest.raises(ServicioNoDisponible):
-            services.bloquear_cuenta(usuario.pk, actor_id=1)
+        # El aviso ya se confirmó: se publica aunque esta llamada responda 503.
+        with django_capture_on_commit_callbacks() as al_confirmar:
+            with pytest.raises(ServicioNoDisponible):
+                services.bloquear_cuenta(usuario.pk, actor_id=1)
+    for pendiente in al_confirmar:
+        pendiente()
     assert rechazo(enviar("refresh", refresh=tokens["refresh"])) == INVALIDO
-    # El aviso salió igual: no depende de Redis. Repetir el bloqueo manda otro, y los dos anulan lo mismo.
-    services.bloquear_cuenta(usuario.pk, actor_id=1)
+    # Repetir el bloqueo manda otro aviso, y los dos anulan lo mismo.
+    with django_capture_on_commit_callbacks(execute=True):
+        services.bloquear_cuenta(usuario.pk, actor_id=1)
     assert not vive(tokens["access"]) and len(cola) == 2
 
 
