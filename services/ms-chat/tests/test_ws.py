@@ -271,3 +271,12 @@ async def test_al_reconectar_se_recupera_por_rest_lo_que_llego_mientras_tanto():
     assert (await recibir(segundo, "chat.mensaje"))["mensaje"]["contenido"] == "De vuelta"
     await ana.disconnect()
     await segundo.disconnect()
+
+
+async def test_no_se_reconecta_con_un_access_revocado(redis_falso):
+    socket = await entrar(1, jti="cortado")
+    await socket.disconnect()
+    redis_falso.claves.add("jti_revocado:cortado")
+    otro = await abrir()
+    await otro.send_json_to({"evento": "auth", "token": access(1, jti="cortado")})
+    await cierra_con(otro, 4001)
