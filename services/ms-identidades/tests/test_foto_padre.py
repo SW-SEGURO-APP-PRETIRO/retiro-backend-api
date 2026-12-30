@@ -138,3 +138,16 @@ def test_si_no_se_puede_leer_es_503_sin_secretos(caso, interno, fotos, caplog):
     if clave:
         assert clave not in texto and clave not in caplog.text
     assert "0991234567" not in caplog.text and cedula(12) not in caplog.text
+
+
+def test_una_llave_fernet_invalida_es_503_sin_secretos(interno, fotos, caplog, monkeypatch):
+    perfil, _, _ = padre_con_foto(fotos)
+    monkeypatch.setattr(settings, "FERNET_KEY", "no-es-una-llave-fernet")
+    caplog.set_level("ERROR")
+    respuesta = interno.get(url(perfil.pk), {"institucion_id": PLANTEL})
+    assert respuesta.status_code == 503
+    assert respuesta.json() == {"detalle": "No se pudo leer la foto del documento."}
+    texto = respuesta.content.decode() + caplog.text
+    assert "no-es-una-llave-fernet" not in texto
+    assert perfil.foto_documento_key not in texto
+    assert "0991234567" not in texto and cedula(12) not in texto
