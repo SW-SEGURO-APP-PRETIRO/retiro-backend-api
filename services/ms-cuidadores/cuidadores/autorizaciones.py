@@ -344,7 +344,7 @@ def verificar(*, institucion_id: int, autorizacion_id: int) -> dict:
 def ficha_puerta(*, institucion_id: int, autorizacion_id: int) -> dict:
     """Nombres, cédula y la foto de quien retira, para una sola respuesta de la puerta.
 
-    El titular no lleva foto: la suya vive en ms-identidades y su pase no la muestra.
+    El titular no lleva foto en esta ficha: la suya vive en ms-identidades y la puerta la pide allí.
     Una firma inválida no se presenta como «no existe»: quien llama debe negar el retiro.
     """
     autorizacion = (
