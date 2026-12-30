@@ -157,6 +157,43 @@ class Retiro(models.Model):
         return f"Retiro {self.pk}"
 
 
+class AvisoPendiente(models.Model):
+    """`pase.emitido` o `retiro.confirmado` que todavía no llega a RabbitMQ (#36).
+
+    Se guarda en la misma transacción que el pase o la entrega. Si RabbitMQ está caído, el hecho
+    no se deshace y el aviso espera aquí hasta que `enviar_avisos` lo publique. Al publicarse se
+    borra. `cuerpo` es el evento en JSON: identificadores, la frase genérica de la bandeja y, en
+    la copia de auditoría, categoría, resultado e IP. No entra en las 25 tablas: es la cola de
+    salida, como `EvidenciaHuerfana`. `clave` impide guardar dos veces el mismo hecho en la misma
+    cola. `reclamado_en` lo aparta mientras un proceso lo envía.
+    """
+
+    class Cola(models.TextChoices):
+        AUDITORIA = "audit.events", "Auditoría"
+        NOTIFICACIONES = "notificaciones.eventos", "Notificaciones"
+
+    cola = models.CharField(max_length=30, choices=Cola.choices)
+    clave = models.CharField(max_length=80)
+    cuerpo = models.TextField()
+    intentos = models.PositiveIntegerField(default=0)
+    # Tomado por un envío. Otro proceso no publica la misma fila hasta que venza.
+    reclamado_en = models.DateTimeField(null=True)
+    # El cuerpo no se puede publicar. Un fallo de red no lo marca: ese se reintenta.
+    detenido = models.BooleanField(default=False)
+    creado_en = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(cola__in=["audit.events", "notificaciones.eventos"]), name="ck_aviso_cola"
+            ),
+            models.UniqueConstraint(fields=["cola", "clave"], name="uq_aviso_cola_clave"),
+        ]
+
+    def __str__(self):
+        return f"Aviso {self.pk} ({self.cola})"
+
+
 class EvidenciaHuerfana(models.Model):
     """Objeto subido que no quedó en un `Retiro`. La purga lo borra en la siguiente vuelta."""
 

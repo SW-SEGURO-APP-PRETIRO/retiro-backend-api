@@ -313,9 +313,10 @@ class VerificacionInternaView(APIView):
         tags=["Internos"],
         summary="Comprobar si una autorización permite retirar hoy",
         description=(
-            "Para ms-retiros, antes de emitir o validar un pase, con `X-Internal-Service-Token`. "
+            "Para ms-retiros, antes de emitir, validar o confirmar, con `X-Internal-Service-Token`. "
             "`puede_retirar` solo es verdadero si está aprobada, sin vencer, con la firma correcta y la "
-            "persona no está bloqueada para ese estudiante. Ante cualquier error, ms-retiros debe denegar."
+            "persona no está bloqueada para ese estudiante. Ante cualquier error, ms-retiros debe denegar. "
+            "`solicitada_por_perfil_id` es el perfil del padre que la pidió."
         ),
         parameters=[ConsultaVerificacionSerializer],
         responses={

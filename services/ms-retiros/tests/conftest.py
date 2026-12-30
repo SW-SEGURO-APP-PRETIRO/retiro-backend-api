@@ -140,6 +140,8 @@ class Red:
         self.foto_padre = {"contenido": FOTO_PADRE, "tipo": "image/png"}
         self.foto_padre_caida = False
         self.foto_padre_estado = None
+        self.padre_caido = False
+        self.padre_estado = None
         self.retencion_dias = 90
         self.retencion_caida = False
         self.sin_vinculo = set()
@@ -189,7 +191,8 @@ class Red:
             if fila is None or str(fila["institucion_id"]) != fields.get("institucion_id"):
                 return 404, {"detalle": "no"}
             if partes[4] == "verificacion":
-                return 200, fila
+                padre = self.solicitantes.get(int(partes[3]), PADRE)
+                return 200, {**fila, "solicitada_por_perfil_id": padre}
             if partes[4] == "ficha":
                 return 200, self._ficha_quien(fila)
             return 404, {"detalle": "no"}
@@ -206,6 +209,8 @@ class Red:
             assert headers["X-Internal-Service-Token"] == settings.INTERNAL_SERVICE_TOKEN
             if len(partes) == 5 and partes[2] == "padres" and partes[4] == "foto-documento" and partes[3].isdigit():
                 return self._foto_padre(int(partes[3]), fields)
+            if len(partes) == 4 and partes[2] == "padres" and partes[3].isdigit():
+                return self._cuenta_padre(int(partes[3]), fields)
             return 404, {"detalle": "no"}
         if partes[:2] == ["instituciones", "internos"]:
             assert headers["X-Internal-Service-Token"] == settings.INTERNAL_SERVICE_TOKEN
@@ -257,6 +262,22 @@ class Red:
         if partes[1] == "mi-institucion":
             return 200, self.plantel
         return 200, self.otro_curso if partes[2] == str(OTRO_CURSO) else self.curso
+
+    def _cuenta_padre(self, perfil_id, fields):
+        """La ruta real también trae cédula y nombres. El productor no debe copiarlos."""
+        if self.padre_caido:
+            raise urllib3.exceptions.ConnectTimeoutError()
+        if self.padre_estado:
+            return self.padre_estado, {"detalle": "no"}
+        if fields.get("institucion_id") != str(PLANTEL) or perfil_id != PADRE:
+            return 404, {"detalle": "El perfil no es un padre activo de ese plantel."}
+        return 200, {
+            "perfil_id": perfil_id,
+            "usuario_id": CUENTA,
+            "cedula": "1710034065",
+            "nombres": "Ana",
+            "apellidos": "Paz",
+        }
 
     def _foto_padre(self, perfil_id, fields):
         if self.foto_padre_caida:

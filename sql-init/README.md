@@ -38,9 +38,9 @@ Cada login:
   |---|---|---|---|
   | `jwt_public_key` | `JWT_PUBLIC_KEY_PATH` | `/run/secrets/jwt_public_key` | Todos los microservicios y workers (heredado por `*django-service-base`, `*django-worker-base` y `*django-env-base`) |
   | `jwt_private_key` | `JWT_PRIVATE_KEY_PATH` | `/run/secrets/jwt_private_key` | Solo `ms-auth` |
-  | `fernet_key` | `FERNET_KEY_PATH` | `/run/secrets/fernet_key` | `ms-auth` (secreto TOTP) y servicios que cifran documentos o evidencias (`ms-identidades`, `ms-estudiantes`, `ms-cuidadores`, `ms-retiros`). `ms-retiros-worker` y `ms-retiros-retencion` no la montan: no descifran |
+  | `fernet_key` | `FERNET_KEY_PATH` | `/run/secrets/fernet_key` | `ms-auth` (secreto TOTP) y servicios que cifran documentos o evidencias (`ms-identidades`, `ms-estudiantes`, `ms-cuidadores`, `ms-retiros`). `ms-retiros-worker`, `ms-retiros-retencion` y `ms-retiros-avisos` no la montan: no descifran |
   | `hmac_autorizaciones_key` | `HMAC_AUTORIZACIONES_KEY_PATH` | `/run/secrets/hmac_autorizaciones_key` | Solo `ms-cuidadores` y su worker `ms-cuidadores-retencion`, que comprueba y actualiza la firma de los temporales que vence. El worker no recibe `fernet_key`: no descifra fotos |
-  | `hmac_pases_key` | `HMAC_PASES_KEY_PATH` | `/run/secrets/hmac_pases_key` | `ms-retiros` y `ms-retiros-worker` (firman los pases QR). `ms-retiros-retencion` la monta solo porque el proceso no arranca sin ella; no firma |
+  | `hmac_pases_key` | `HMAC_PASES_KEY_PATH` | `/run/secrets/hmac_pases_key` | `ms-retiros` y `ms-retiros-worker` (firman los pases QR). `ms-retiros-retencion` la monta solo porque el proceso no arranca sin ella; no firma. `ms-retiros-avisos` no la monta: no firma |
   | `sqlserver_tls_cert` / `sqlserver_tls_key` | `SQLSERVER_TLS_CERT_FILE` / `SQLSERVER_TLS_KEY_FILE` | `/run/secrets/sqlserver_tls_*` | Solo `sqlserver` (configurados vía `sql-init/mssql.conf`) |
   | `sqlserver_ca.pem` (CA pública) | `SQLSERVER_CA_CERT_FILE` | `/usr/local/share/ca-certificates/retiro-sqlserver-ca.crt` | Todos los microservicios, workers y `ms-auditoria-migrate` (heredado por `*django-service-base` y `*django-worker-base`; instalado por `shared/docker-entrypoint.sh`) |
 
@@ -171,6 +171,8 @@ De igual manera se registran `ms-notificaciones-worker` (`python manage.py consu
 `ms-cuidadores-worker` (`python manage.py enviar_avisos`) usa `services/ms-cuidadores/Dockerfile` y `db_cuidadores`. Hace lo mismo con los avisos `autorizacion.revocada` que no salieron al revocar: los reenvía a `retiros.revocaciones`. Espera a que `ms-cuidadores` esté sano, porque sus migraciones crean la tabla de avisos. Solo recibe `jwt_public_key`: no firma, no cifra ni llama a otros servicios, así que `FERNET_KEY_PATH` y `HMAC_AUTORIZACIONES_KEY_PATH` apuntan a ese archivo, que no sirve para eso, y no recibe el token interno.
 
 `ms-retiros-worker` (`python manage.py consumir_revocaciones`) usa `services/ms-retiros/Dockerfile` y `db_retiros`. Lee `retiros.revocaciones` y anula pases. Recibe `hmac_pases_key`, porque anular un pase es comprobar su firma y volver a firmarlo; no recibe el token interno. Espera a que `ms-retiros` esté sano, porque sus migraciones crean las columnas que consulta.
+
+`ms-retiros-avisos` (`python manage.py enviar_avisos`) usa el mismo Dockerfile y la misma base. No consume colas: reenvía a `audit.events` y `notificaciones.eventos` los avisos `pase.emitido` y `retiro.confirmado` que no salieron al guardarlos. No firma ni descifra, así que no monta `hmac_pases_key` ni `fernet_key`. Espera a que `ms-retiros` esté sano, porque sus migraciones crean la tabla de avisos.
 
 ## Pruebas locales de validación
 

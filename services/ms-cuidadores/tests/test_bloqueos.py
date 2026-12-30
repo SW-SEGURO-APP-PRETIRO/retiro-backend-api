@@ -147,6 +147,7 @@ def test_verificacion(solicitar, temporal, monkeypatch):
     a.revocar(PADRE, revocada.pk, vinculos=VINCULOS)
     resultado = verificar(vigente)
     assert (resultado["puede_retirar"], resultado["motivo"], resultado["tipo"]) == (True, "VIGENTE", "TEMPORAL")
+    assert resultado["solicitada_por_perfil_id"] == vigente.solicitada_por_perfil_id
     assert verificar(pase)["puede_retirar"] is True
     for fila_ in (pendiente, revocada):
         assert (verificar(fila_)["puede_retirar"], verificar(fila_)["motivo"]) == (False, "NO_VIGENTE")
@@ -246,6 +247,7 @@ def test_verificacion_interna_por_http():
     respuesta = interno().get(ruta, {"institucion_id": PLANTEL})
     assert respuesta.status_code == 200, respuesta.json()
     assert (respuesta.json()["puede_retirar"], respuesta.json()["motivo"]) == (True, "VIGENTE")
+    assert respuesta.json()["solicitada_por_perfil_id"] == vigente.solicitada_por_perfil_id
     assert "cedula" not in respuesta.json()
     bloquear(1)
     assert interno().get(ruta, {"institucion_id": PLANTEL}).json()["motivo"] == "PERSONA_BLOQUEADA"

@@ -1032,6 +1032,35 @@ def test_compose_registra_ms_retiros_con_su_propia_llave_hmac():
     assert con("hmac_autorizaciones_key") == ["ms-cuidadores", "ms-cuidadores-retencion"]
 
 
+def test_compose_registra_el_publicador_de_ms_retiros():
+    services = _resolve_compose_config()["services"]
+    worker, api = services["ms-retiros-avisos"], services["ms-retiros"]
+    assert worker["command"] == ["python", "manage.py", "enviar_avisos"]
+    assert worker["restart"] == "unless-stopped"
+    assert set(worker["networks"].keys()) == {"backend_internal"} and not worker.get("ports")
+    # Espera a ms-retiros: sus migraciones crean la tabla de avisos.
+    assert worker["depends_on"]["ms-retiros"]["condition"] == "service_healthy"
+    assert {"sql-init", "rabbitmq"} <= set(worker["depends_on"])
+    assert "redis" not in worker["depends_on"]
+    for variable in ("RABBITMQ_URL", "DB_NAME", "DB_USER", "DB_PASSWORD"):
+        assert worker["environment"][variable] == api["environment"][variable]
+    # No firma, no descifra y no llama a otros servicios.
+    assert "INTERNAL_SERVICE_TOKEN" not in worker["environment"]
+    assert [s["source"] for s in worker["secrets"]] == ["jwt_public_key"]
+    assert worker["environment"]["HMAC_PASES_KEY_PATH"] == "/run/secrets/jwt_public_key"
+    assert worker["environment"]["FERNET_KEY_PATH"] == "/run/secrets/jwt_public_key"
+    assert worker["environment"]["PYTHONUNBUFFERED"] == "1"
+    assert worker["environment"]["AVISOS_ESPERA_SEGUNDOS"] == "5"
+    assert worker["environment"]["AVISOS_LOTE"] == "100"
+    assert worker["environment"]["AVISOS_ARRENDAMIENTO_SEGUNDOS"] == "60"
+    assert worker["environment"]["AVISOS_MAX_INTENTOS_CUERPO"] == "5"
+    assert api["environment"]["AVISOS_LOTE"] == "100"
+    assert api["environment"]["AVISOS_HILOS_MAX"] == "4"
+    tls = ("DB_ENCRYPT", "DB_TRUST_SERVER_CERTIFICATE", "DB_SERVER_CERTIFICATE")
+    for variable in tls:
+        assert worker["environment"][variable] == services["ms-auth-worker"]["environment"][variable]
+
+
 def test_compose_registra_el_worker_de_revocaciones_de_ms_retiros():
     services = _resolve_compose_config()["services"]
     worker, ret = services["ms-retiros-worker"], services["ms-retiros"]
@@ -1265,6 +1294,7 @@ def test_sqlserver_tls_usa_certificado_de_ca_y_contenedores_confian_en_la_ca():
     assert "ms-auth-worker" in django_services
     assert "ms-auth-avisos" in django_services
     assert "ms-identidades-worker" in django_services
+    assert "ms-retiros-avisos" in django_services
 
     for nombre in django_services:
         svc = services[nombre]

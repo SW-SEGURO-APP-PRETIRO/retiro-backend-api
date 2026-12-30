@@ -336,6 +336,8 @@ def verificar(*, institucion_id: int, autorizacion_id: int) -> dict:
         "fecha_fin": autorizacion.fecha_fin,
         "puede_retirar": motivo == "VIGENTE",
         "motivo": motivo,
+        # No es el perfil del cuidador: si retira el fijo, el aviso de la entrega va a este padre.
+        "solicitada_por_perfil_id": autorizacion.solicitada_por_perfil_id,
     }
 
 

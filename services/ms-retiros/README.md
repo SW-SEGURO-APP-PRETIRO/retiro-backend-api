@@ -24,7 +24,7 @@ Contrato: [`contracts/openapi-ms-retiros.yaml`](../../contracts/openapi-ms-retir
 | `GET /api/v1/retiros/` | `PADRE` vinculado o `ADMIN_ESCOLAR` del plantel | Lista sin la imagen. El guardia y el admin de sistema no entran. |
 | `GET /api/v1/retiros/<id>/evidencia/` | Los mismos que la lista | Devuelve la foto descifrada, con `Cache-Control: no-store`. |
 
-La foto es PNG o JPEG, hasta 5 MB. Se cifra con Fernet (`FERNET_KEY_PATH`, fuera de la base y del repo) y cada estudiante queda con su objeto en el bucket `evidencias-retiro`. Quien no va en la lista puede salir ese día con otro pase. Repetir el mismo conjunto el mismo día devuelve las filas ya guardadas. El QR estático deja una entrega nueva cada día del rango. Un proceso aparte, `ms-retiros-retencion`, borra el objeto cuando el día local de la foto más el plazo del plantel ya quedó atrás. Puede adelantarse un poco a N veces 24 horas: borra al empezar ese día, no después. No descifra y no recibe la llave. Si una subida no llega a tener fila, la siguiente vuelta borra ese objeto sin esperar el plazo. El aviso `retiro.confirmado` no se publica aquí.
+La foto es PNG o JPEG, hasta 5 MB. Se cifra con Fernet (`FERNET_KEY_PATH`, fuera de la base y del repo) y cada estudiante queda con su objeto en el bucket `evidencias-retiro`. Quien no va en la lista puede salir ese día con otro pase. Repetir el mismo conjunto el mismo día devuelve las filas ya guardadas. El QR estático deja una entrega nueva cada día del rango. Un proceso aparte, `ms-retiros-retencion`, borra el objeto cuando el día local de la foto más el plazo del plantel ya quedó atrás. Puede adelantarse un poco a N veces 24 horas: borra al empezar ese día, no después. No descifra y no recibe la llave. Si una subida no llega a tener fila, la siguiente vuelta borra ese objeto sin esperar el plazo.
 
 El perfil, el rol y el plantel salen del JWT; si vienen en el cuerpo se ignoran. Ninguna pide `step_up`
 (`contracts/jwt.md`). Un pase ajeno responde 404, igual que uno que no existe.
@@ -65,6 +65,20 @@ estudiante o, si no tiene, la de su curso.
 - Al rotar se comprueban todas otra vez. En la puerta también: si falla una, no sale nadie con ese código.
 - Abrir una sesión cierra las que incluyan a cualquiera de esos estudiantes con esa autorización.
 - El estático no es grupal: `ms-cuidadores` registra a cada temporal para un solo estudiante.
+
+## Avisos (`retiros/publicacion.py`)
+
+Al abrir una sesión, al crear el estático y al confirmar una entrega, el aviso queda en `AvisoPendiente` dentro de la misma transacción. Son `pase.emitido` y `retiro.confirmado`, cada uno en `audit.events` y en `notificaciones.eventos`, con el mismo `event_id`. Rotar no avisa: es el mismo pase con otro token. Volver a mostrar el estático, o repetir la misma entrega, tampoco.
+
+El cuerpo lleva identificadores y la frase genérica de la bandeja. En la copia de auditoría van también la categoría, el resultado y la IP. No lleva nombres, cédula, token ni la clave de la foto. `pase.emitido` va a la cuenta que pidió el pase (`emisor_id`). `retiro.confirmado` va a la cuenta del padre que pidió la autorización, retire quien retire: la verificación interna trae su perfil y `ms-identidades` devuelve el `usuario_id`. La cédula y los nombres de esa respuesta no se copian. Si el perfil ya no es un padre activo, queda la auditoría y no el aviso. El texto de la pantalla bloqueada lo arma `ms-notificaciones`.
+
+El primer intento sale en otro hilo, para que un broker que no contesta no deje esperando la respuesta. Si RabbitMQ no responde, el pase o la entrega ya quedaron. Un proceso aparte, `ms-retiros-avisos`, lo reintenta. La espera, el lote y el arriendo salen de `AVISOS_ESPERA_SEGUNDOS`, `AVISOS_LOTE` y `AVISOS_ARRENDAMIENTO_SEGUNDOS`.
+
+```bash
+python manage.py enviar_avisos
+```
+
+Dos envíos a la vez no publican la misma fila: queda arrendada. Si el proceso muere después de que el broker aceptó y antes de borrar, el reintento repite el mismo `event_id`. Un cuerpo ilegible se aparta al agotar `AVISOS_MAX_INTENTOS_CUERPO` y no frena al resto. Un fallo de red no aparta: se reintenta.
 
 ## Revocaciones (`retiros/revocaciones.py`)
 
