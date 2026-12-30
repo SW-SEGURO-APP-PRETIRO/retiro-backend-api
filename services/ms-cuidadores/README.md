@@ -102,7 +102,8 @@ Contrato: [`contracts/openapi-ms-cuidadores.yaml`](../../contracts/openapi-ms-cu
 | `GET /api/v1/cuidadores/conflictos/` y `GET .../conflictos/<id>/` | `ADMIN_ESCOLAR`. El detalle incluye los dos correos. |
 | `POST /api/v1/cuidadores/conflictos/<id>/resolver/` | `ADMIN_ESCOLAR` + `step_up`. Cuerpo: `{"aceptar": true}` o `false`. |
 | `POST /api/v1/cuidadores/internos/titulares/` | Solo `ms-estudiantes`, con `X-Internal-Service-Token`, al quedar vigente el vínculo: `{institucion_id, estudiante_id, perfil_id}`. Crea el pase del propio padre; la cédula y los nombres los lee de `ms-identidades` (`internos/padres/<perfil_id>/`). 409 si no es padre activo del plantel. |
-| `GET /api/v1/cuidadores/internos/autorizaciones/<id>/verificacion/?institucion_id=` | Solo `ms-retiros`, con `X-Internal-Service-Token`. Dice si puede retirar hoy y por qué. |
+| `GET /api/v1/cuidadores/internos/autorizaciones/<id>/verificacion/?institucion_id=` | Solo `ms-retiros`, con `X-Internal-Service-Token`, antes de emitir, validar o confirmar. Dice si puede retirar hoy y por qué. `solicitada_por_perfil_id` es el padre que la pidió: a él se le avisa de la entrega. |
+| `GET /api/v1/cuidadores/internos/autorizaciones/<id>/ficha/?institucion_id=` | Solo `ms-retiros`, con `X-Internal-Service-Token`, para la puerta. Nombres, cédula y foto de quien retira, sin teléfono ni correo. El titular va sin foto: la puerta la pide a `ms-identidades`. 409 si la firma no cuadra. |
 
 El listado admite los filtros `estado`, `tipo` y `estudiante_id`; 20 por página, máximo 100.
 
@@ -147,11 +148,10 @@ cifrado son los de `shared/fotos_documento.py`: cabecera, máximo 5 MB y 20 mega
 ## Pendiente
 
 - Avisar al colegio cuando se abre un conflicto; hoy queda en auditoría y en `GET .../conflictos/`.
-- Mostrar al colegio las dos fotos de un conflicto (BE-5.2).
+- Mostrar al colegio las dos fotos de un conflicto.
 - Corregir en `ms-auth` una cuenta que ya se creó con el correo equivocado.
-- Que `ms-retiros` consulte la verificación al validar un pase en la puerta (#34); al emitir ya lo hace.
 - Retirar el pase del titular cuando `ms-estudiantes` revoca el vínculo. Hoy `ms-retiros` exige el vínculo vigente antes de emitir al padre.
-- Que bloquear una cédula anule al instante los pases ya emitidos; hoy lo cubre la verificación (#34).
+- Que bloquear una cédula anule al instante los pases ya emitidos. Hoy el pase sigue activo, pero la puerta lo niega: `ms-retiros` consulta la verificación al validar y al confirmar la entrega.
 
 ## Configuración
 
