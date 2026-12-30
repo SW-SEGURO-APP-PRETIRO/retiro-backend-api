@@ -1,4 +1,4 @@
-"""Pruebas del WebSocket de notificaciones y presencia (HU-25, HU-27, HU-28).
+"""Pruebas del WebSocket de notificaciones (HU-25, HU-27).
 
 El handshake real (firma, claims, URL) se prueba en test_ws_auth.py.
 Aquí el primer mensaje también es obligatorio: un reemplazo de
@@ -12,7 +12,7 @@ from channels.db import database_sync_to_async
 from channels.testing import WebsocketCommunicator
 
 from core.consumers import NotificacionesConsumer
-from core.services import crear_y_emitir_notificacion, enviar_mensaje_sala
+from core.services import crear_y_emitir_notificacion
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -234,23 +234,6 @@ async def test_no_recibe_notificacion_de_otro_usuario(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_presencia_se_avisa_a_los_demas_de_la_institucion(monkeypatch):
-    comunicador_a, _ = await _conectar(_UsuarioFalso(id=1, institucion_id=4), monkeypatch)
-    try:
-        comunicador_b, _ = await _conectar(_UsuarioFalso(id=2, institucion_id=4), monkeypatch)
-        try:
-            mensaje = await comunicador_a.receive_json_from()
-            assert mensaje == {"evento": "presencia.cambio", "usuario_id": 2, "conectado": True}
-        finally:
-            await comunicador_b.disconnect()
-
-        mensaje = await comunicador_a.receive_json_from()
-        assert mensaje == {"evento": "presencia.cambio", "usuario_id": 2, "conectado": False}
-    finally:
-        await comunicador_a.disconnect()
-
-
-@pytest.mark.asyncio
 async def test_admin_sistema_recibe_broadcast_de_grupo_si_es_el_destinatario(monkeypatch):
     comunicador, _ = await _conectar(_UsuarioFalso(id=9, rol="ADMIN_SISTEMA", institucion_id=None), monkeypatch)
     try:
@@ -275,51 +258,19 @@ async def test_admin_no_recibe_la_notificacion_de_otro_admin_en_broadcast_de_gru
 
 
 @pytest.mark.asyncio
-async def test_mensaje_de_sala_general_llega_a_los_demas_de_la_institucion(monkeypatch):
-    comunicador, _ = await _conectar(_UsuarioFalso(id=1, institucion_id=4), monkeypatch)
+async def test_el_chat_y_la_presencia_ya_no_pasan_por_este_socket(monkeypatch):
+    """Los atiende ms-chat en /ws/chat/ (#43)."""
+    primero, _ = await _conectar(_UsuarioFalso(id=1), monkeypatch)
+    segundo, _ = await _conectar(_UsuarioFalso(id=2), monkeypatch)
     try:
-        await _enviar_mensaje(_UsuarioFalso(id=2, institucion_id=4), institucion_id=4, contenido="Hola")
-        mensaje = await comunicador.receive_json_from()
-        assert mensaje["evento"] == "chat.mensaje"
-        assert mensaje["mensaje"]["autor_id"] == 2
-        assert mensaje["mensaje"]["contenido"] == "Hola"
+        await primero.send_json_to({"evento": "ping"})
+        assert await primero.receive_json_from() == {"evento": "pong"}
+        await primero.send_json_to({"evento": "chat.leer", "mensaje_id": 1})
+        assert await primero.receive_json_from() == {"evento": "error", "codigo": "EVENTO_DESCONOCIDO"}
+        assert await primero.receive_nothing(timeout=0.2)
     finally:
-        await comunicador.disconnect()
-
-
-@pytest.mark.asyncio
-async def test_mensaje_de_sala_general_no_llega_a_otra_institucion(monkeypatch):
-    comunicador, _ = await _conectar(_UsuarioFalso(id=1, institucion_id=7), monkeypatch)
-    try:
-        await _enviar_mensaje(_UsuarioFalso(id=2, institucion_id=4), institucion_id=4, contenido="Hola")
-        assert await comunicador.receive_nothing(timeout=0.2)
-    finally:
-        await comunicador.disconnect()
-
-
-@pytest.mark.asyncio
-async def test_chat_leer_avisa_el_estado_de_entrega_a_la_sala(monkeypatch):
-    """Estado de entrega (documento de arquitectura 3.4): marcar "chat.leer" por
-    WebSocket avisa en vivo a los demás de la sala."""
-    comunicador_a, _ = await _conectar(_UsuarioFalso(id=1, institucion_id=4), monkeypatch)
-    try:
-        mensaje = await _enviar_mensaje(_UsuarioFalso(id=1, institucion_id=4), institucion_id=4, contenido="Hola")
-        eco = await comunicador_a.receive_json_from()
-        assert eco["evento"] == "chat.mensaje"
-
-        comunicador_b, _ = await _conectar(_UsuarioFalso(id=2, institucion_id=4), monkeypatch)
-        try:
-            presencia = await comunicador_a.receive_json_from()
-            assert presencia["evento"] == "presencia.cambio"
-
-            await comunicador_b.send_json_to({"evento": "chat.leer", "mensaje_id": mensaje.pk})
-            recibido = await comunicador_a.receive_json_from()
-            assert recibido["evento"] == "chat.leido"
-            assert recibido["lectura"] == {"mensaje_id": mensaje.pk, "sala": mensaje.sala_id, "usuario_id": 2}
-        finally:
-            await comunicador_b.disconnect()
-    finally:
-        await comunicador_a.disconnect()
+        await primero.disconnect()
+        await segundo.disconnect()
 
 
 @database_sync_to_async
@@ -328,8 +279,3 @@ def _crear_notificacion(**kwargs):
     kwargs.setdefault("titulo", "Retiro confirmado")
     kwargs.setdefault("mensaje", "Tu hijo fue retirado.")
     return crear_y_emitir_notificacion(**kwargs)
-
-
-@database_sync_to_async
-def _enviar_mensaje(usuario, **kwargs):
-    return enviar_mensaje_sala(usuario, **kwargs)
