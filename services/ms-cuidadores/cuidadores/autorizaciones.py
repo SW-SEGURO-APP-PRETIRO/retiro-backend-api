@@ -14,6 +14,7 @@ from django.db import connection, transaction
 from django.db.models import OuterRef, Q, QuerySet, Subquery
 from django.utils import timezone
 
+from cuidadores import avisos
 from cuidadores.bloqueos import bloqueo_activo, esta_bloqueada
 from cuidadores.firma import firma_valida, firmar
 from cuidadores.models import AutorizacionCuidador, Cuidador, PropuestaFijo
@@ -30,7 +31,6 @@ from cuidadores.services import (
     registrar_fijo,
     registrar_temporal,
 )
-from shared import event_bus
 from shared.event_bus import VERSION_EVENTO
 
 logger = logging.getLogger(__name__)
@@ -38,8 +38,6 @@ Estado = AutorizacionCuidador.Estado
 
 CUPO = 5
 MAX_DIAS_TEMPORAL = 7
-# La consume ms-retiros (BE-3.3) para invalidar los pases. Propuesta en #41.
-COLA_REVOCACIONES = "retiros.revocaciones"
 
 
 class AutorizacionNoEncontrada(Exception):
@@ -275,7 +273,8 @@ def rechazar(actor, autorizacion_id: int, *, motivo: str = "") -> AutorizacionCu
 def revocar(actor, autorizacion_id: int, *, vinculos: Vinculos) -> AutorizacionCuidador:
     """El padre o el colegio cancelan una autorización vigente. Libera el cupo.
 
-    Al confirmarse, publica `autorizacion.revocada` para que ms-retiros invalide los pases.
+    Deja `autorizacion.revocada` en el outbox, en la misma transacción, para que ms-retiros invalide los
+    pases aunque RabbitMQ esté caído en este momento (`avisos.py`).
     """
     exigir(actor, "PADRE", "ADMIN_ESCOLAR")
     autorizacion = _tomar(actor, autorizacion_id)
@@ -297,8 +296,7 @@ def revocar(actor, autorizacion_id: int, *, vinculos: Vinculos) -> AutorizacionC
     autorizacion.revocada_por_id = actor.id
     autorizacion.revocada_en = timezone.now()
     _cambiar_estado(autorizacion, Estado.REVOCADO)
-    evento = _evento_revocada(autorizacion, actor)
-    transaction.on_commit(lambda: _publicar(evento))
+    avisos.encolar(_evento_revocada(autorizacion, actor))
     return autorizacion
 
 
@@ -515,15 +513,3 @@ def _evento_revocada(autorizacion: AutorizacionCuidador, actor) -> dict:
         "perfil_id": autorizacion.cuidador.perfil_id,
         "revocada_en": autorizacion.revocada_en.isoformat(),
     }
-
-
-def _publicar(evento: dict) -> None:
-    """Corre después del commit: la revocación ya quedó guardada y no se deshace."""
-    try:
-        event_bus.publicar(COLA_REVOCACIONES, evento)
-    except Exception:
-        logger.exception(
-            "No se publicó autorizacion.revocada (autorizacion_id=%s, event_id=%s)",
-            evento["autorizacion_id"],
-            evento["event_id"],
-        )

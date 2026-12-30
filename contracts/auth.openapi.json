@@ -466,7 +466,7 @@
           "cuentas"
         ],
         "summary": "Bloquear una cuenta",
-        "description": "Solo `ADMIN_SISTEMA` con `step_up`. Revoca todos sus tokens y publica `cuenta.bloqueada` para que `ms-retiros` invalide sus pases. Responde 409 si es la cuenta de quien la pide: así siempre queda un `ADMIN_SISTEMA` activo. Con 503 puede haber quedado bloqueada sin revocar sus tokens o sin enviar el aviso: repetir la llamada completa lo que faltó.",
+        "description": "Solo `ADMIN_SISTEMA` con `step_up`. Revoca todos sus tokens y deja `cuenta.bloqueada` para que `ms-retiros` invalide sus pases. El aviso se guarda en la misma transacción: si RabbitMQ no responde, la llamada termina igual y un proceso lo reintenta. Responde 409 si es la cuenta de quien la pide: así siempre queda un `ADMIN_SISTEMA` activo. Con 503 puede haber quedado bloqueada sin revocar sus tokens: repetir la llamada completa lo que faltó.",
         "security": [
           {
             "bearerAccess": []

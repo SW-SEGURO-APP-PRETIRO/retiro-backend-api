@@ -73,7 +73,7 @@ Levantar el bloqueo lo deja inactivo como historial. Ambos se auditan sin la cé
 
 ## Retención de la foto (`cuidadores/retencion.py`)
 
-Un cron ejecuta `python manage.py aplicar_retencion`, por ejemplo cada hora:
+En Compose, `ms-cuidadores-retencion` ejecuta `python manage.py aplicar_retencion` cada hora:
 
 1. Pasa a `COMPLETADA` cada temporal aprobado cuyo último día ya terminó.
 2. Borra del almacén la foto del fijo o temporal que no tiene ninguna autorización `PENDIENTE` ni
@@ -128,11 +128,15 @@ Todos fallan cerrados: si no responden, no se concede nada y la respuesta es 503
 
 ## Eventos
 
-Al confirmarse una revocación se publica `autorizacion.revocada` en la cola `retiros.revocaciones`,
-para que `ms-retiros` invalide los pases. Lleva `version`, `event_id`, `tipo`, `ocurrido_en`,
+Al revocar se deja `autorizacion.revocada` para la cola `retiros.revocaciones`, para que `ms-retiros`
+anule los pases que incluyen esa autorización. Lleva `version`, `event_id`, `tipo`, `ocurrido_en`,
 `institucion_id`, `actor_id`, `autorizacion_id`, `estudiante_id`, `cuidador_id`, `perfil_id` y
-`revocada_en`; no lleva nombres ni cédula. Si RabbitMQ no responde, la revocación se mantiene y el
-fallo queda en el log: hasta que exista una bandeja de salida (#41), ese evento se pierde.
+`revocada_en`; no lleva nombres ni cédula.
+
+El aviso se guarda como `AvisoPendiente` en la misma transacción que la revocación (outbox, como en
+`ms-identidades`). Al confirmarse se intenta enviar enseguida; si RabbitMQ no responde, el worker
+`ms-cuidadores-worker` (`python manage.py enviar_avisos`) lo reintenta hasta que sale y luego lo borra.
+Puede llegar dos veces con el mismo `event_id`; anular dos veces los mismos pases no cambia nada.
 
 ## Foto del documento (`cuidadores/fotos.py`)
 
@@ -145,13 +149,9 @@ cifrado son los de `shared/fotos_documento.py`: cabecera, máximo 5 MB y 20 mega
 - Avisar al colegio cuando se abre un conflicto; hoy queda en auditoría y en `GET .../conflictos/`.
 - Mostrar al colegio las dos fotos de un conflicto (BE-5.2).
 - Corregir en `ms-auth` una cuenta que ya se creó con el correo equivocado.
-- Conectar el puerto `Cuentas` con `ms-auth`, `ms-identidades` y el correo SMTP.
-- Guardar las fotos en MinIO (BE-5.2). Mientras tanto, `aplicar_retencion` termina con error.
-- Que `ms-retiros` consulte la verificación antes de emitir y de validar un pase (BE-3.x).
-- Programar el cron de `aplicar_retencion` (necesita MinIO, BE-5.2).
-- Que `ms-estudiantes` llame a la ruta interna al vincular a un padre, y retirar su pase al revocar el vínculo.
-- Bandeja de salida para no perder `autorizacion.revocada` si RabbitMQ no responde (#41).
-- Registrar el servicio en el gateway (#47).
+- Que `ms-retiros` consulte la verificación al validar un pase en la puerta (#34); al emitir ya lo hace.
+- Retirar el pase del titular cuando `ms-estudiantes` revoca el vínculo. Hoy `ms-retiros` exige el vínculo vigente antes de emitir al padre.
+- Que bloquear una cédula anule al instante los pases ya emitidos; hoy lo cubre la verificación (#34).
 
 ## Configuración
 

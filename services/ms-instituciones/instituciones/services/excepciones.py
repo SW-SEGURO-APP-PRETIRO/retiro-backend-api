@@ -1,5 +1,8 @@
 """Excepciones de dominio para ms-instituciones."""
 
+# Mensaje genérico para el formulario público de postulación (evita enumerar RUC, correo o cédula).
+MENSAJE_CONFLICTO_POSTULACION = "No se pudo registrar la postulación con esos datos."
+
 
 class EstadoInstitucionInvalidoError(ValueError):
     """Se lanza cuando una transición de estado de institución no es válida."""

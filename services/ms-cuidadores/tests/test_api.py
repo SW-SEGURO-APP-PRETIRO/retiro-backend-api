@@ -10,7 +10,7 @@ from django.conf import settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from cuidadores import autorizaciones, puertos
+from cuidadores import avisos, puertos
 from cuidadores.autorizaciones import _crear, autorizar_titular
 from cuidadores.models import AutorizacionCuidador, Cuidador, PropuestaFijo
 from shared import jwt_auth
@@ -456,7 +456,7 @@ def test_revoca_otro_representante_del_estudiante(monkeypatch):
 
 def test_revocar_publica_el_evento(monkeypatch, django_capture_on_commit_callbacks):
     publicados = []
-    monkeypatch.setattr(autorizaciones.event_bus, "publicar", lambda cola, evento: publicados.append(evento))
+    monkeypatch.setattr(avisos.event_bus, "publicar", lambda cola, evento: publicados.append(evento))
     pk = fila().pk
     with django_capture_on_commit_callbacks(execute=True):
         assert cliente().post(f"{URL}{pk}/revocar/").status_code == 200

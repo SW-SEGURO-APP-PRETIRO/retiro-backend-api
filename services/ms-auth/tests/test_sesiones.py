@@ -221,11 +221,14 @@ def test_los_fallos_del_ingreso_no_bloquean_la_reautenticacion(abrir, ingresar, 
 # --- Bloqueo de la cuenta y recuperación ---
 
 
-def test_bloquear_revoca_todo_y_avisa(abrir, ingresar, enviar, cola, reloj, redis_falso):
+def test_bloquear_revoca_todo_y_avisa(
+    abrir, ingresar, enviar, cola, reloj, redis_falso, django_capture_on_commit_callbacks
+):
     usuario, codigo, tokens = abrir()
     _, _, ajenos = abrir(email="ajena@example.com")
     delicado = reautenticar(enviar, tokens, codigo()).json()["datos"]
-    services.bloquear_cuenta(usuario.pk, actor_id=1)
+    with django_capture_on_commit_callbacks(execute=True):
+        services.bloquear_cuenta(usuario.pk, actor_id=1)
     assert not any(map(vive, (tokens["access"], tokens["refresh"], delicado["access"])))
     assert vive(ajenos["access"]) and vive(ajenos["refresh"])
     reloj.avanzar(30)
@@ -233,25 +236,31 @@ def test_bloquear_revoca_todo_y_avisa(abrir, ingresar, enviar, cola, reloj, redi
     ((nombre, evento),) = cola
     assert nombre == "retiros.revocaciones"
     assert evento.pop("ocurrido_en")
+    assert evento.pop("event_id")
+    assert evento.pop("version") == event_bus.VERSION_EVENTO
     assert evento == {"tipo": "cuenta.bloqueada", "institucion_id": None, "actor_id": 1, "usuario_id": usuario.pk}
     assert CORREO not in str(cola)
     assert redis_falso.get(f"retiros:cuenta_revocada:{usuario.pk}:todos")
 
 
-@pytest.mark.parametrize("falla", ["redis", "rabbitmq"])
-def test_si_algo_falla_la_cuenta_queda_bloqueada_y_se_puede_repetir(falla, abrir, enviar, cola, redis_falso, monkeypatch):
+def test_si_redis_falla_la_cuenta_queda_bloqueada_y_se_puede_repetir(
+    abrir, enviar, cola, redis_falso, monkeypatch, django_capture_on_commit_callbacks
+):
     usuario, _, tokens = abrir()
 
     def caido(*args, **opciones):
-        raise redis.ConnectionError if falla == "redis" else OSError
+        raise redis.ConnectionError
 
     with monkeypatch.context() as caida:
-        caida.setattr(*((redis_falso, "hgetall") if falla == "redis" else (event_bus, "publicar")), caido)
+        caida.setattr(redis_falso, "hgetall", caido)
+        # El aviso sale después de intentar cortar los tokens, aunque esta llamada responda 503.
         with pytest.raises(ServicioNoDisponible):
             services.bloquear_cuenta(usuario.pk, actor_id=1)
     assert rechazo(enviar("refresh", refresh=tokens["refresh"])) == INVALIDO
-    services.bloquear_cuenta(usuario.pk, actor_id=1)
-    assert not vive(tokens["access"]) and len(cola) == 1
+    # Repetir el bloqueo manda otro aviso, y los dos anulan lo mismo.
+    with django_capture_on_commit_callbacks(execute=True):
+        services.bloquear_cuenta(usuario.pk, actor_id=1)
+    assert not vive(tokens["access"]) and len(cola) == 2
 
 
 def test_bloquear_una_cuenta_inexistente(db, cola):

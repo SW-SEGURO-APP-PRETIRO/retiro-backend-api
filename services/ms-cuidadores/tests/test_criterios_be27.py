@@ -10,7 +10,7 @@ import yaml
 from django.core.management import call_command
 from drf_spectacular.generators import SchemaGenerator
 
-from cuidadores import autorizaciones, puertos
+from cuidadores import avisos, puertos
 from cuidadores.autorizaciones import _crear
 from cuidadores.models import AutorizacionCuidador, Cuidador, PersonaBloqueada
 from shared.fotos_documento import MAGIC_PNG, descifrar_foto_documento
@@ -108,7 +108,7 @@ def test_el_bloqueo_es_solo_para_ese_estudiante():
 
 def test_revocar_para_un_estudiante_no_afecta_a_otro(monkeypatch, django_capture_on_commit_callbacks):
     publicados = []
-    monkeypatch.setattr(autorizaciones.event_bus, "publicar", lambda cola, evento: publicados.append(evento))
+    monkeypatch.setattr(avisos.event_bus, "publicar", lambda cola, evento: publicados.append(evento))
     del_5 = fila(1)
     del_6 = _crear(del_5.cuidador, 6, PADRE, "APROBADA")
 
