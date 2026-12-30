@@ -1,0 +1,186 @@
+"""Criterios de aceptación de BE-3.6 (#36): publicar retiro.confirmado y pase.emitido."""
+import json
+import logging
+
+import pytest
+from django.core.management import call_command
+from django.db import OperationalError, transaction
+
+from retiros import publicacion
+from retiros.almacen import AlmacenEnMemoria, usar
+from retiros.models import AvisoPendiente, PaseQR
+from shared.event_bus import CATALOGO_EVENTOS_MINIMO
+from tests.conftest import (
+    CUENTA,
+    DEL_PADRE,
+    DEL_PADRE_HERMANO,
+    ESTUDIANTE,
+    GUARDIA,
+    HERMANO,
+    abrir,
+    cliente,
+    estatico,
+    local,
+    rotar,
+)
+from tests.test_criterios_be35 import _consumido, _ficha_hermano, confirmar
+
+pytestmark = pytest.mark.django_db
+
+COLAS = ["audit.events", "notificaciones.eventos"]
+
+
+@pytest.fixture(autouse=True)
+def memoria():
+    caja = AlmacenEnMemoria()
+    usar(caja)
+    yield caja
+    usar(None)
+
+
+@pytest.fixture(autouse=True)
+def rabbitmq(monkeypatch):
+    """Doble de RabbitMQ: guarda lo publicado y puede simular una caída."""
+
+    class Doble:
+        caido = False
+        enviados: list = []
+
+        def publicar(self, cola, evento):
+            if self.caido:
+                raise ConnectionError("sin conexión")
+            self.enviados.append((cola, json.loads(json.dumps(evento))))
+            return evento
+
+    doble = Doble()
+    doble.enviados = []
+    monkeypatch.setattr(publicacion.event_bus, "publicar", doble.publicar)
+    return doble
+
+
+def _de(rabbitmq, tipo):
+    return [evento for _cola, evento in rabbitmq.enviados if evento["tipo"] == tipo]
+
+
+def test_abrir_publica_pase_emitido_una_vez_y_rotar_no(reloj, rabbitmq, django_capture_on_commit_callbacks):
+    with django_capture_on_commit_callbacks(execute=True):
+        respuesta = abrir()
+        assert rotar(respuesta.json()["sesion_id"]).status_code == 200
+    assert respuesta.status_code == 201
+    assert [cola for cola, _ in rabbitmq.enviados] == COLAS
+    auditoria, aviso = (evento for _cola, evento in rabbitmq.enviados)
+    assert auditoria["event_id"] == aviso["event_id"]
+    assert auditoria["tipo"] == aviso["tipo"] == "pase.emitido"
+    assert auditoria["tipo"] in CATALOGO_EVENTOS_MINIMO
+    assert auditoria["categoria"] == "OPERATIVA" and auditoria["resultado"] == "EXITO"
+    assert auditoria["actor_id"] == CUENTA
+    assert auditoria["detalle"]["tipo_pase"] == "DINAMICO"
+    assert auditoria["detalle"]["estudiante_ids"] == [ESTUDIANTE]
+    assert auditoria["detalle"]["emisor_id"] == CUENTA
+    assert aviso["destinatario_ids"] == [CUENTA]
+    assert aviso["titulo"] == aviso["mensaje"] == "Pase emitido"
+    assert aviso["detalle"] == auditoria["detalle"]
+    texto = json.dumps(rabbitmq.enviados)
+    assert respuesta.json()["token"] not in texto
+    assert "Luis" not in texto and "Paz" not in texto
+    assert "foto" not in texto and "hash_token" not in texto
+    assert not AvisoPendiente.objects.exists()
+
+
+def test_el_estatico_avisa_al_crearlo_y_no_al_mostrarlo(reloj, rabbitmq, django_capture_on_commit_callbacks):
+    with django_capture_on_commit_callbacks(execute=True):
+        primero = estatico()
+        assert estatico().status_code == 200
+    assert primero.status_code == 201
+    assert [evento["tipo"] for _cola, evento in rabbitmq.enviados] == ["pase.emitido", "pase.emitido"]
+    assert rabbitmq.enviados[0][1]["detalle"]["tipo_pase"] == "ESTATICO"
+    assert rabbitmq.enviados[0][1]["detalle"]["sesion_id"] is None
+    assert primero.json()["token"] not in json.dumps(rabbitmq.enviados)
+
+
+def test_confirmar_publica_una_vez_aunque_se_repita(reloj, red, rabbitmq, django_capture_on_commit_callbacks):
+    _ficha_hermano(red)
+    guardia = cliente("GUARDIA", GUARDIA, sub="900")
+    with django_capture_on_commit_callbacks(execute=True):
+        token = _consumido(reloj, DEL_PADRE, DEL_PADRE_HERMANO)
+        assert confirmar(token, (ESTUDIANTE, HERMANO), quien=guardia).status_code == 201
+        assert confirmar(token, (ESTUDIANTE, HERMANO), quien=guardia).status_code == 200
+    retiros = [evento for evento in _de(rabbitmq, "retiro.confirmado") if evento.get("categoria") == "OPERATIVA"]
+    avisos = [evento for evento in _de(rabbitmq, "retiro.confirmado") if "destinatario_ids" in evento]
+    assert len(retiros) == len(avisos) == 1
+    assert retiros[0]["event_id"] == avisos[0]["event_id"]
+    assert retiros[0]["actor_id"] == 900
+    assert avisos[0]["destinatario_ids"] == [CUENTA]
+    assert avisos[0]["mensaje"] == "Retiro registrado"
+    assert retiros[0]["detalle"]["estudiante_ids"] == [ESTUDIANTE, HERMANO]
+    assert len(retiros[0]["detalle"]["retiro_ids"]) == 2
+    assert "puerta_id" in retiros[0]["detalle"] and "guardia_perfil_id" in retiros[0]["detalle"]
+    texto = json.dumps(_de(rabbitmq, "retiro.confirmado"))
+    assert token not in texto
+    assert "Luis" not in texto and "Lua" not in texto and "Paz" not in texto
+    assert "foto" not in texto
+    # Abrir el grupal también avisó, una sola vez.
+    assert len(_de(rabbitmq, "pase.emitido")) == 2
+
+
+def test_la_entrega_parcial_avisa_por_cada_pase(reloj, red, rabbitmq, django_capture_on_commit_callbacks):
+    _ficha_hermano(red)
+    with django_capture_on_commit_callbacks(execute=True):
+        token = _consumido(reloj, DEL_PADRE, DEL_PADRE_HERMANO)
+        assert confirmar(token, (ESTUDIANTE,)).status_code == 201
+        otro = _consumido(reloj, DEL_PADRE_HERMANO)
+        assert confirmar(otro, (HERMANO,)).status_code == 201
+    auditorias = [evento for evento in _de(rabbitmq, "retiro.confirmado") if evento.get("categoria") == "OPERATIVA"]
+    assert [evento["detalle"]["estudiante_ids"] for evento in auditorias] == [[ESTUDIANTE], [HERMANO]]
+
+
+def test_confirmar_sin_consumir_no_avisa_el_retiro(reloj, rabbitmq, django_capture_on_commit_callbacks):
+    with django_capture_on_commit_callbacks(execute=True):
+        reloj(local("12:50"))
+        token = abrir().json()["token"]
+        assert confirmar(token).status_code == 409
+    assert _de(rabbitmq, "retiro.confirmado") == []
+    assert len(_de(rabbitmq, "pase.emitido")) == 2
+
+
+def test_si_la_transaccion_se_revierte_no_queda_aviso(reloj, rabbitmq, django_capture_on_commit_callbacks):
+    with django_capture_on_commit_callbacks(execute=True):
+        with pytest.raises(RuntimeError), transaction.atomic():
+            abrir()
+            raise RuntimeError
+    assert (AvisoPendiente.objects.count(), PaseQR.objects.count(), rabbitmq.enviados) == (0, 0, [])
+
+
+def test_sin_rabbit_el_pase_queda_y_el_reintento_repite_el_evento(
+    reloj, rabbitmq, caplog, django_capture_on_commit_callbacks, monkeypatch
+):
+    # El comando cierra conexiones viejas; en SQLite en memoria eso vacía la base de la prueba.
+    from retiros.management.commands import enviar_avisos
+
+    monkeypatch.setattr(enviar_avisos, "close_old_connections", lambda: None)
+    rabbitmq.caido = True
+    with caplog.at_level(logging.WARNING), django_capture_on_commit_callbacks(execute=True):
+        token = abrir().json()["token"]
+    assert PaseQR.objects.count() == 1
+    assert token not in caplog.text
+    assert list(AvisoPendiente.objects.order_by("pk").values_list("cola", "intentos")) == [
+        ("audit.events", 1),
+        ("notificaciones.eventos", 0),
+    ]
+    cuerpos = [aviso.cuerpo for aviso in AvisoPendiente.objects.order_by("pk")]
+    rabbitmq.caido = False
+    call_command("enviar_avisos", "--una-vez")
+    assert not AvisoPendiente.objects.exists()
+    assert [evento for _cola, evento in rabbitmq.enviados] == [json.loads(cuerpo) for cuerpo in cuerpos]
+    assert rabbitmq.enviados[0][1]["event_id"] == rabbitmq.enviados[1][1]["event_id"]
+
+
+def test_si_falla_la_base_al_enviar_el_pase_se_mantiene(reloj, monkeypatch, django_capture_on_commit_callbacks):
+    def falla(*args, **kwargs):
+        raise OperationalError("db")
+
+    monkeypatch.setattr(publicacion, "enviar", falla)
+    with django_capture_on_commit_callbacks(execute=True):
+        assert abrir().status_code == 201
+    assert PaseQR.objects.count() == 1
+    assert AvisoPendiente.objects.count() == 2
