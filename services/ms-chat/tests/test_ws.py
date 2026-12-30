@@ -245,3 +245,29 @@ async def test_sin_presencia_el_chat_sigue(monkeypatch):
     await socket.send_json_to({"evento": "chat.enviar", "sala_id": sala, "contenido": "Hola"})
     await recibir(socket, "chat.mensaje")
     await socket.disconnect()
+
+
+async def test_al_reconectar_se_recupera_por_rest_lo_que_llego_mientras_tanto():
+    sala = await general()
+    token = access(2)
+    primero = await abrir()
+    await primero.send_json_to({"evento": "auth", "token": token})
+    assert await primero.receive_json_from() == {"evento": "auth.ok"}
+    await primero.disconnect()
+
+    ana = await entrar(1)
+    await ana.send_json_to({"evento": "chat.enviar", "sala_id": sala, "contenido": "Sin conexión"})
+    await recibir(ana, "chat.mensaje")
+
+    # El mismo access sirve mientras no venza. Lo perdido no se repite por el socket: se pide por REST.
+    segundo = await abrir()
+    await segundo.send_json_to({"evento": "auth", "token": token})
+    assert await segundo.receive_json_from() == {"evento": "auth.ok"}
+    await nada_de(segundo, "chat.mensaje")
+    pagina = await database_sync_to_async(lambda: cliente(token).get(f"/api/v1/chat/salas/{sala}/mensajes/").data)()
+    assert [m["contenido"] for m in pagina["mensajes"]] == ["Sin conexión"]
+
+    await ana.send_json_to({"evento": "chat.enviar", "sala_id": sala, "contenido": "De vuelta"})
+    assert (await recibir(segundo, "chat.mensaje"))["mensaje"]["contenido"] == "De vuelta"
+    await ana.disconnect()
+    await segundo.disconnect()
