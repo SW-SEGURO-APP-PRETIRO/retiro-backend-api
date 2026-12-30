@@ -625,6 +625,10 @@ services:
       DB_NAME: db_retiros
       DB_USER: usr_retiros
       DB_PASSWORD: ${DB_RETIROS_PASSWORD:?Set DB_RETIROS_PASSWORD in .env}
+      AVISOS_ESPERA_SEGUNDOS: ${AVISOS_ESPERA_SEGUNDOS:-5}
+      AVISOS_LOTE: ${AVISOS_LOTE:-100}
+      AVISOS_ARRENDAMIENTO_SEGUNDOS: ${AVISOS_ARRENDAMIENTO_SEGUNDOS:-60}
+      AVISOS_MAX_INTENTOS_CUERPO: ${AVISOS_MAX_INTENTOS_CUERPO:-5}
       # No firma ni descifra. settings.py exige las dos rutas para arrancar.
       HMAC_PASES_KEY_PATH: /run/secrets/jwt_public_key
       FERNET_KEY_PATH: /run/secrets/jwt_public_key

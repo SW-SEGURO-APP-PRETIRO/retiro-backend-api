@@ -162,9 +162,10 @@ class AvisoPendiente(models.Model):
 
     Se guarda en la misma transacción que el pase o la entrega. Si RabbitMQ está caído, el hecho
     no se deshace y el aviso espera aquí hasta que `enviar_avisos` lo publique. Al publicarse se
-    borra. `cuerpo` es el evento en JSON y solo lleva identificadores. No entra en las 25 tablas:
-    es la cola de salida, como `EvidenciaHuerfana`. `clave` impide guardar dos veces el mismo
-    hecho en la misma cola.
+    borra. `cuerpo` es el evento en JSON: identificadores, la frase genérica de la bandeja y, en
+    la copia de auditoría, categoría, resultado e IP. No entra en las 25 tablas: es la cola de
+    salida, como `EvidenciaHuerfana`. `clave` impide guardar dos veces el mismo hecho en la misma
+    cola. `reclamado_en` lo aparta mientras un proceso lo envía.
     """
 
     class Cola(models.TextChoices):
@@ -175,6 +176,10 @@ class AvisoPendiente(models.Model):
     clave = models.CharField(max_length=80)
     cuerpo = models.TextField()
     intentos = models.PositiveIntegerField(default=0)
+    # Tomado por un envío. Otro proceso no publica la misma fila hasta que venza.
+    reclamado_en = models.DateTimeField(null=True)
+    # El cuerpo no se puede publicar. Un fallo de red no lo marca: ese se reintenta.
+    detenido = models.BooleanField(default=False)
     creado_en = models.DateTimeField(default=timezone.now)
 
     class Meta:

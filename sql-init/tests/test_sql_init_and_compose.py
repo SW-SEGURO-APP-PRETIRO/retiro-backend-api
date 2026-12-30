@@ -1049,6 +1049,10 @@ def test_compose_registra_el_publicador_de_ms_retiros():
     assert worker["environment"]["HMAC_PASES_KEY_PATH"] == "/run/secrets/jwt_public_key"
     assert worker["environment"]["FERNET_KEY_PATH"] == "/run/secrets/jwt_public_key"
     assert worker["environment"]["PYTHONUNBUFFERED"] == "1"
+    assert worker["environment"]["AVISOS_ESPERA_SEGUNDOS"] == "5"
+    assert worker["environment"]["AVISOS_LOTE"] == "100"
+    assert worker["environment"]["AVISOS_ARRENDAMIENTO_SEGUNDOS"] == "60"
+    assert worker["environment"]["AVISOS_MAX_INTENTOS_CUERPO"] == "5"
     tls = ("DB_ENCRYPT", "DB_TRUST_SERVER_CERTIFICATE", "DB_SERVER_CERTIFICATE")
     for variable in tls:
         assert worker["environment"][variable] == services["ms-auth-worker"]["environment"][variable]

@@ -70,15 +70,15 @@ estudiante o, si no tiene, la de su curso.
 
 Al abrir una sesión, al crear el estático y al confirmar una entrega, el aviso queda en `AvisoPendiente` dentro de la misma transacción. Son `pase.emitido` y `retiro.confirmado`, cada uno en `audit.events` y en `notificaciones.eventos`, con el mismo `event_id`. Rotar no avisa: es el mismo pase con otro token. Volver a mostrar el estático, o repetir la misma entrega, tampoco.
 
-El cuerpo lleva identificadores. No lleva nombres, cédula, token ni la clave de la foto. El destinatario del aviso es la cuenta que pidió el pase (`emisor_id`): el padre en el titular y en el temporal, y el fijo cuando el QR lo pidió él. El texto de la pantalla bloqueada lo arma `ms-notificaciones`.
+El cuerpo lleva identificadores y la frase genérica de la bandeja. En la copia de auditoría van también la categoría, el resultado y la IP. No lleva nombres, cédula, token ni la clave de la foto. El destinatario del aviso es la cuenta que pidió el pase (`emisor_id`): el padre en el titular y en el temporal, y el fijo cuando el QR lo pidió él. El texto de la pantalla bloqueada lo arma `ms-notificaciones`.
 
-El primer intento sale en otro hilo, para que un broker que no contesta no deje esperando la respuesta. Si RabbitMQ no responde, el pase o la entrega ya quedaron. Un proceso aparte, `ms-retiros-avisos`, lo reintenta:
+El primer intento sale en otro hilo, para que un broker que no contesta no deje esperando la respuesta. Si RabbitMQ no responde, el pase o la entrega ya quedaron. Un proceso aparte, `ms-retiros-avisos`, lo reintenta. La espera, el lote y el arriendo salen de `AVISOS_ESPERA_SEGUNDOS`, `AVISOS_LOTE` y `AVISOS_ARRENDAMIENTO_SEGUNDOS`.
 
 ```bash
 python manage.py enviar_avisos
 ```
 
-Una copia puede salir dos veces. Las dos llevan el mismo `event_id` y el receptor descarta la repetida.
+Dos envíos a la vez no publican la misma fila: queda arrendada. Si el proceso muere después de que el broker aceptó y antes de borrar, el reintento repite el mismo `event_id`. Un cuerpo ilegible se aparta al agotar `AVISOS_MAX_INTENTOS_CUERPO` y no frena al resto. Un fallo de red no aparta: se reintenta.
 
 ## Revocaciones (`retiros/revocaciones.py`)
 

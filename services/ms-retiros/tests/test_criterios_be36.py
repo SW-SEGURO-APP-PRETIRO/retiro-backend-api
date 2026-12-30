@@ -189,10 +189,68 @@ def test_el_envio_tras_guardar_no_espera_a_rabbit(monkeypatch):
         def start(self):
             vistos["arranco"] = True
 
+        def join(self, timeout=None):
+            vistos["espero"] = True
+
     monkeypatch.setattr(publicacion.threading, "Thread", Hilo)
     enviar_en_segundo_plano(lambda: vistos.setdefault("corrio", True))
     assert vistos["daemon"] is True and vistos["arranco"] is True
     assert "corrio" not in vistos
+
+
+def test_dos_envios_no_publican_la_fila_que_ya_esta_arrendada(rabbitmq, monkeypatch):
+    cuerpo = json.dumps({"event_id": "e-1", "version": "1.0", "tipo": "pase.emitido"})
+    AvisoPendiente.objects.create(cola="audit.events", clave="pase.emitido:7", cuerpo=cuerpo)
+    AvisoPendiente.objects.create(cola="notificaciones.eventos", clave="pase.emitido:7", cuerpo=cuerpo)
+    veces = {"n": 0}
+
+    def publicar(cola, evento):
+        veces["n"] += 1
+        if veces["n"] == 1:
+            publicacion.enviar()
+        rabbitmq.enviados.append((cola, json.loads(json.dumps(evento))))
+
+    monkeypatch.setattr(publicacion.event_bus, "publicar", publicar)
+    publicacion.enviar()
+    assert len(rabbitmq.enviados) == 2
+    assert {cola for cola, _ in rabbitmq.enviados} == set(COLAS)
+    assert rabbitmq.enviados[0][1]["event_id"] == rabbitmq.enviados[1][1]["event_id"]
+    assert not AvisoPendiente.objects.exists()
+
+
+def test_un_cuerpo_ilegible_no_frena_y_se_aparta(rabbitmq, settings):
+    settings.AVISOS_MAX_INTENTOS_CUERPO = 2
+    malo = AvisoPendiente.objects.create(cola="audit.events", clave="pase.emitido:1", cuerpo="{")
+    bueno = AvisoPendiente.objects.create(
+        cola="notificaciones.eventos",
+        clave="pase.emitido:1",
+        cuerpo=json.dumps({"event_id": "e-2", "version": "1.0", "tipo": "pase.emitido"}),
+    )
+    assert publicacion.enviar() == 1
+    malo.refresh_from_db()
+    assert (malo.intentos, malo.detenido, malo.reclamado_en) == (1, False, None)
+    assert not AvisoPendiente.objects.filter(pk=bueno.pk).exists()
+    assert rabbitmq.enviados[0][1]["event_id"] == "e-2"
+    publicacion.enviar()
+    malo.refresh_from_db()
+    assert malo.detenido is True and malo.intentos == 2
+    assert publicacion.enviar() == 0
+    malo.refresh_from_db()
+    assert malo.intentos == 2
+
+
+def test_un_fallo_de_red_no_aparta_el_aviso(rabbitmq, settings):
+    settings.AVISOS_MAX_INTENTOS_CUERPO = 1
+    aviso = AvisoPendiente.objects.create(
+        cola="audit.events",
+        clave="pase.emitido:9",
+        cuerpo=json.dumps({"event_id": "e-9", "version": "1.0", "tipo": "pase.emitido"}),
+        intentos=50,
+    )
+    rabbitmq.caido = True
+    assert publicacion.enviar() == 0
+    aviso.refresh_from_db()
+    assert aviso.detenido is False and aviso.intentos == 51 and aviso.reclamado_en is None
 
 
 def test_si_falla_la_base_al_enviar_el_pase_se_mantiene(reloj, monkeypatch, django_capture_on_commit_callbacks):
