@@ -97,5 +97,16 @@ PYTHONPATH=../.. python manage.py spectacular --settings=tests.settings --file .
 
 ## Transición
 
-`ms-notificaciones` conserva su propia copia del chat hasta BE-4.6 (#43). Las dos bases son independientes: lo que
-se escribe en una no aparece en la otra. El gateway ya apunta aquí (`CHAT_UPSTREAM`, `CHAT_WS_UPSTREAM`).
+`ms-notificaciones` ya no sirve el chat (BE-4.6, #43). El gateway envía aquí `/api/v1/chat/*` y `/ws/chat/`.
+Lo que un cliente del chat anterior debe cambiar:
+
+| Antes, en `ms-notificaciones` | Ahora |
+|---|---|
+| Chat y presencia por `/ws/notificaciones/` | Por `/ws/chat/`, un socket aparte. |
+| `institucion_id` en la consulta o el cuerpo | Se ignora: sale del JWT. |
+| `ADMIN_SISTEMA` en la sala general | No entra al chat. |
+| Los 100 mensajes más antiguos | Los 50 más recientes, y `antes_de` para el resto. |
+| `POST /salas/` responde siempre 201, o 409 si es a uno mismo | 201 si la crea, 200 si existía, 400 a uno mismo, 404 si es de otro plantel. |
+| `conectados` con objetos `{id, es_usted}` | Lista de ids. |
+
+Los mensajes anteriores no se copian a `db_chat`.
