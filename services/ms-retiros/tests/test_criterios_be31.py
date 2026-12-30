@@ -36,12 +36,18 @@ def dato(respuesta, codigo=201):
     return respuesta.json()
 
 
-# --- Las cuatro tablas, y SesionSalida es la sesión del QR ---
+# --- Las tablas, y SesionSalida es la sesión del QR ---
 
 
-def test_existen_las_cuatro_tablas_del_er():
+def test_existen_las_tablas_del_er():
     tablas = {t for t in connection.introspection.table_names() if t.startswith("retiros_")}
-    assert tablas == {"retiros_sesionsalida", "retiros_paseqr", "retiros_paseestudiante", "retiros_retiro"}
+    assert tablas == {
+        "retiros_sesionsalida",
+        "retiros_paseqr",
+        "retiros_paseestudiante",
+        "retiros_retiro",
+        "retiros_evidenciahuerfana",
+    }
 
 
 def test_sesion_salida_no_guarda_puerta_ni_jornada():
@@ -56,10 +62,13 @@ def test_retiro_un_solo_retiro_por_pase_y_por_dia_local(reloj):
     uno, otro = PaseQR.objects.order_by("pk")
     datos = {"institucion_id": PLANTEL, "guardia_perfil_id": 1, "puerta_id": 1, "estudiante_id": ESTUDIANTE}
     Retiro.objects.create(pase=uno, fecha_local="2027-01-11", **datos)
-    for pase, dia in ((uno, "2027-01-12"), (otro, "2027-01-11")):
-        with pytest.raises(IntegrityError), transaction.atomic():
-            Retiro.objects.create(pase=pase, fecha_local=dia, **datos)
-    Retiro.objects.create(pase=otro, fecha_local="2027-01-12", **datos)
+    # El mismo pase otro día sí: el QR estático reutiliza la fila y cada día es otra entrega.
+    Retiro.objects.create(pase=uno, fecha_local="2027-01-12", **datos)
+    with pytest.raises(IntegrityError), transaction.atomic():
+        Retiro.objects.create(pase=uno, fecha_local="2027-01-11", **datos)
+    with pytest.raises(IntegrityError), transaction.atomic():
+        Retiro.objects.create(pase=otro, fecha_local="2027-01-11", **datos)
+    Retiro.objects.create(pase=otro, fecha_local="2027-01-13", **datos)
 
 
 # --- El QR lleva un token de `secrets`; la base, solo el hash ---

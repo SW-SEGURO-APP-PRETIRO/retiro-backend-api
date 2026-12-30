@@ -129,7 +129,7 @@ class PaseEstudiante(models.Model):
 
 
 class Retiro(models.Model):
-    """Entrega de un estudiante. La registra BE-3.5; aquí solo existe la tabla."""
+    """Entrega de un estudiante. La escribe la confirmación del guardia (BE-3.5)."""
 
     institucion_id = models.PositiveBigIntegerField()
     pase = models.ForeignKey(PaseQR, on_delete=models.PROTECT, related_name="retiros")
@@ -144,7 +144,10 @@ class Retiro(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["pase", "estudiante_id"], name="uq_retiro_pase_estudiante"),
+            # El QR estático es la misma fila cada día: la entrega se distingue por fecha_local.
+            models.UniqueConstraint(
+                fields=["pase", "estudiante_id", "fecha_local"], name="uq_retiro_pase_estudiante_dia"
+            ),
             models.UniqueConstraint(
                 fields=["institucion_id", "estudiante_id", "fecha_local"], name="uq_retiro_estudiante_dia"
             ),
@@ -152,3 +155,14 @@ class Retiro(models.Model):
 
     def __str__(self):
         return f"Retiro {self.pk}"
+
+
+class EvidenciaHuerfana(models.Model):
+    """Objeto subido que no quedó en un `Retiro`. La purga lo borra en la siguiente vuelta."""
+
+    institucion_id = models.PositiveBigIntegerField()
+    clave = models.CharField(max_length=255, unique=True)
+    creada_en = models.DateTimeField(default=timezone.now)
+
+    def __str__(self):
+        return f"Evidencia huérfana {self.pk}"

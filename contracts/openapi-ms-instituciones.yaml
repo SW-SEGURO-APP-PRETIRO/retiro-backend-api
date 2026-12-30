@@ -536,6 +536,40 @@ paths:
               schema:
                 $ref: '#/components/schemas/DetalleError'
           description: ''
+  /api/v1/instituciones/internos/{id}/retencion/:
+    get:
+      operationId: api_v1_instituciones_internos_retencion_retrieve
+      description: Días de retención y zona del plantel, para el job que borra la
+        evidencia de entrega.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Internos
+      security:
+      - TokenServicioInterno: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RetencionInstitucionInterno'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: ''
   /api/v1/instituciones/mi-institucion/:
     get:
       operationId: api_v1_instituciones_mi_institucion_retrieve
@@ -1140,6 +1174,19 @@ components:
       - responsable
       - ruc
       - telefono
+    RetencionInstitucionInterno:
+      type: object
+      description: Solo lo que el job de purga necesita. Sin nombre, RUC ni contacto.
+      properties:
+        retencion_foto_entrega_dias:
+          type: integer
+          maximum: 365
+          minimum: 30
+        zona_horaria:
+          type: string
+      required:
+      - retencion_foto_entrega_dias
+      - zona_horaria
   securitySchemes:
     BearerJWT:
       type: http

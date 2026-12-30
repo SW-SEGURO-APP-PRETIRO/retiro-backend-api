@@ -24,6 +24,13 @@ class NombreInstitucionInternoSerializer(serializers.Serializer):
     nombre = serializers.CharField(read_only=True)
 
 
+class RetencionInstitucionInternoSerializer(serializers.Serializer):
+    """Solo lo que el job de purga necesita. Sin nombre, RUC ni contacto."""
+
+    retencion_foto_entrega_dias = serializers.IntegerField(min_value=30, max_value=365)
+    zona_horaria = serializers.CharField()
+
+
 class AdminEscolarPostulanteSerializer(serializers.Serializer):
     correo = serializers.EmailField(max_length=254)
     cedula = serializers.CharField(max_length=10, validators=[validar_cedula_ec])

@@ -140,6 +140,9 @@ class Red:
         self.foto_padre = {"contenido": FOTO_PADRE, "tipo": "image/png"}
         self.foto_padre_caida = False
         self.foto_padre_estado = None
+        self.retencion_dias = 90
+        self.retencion_caida = False
+        self.sin_vinculo = set()
         self.autorizaciones = {
             DEL_PADRE_HERMANO: self._autorizacion(
                 DEL_PADRE_HERMANO, 50, "FIJO", PADRE, es_titular=True, estudiante_id=HERMANO
@@ -204,6 +207,16 @@ class Red:
             if len(partes) == 5 and partes[2] == "padres" and partes[4] == "foto-documento" and partes[3].isdigit():
                 return self._foto_padre(int(partes[3]), fields)
             return 404, {"detalle": "no"}
+        if partes[:2] == ["instituciones", "internos"]:
+            assert headers["X-Internal-Service-Token"] == settings.INTERNAL_SERVICE_TOKEN
+            if self.retencion_caida:
+                raise urllib3.exceptions.ConnectTimeoutError()
+            if len(partes) == 4 and partes[3] == "retencion" and partes[2].isdigit() and int(partes[2]) == PLANTEL:
+                return 200, {
+                    "retencion_foto_entrega_dias": self.retencion_dias,
+                    "zona_horaria": self.plantel["zona_horaria"],
+                }
+            return 404, {"detalle": "La institución no existe."}
         # Las demás rutas usan el JWT de la persona y nunca el token interno.
         assert "X-Internal-Service-Token" not in headers
         quien = jwt.decode(headers["Authorization"].removeprefix("Bearer "), options={"verify_signature": False})
@@ -214,10 +227,30 @@ class Red:
             fila, padre = self.autorizaciones[int(partes[2])], self.solicitantes.get(int(partes[2]), PADRE)
             visible = quien["perfil_id"] in (str(padre), str(fila["perfil_id"]))
             return (200, {"solicitada_por_perfil_id": padre}) if visible else (404, {})
-        if partes[0] == "estudiantes":
-            # Como hoy en ms-estudiantes: el fijo recibe 403.
-            fila = self.hermano if partes[1] == str(HERMANO) else self.estudiante
-            return (200, fila) if quien["perfil_id"] == str(PADRE) else (403, {})
+        if partes == ["estudiantes"]:
+            if quien["perfil_id"] != str(PADRE):
+                return 403, {}
+            if fields.get("page") not in (None, "1"):
+                return 200, {"count": 0, "next": None, "previous": None, "results": []}
+            filas = []
+            for fila in (self.estudiante, self.hermano, *self.estudiantes_extra.values()):
+                if not isinstance(fila, dict) or "id" not in fila:
+                    continue
+                if fila["id"] in self.sin_vinculo:
+                    continue
+                filas.append({"id": fila["id"], "institucion_id": fila["institucion_id"]})
+            return 200, {"count": len(filas), "next": None, "previous": None, "results": filas}
+        if partes[0] == "estudiantes" and len(partes) > 1 and partes[1].isdigit():
+            # Como hoy en ms-estudiantes: el fijo recibe 403. Sin vínculo vigente, también.
+            estudiante_id = int(partes[1])
+            if quien["perfil_id"] != str(PADRE) or estudiante_id in self.sin_vinculo:
+                return 403, {}
+            if estudiante_id == HERMANO:
+                return 200, self.hermano
+            if estudiante_id == ESTUDIANTE:
+                return 200, self.estudiante
+            extra = self.estudiantes_extra.get(estudiante_id)
+            return (200, extra) if extra else (404, {})
         if partes[0] == "instituciones" and len(partes) > 2 and partes[1] == "puertas":
             puerta = self.puertas.get(int(partes[2]))
             return (200, puerta) if puerta else (404, {})

@@ -113,6 +113,14 @@ class Plantel:
     duracion_anticipada: timedelta
 
 
+@dataclass(frozen=True)
+class Retencion:
+    """Plazo vigente de la foto de entrega. Lo lee el job; no se congela al registrar."""
+
+    dias: int
+    zona: ZoneInfo
+
+
 class _Cliente:
     servicio = ""
 
@@ -300,6 +308,42 @@ class Estudiantes(_Cliente):
         except (KeyError, TypeError, ValueError) as exc:
             raise self._inesperada() from exc
 
+    def puede_ver_estudiante(self, *, institucion_id: int, estudiante_id: int) -> bool:
+        """True si el padre del JWT tiene vínculo vigente. 403 y 404 son False. Una caída no se disfraza de no."""
+        try:
+            self.obtener(institucion_id=institucion_id, estudiante_id=estudiante_id)
+        except SinAcceso:
+            return False
+        return True
+
+    def vinculados(self, institucion_id: int) -> set[int]:
+        """Ids con vínculo vigente. Si la lista no se completa, no devuelve un subconjunto."""
+        ids: set[int] = set()
+        for pagina in range(1, 21):
+            try:
+                datos = self._get(
+                    "/api/v1/estudiantes/",
+                    self._jwt,
+                    {"page": str(pagina), "page_size": "100"},
+                )
+            except SinAcceso as exc:
+                raise ServicioNoDisponible(str(exc)) from exc
+            if datos is None or "results" not in datos or "next" not in datos:
+                raise self._inesperada()
+            try:
+                filas = datos["results"]
+                if not isinstance(filas, list):
+                    raise ValueError
+                for fila in filas:
+                    if _id(fila["institucion_id"]) != institucion_id:
+                        raise ValueError
+                    ids.add(_id(fila["id"]))
+            except (KeyError, TypeError, ValueError) as exc:
+                raise self._inesperada() from exc
+            if datos["next"] is None:
+                return ids
+        raise ServicioNoDisponible("ms-estudiantes no entregó la lista completa.")
+
 
 class Instituciones(_Cliente):
     servicio = "ms-instituciones"
@@ -351,6 +395,27 @@ class Instituciones(_Cliente):
             return _hora(datos["hora_salida"])
         except (KeyError, TypeError, ValueError) as exc:
             raise ServicioNoDisponible(f"El curso {curso_id} no tiene una hora de salida utilizable.") from exc
+
+    def retencion(self, institucion_id: int) -> Retencion | None:
+        """None si el plantel no existe. Días fuera de 30–365 o zona inválida no se usan para borrar."""
+        if not settings.INTERNAL_SERVICE_TOKEN:
+            raise ServicioNoDisponible("INTERNAL_SERVICE_TOKEN no está configurado.")
+        try:
+            datos = self._get(
+                f"/api/v1/instituciones/internos/{institucion_id}/retencion/",
+                {"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN},
+            )
+        except SinAcceso as exc:
+            raise ServicioNoDisponible(str(exc)) from exc
+        if datos is None:
+            return None
+        try:
+            dias = datos["retencion_foto_entrega_dias"]
+            if type(dias) is not int or not 30 <= dias <= 365:
+                raise ValueError
+            return Retencion(dias=dias, zona=ZoneInfo(datos["zona_horaria"]))
+        except (KeyError, TypeError, ValueError, OSError) as exc:
+            raise self._inesperada() from exc
 
 
 class Identidades(_Cliente):
