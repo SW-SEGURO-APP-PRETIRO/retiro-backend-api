@@ -14,7 +14,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from retiros import emision, puertos, registro, validacion
-from retiros.almacen import almacen
+from retiros.almacen import ObjetoAusente, almacen
 from retiros.consumo import AutorizacionNegada, PaseConsumido, PaseInvalido, PaseVencido, PuertaEquivocada
 from retiros.models import Retiro
 from retiros.puertos import ServicioNoDisponible
@@ -425,6 +425,10 @@ class EvidenciaView(_SinCache):
             )
         try:
             claro, mime = registro.leer_imagen(almacen().obtener(fila.foto_entrega_key))
+        except ObjetoAusente:
+            return Response(
+                {"detalle": "La evidencia ya no está disponible."}, status=status.HTTP_404_NOT_FOUND
+            )
         except (FotoDocumentoInvalidaError, ServicioNoDisponible) as exc:
             logger.error("No se pudo leer la evidencia del retiro %s: %s", fila.pk, type(exc).__name__)
             return _dependencia_no_responde("No se pudo leer la evidencia.")

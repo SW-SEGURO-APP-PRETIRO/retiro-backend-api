@@ -9,6 +9,10 @@ from retiros.puertos import ServicioNoDisponible
 logger = logging.getLogger(__name__)
 
 
+class ObjetoAusente(Exception):
+    """El objeto no está en el bucket. No es una caída del almacén."""
+
+
 class Almacen(Protocol):
     def guardar(self, clave: str, datos: bytes) -> None: ...
 
@@ -48,7 +52,7 @@ class AlmacenS3:
             return respuesta["Body"].read()
         except self._errores as exc:
             if _objeto_ausente(exc):
-                raise ServicioNoDisponible("No se pudo leer la evidencia.") from None
+                raise ObjetoAusente("La evidencia ya no está disponible.") from None
             logger.error("No se pudo leer la evidencia: %s", type(exc).__name__)
             raise ServicioNoDisponible("No se pudo leer la evidencia.") from None
 
@@ -90,7 +94,7 @@ class AlmacenEnMemoria:
     def obtener(self, clave: str) -> bytes:
         objeto = self.objetos.get(clave)
         if objeto is None:
-            raise ServicioNoDisponible("No se pudo leer la evidencia.")
+            raise ObjetoAusente("La evidencia ya no está disponible.")
         return bytes(objeto)
 
     def eliminar(self, clave: str) -> None:
@@ -107,8 +111,8 @@ class AlmacenSinConfigurar:
         raise ServicioNoDisponible("No se pudo leer la evidencia.")
 
     def eliminar(self, clave: str) -> None:
-        # No hay bucket: no quedó un objeto que borrar.
-        return
+        # Sin bucket no se puede afirmar que el objeto desapareció.
+        raise ServicioNoDisponible("No se pudo borrar la evidencia.")
 
 
 _almacen: Almacen | None = None

@@ -1,6 +1,7 @@
 # ms-retiros
 
-Pases QR y retiros. Base propia: `db_retiros`, con cuatro tablas. **Emite** pases (BE-3.1, #31), también
+Pases QR y retiros. Base propia: `db_retiros`, con cuatro tablas de dominio y una cola de objetos
+que se subieron y no quedaron en un retiro. **Emite** pases (BE-3.1, #31), también
 de hermanos, los **anula** ante una revocación (BE-3.3, #33), los **valida en la puerta** (BE-3.4, #34)
 y **registra la entrega** con una foto cifrada (BE-3.5, #35).
 
@@ -23,7 +24,7 @@ Contrato: [`contracts/openapi-ms-retiros.yaml`](../../contracts/openapi-ms-retir
 | `GET /api/v1/retiros/` | `PADRE` vinculado o `ADMIN_ESCOLAR` del plantel | Lista sin la imagen. El guardia y el admin de sistema no entran. |
 | `GET /api/v1/retiros/<id>/evidencia/` | Los mismos que la lista | Devuelve la foto descifrada, con `Cache-Control: no-store`. |
 
-La foto es PNG o JPEG, hasta 5 MB. Se cifra con Fernet (`FERNET_KEY_PATH`, fuera de la base y del repo) y cada estudiante queda con su objeto en el bucket `evidencias-retiro`. Quien no va en la lista puede salir ese día con otro pase. Un proceso aparte, `ms-retiros-retencion`, borra el objeto cuando se cumple `retencion_foto_entrega_dias` del plantel. No descifra y no recibe la llave. El aviso `retiro.confirmado` no se publica aquí.
+La foto es PNG o JPEG, hasta 5 MB. Se cifra con Fernet (`FERNET_KEY_PATH`, fuera de la base y del repo) y cada estudiante queda con su objeto en el bucket `evidencias-retiro`. Quien no va en la lista puede salir ese día con otro pase. Repetir el mismo conjunto el mismo día devuelve las filas ya guardadas. El QR estático deja una entrega nueva cada día del rango. Un proceso aparte, `ms-retiros-retencion`, borra el objeto cuando el día local de la foto más el plazo del plantel ya quedó atrás. Puede adelantarse un poco a N veces 24 horas: borra al empezar ese día, no después. No descifra y no recibe la llave. Si una subida no llega a tener fila, la siguiente vuelta borra ese objeto sin esperar el plazo. El aviso `retiro.confirmado` no se publica aquí.
 
 El perfil, el rol y el plantel salen del JWT; si vienen en el cuerpo se ignoran. Ninguna pide `step_up`
 (`contracts/jwt.md`). Un pase ajeno responde 404, igual que uno que no existe.

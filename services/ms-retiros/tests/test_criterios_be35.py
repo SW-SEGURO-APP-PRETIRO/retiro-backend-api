@@ -13,7 +13,7 @@ from django.db import IntegrityError
 from PIL import Image
 from retiros import registro
 from retiros.almacen import AlmacenEnMemoria, AlmacenSinConfigurar, usar
-from retiros.models import PaseQR, Retiro, SesionSalida
+from retiros.models import EvidenciaHuerfana, PaseQR, Retiro, SesionSalida
 from retiros.puertos import Instituciones, Retencion, ServicioNoDisponible
 from retiros.purga import purgar
 from shared.fotos_documento import MAX_FOTO_BYTES, descifrar_foto_documento
@@ -181,6 +181,34 @@ def test_repetir_el_mismo_conjunto_no_sube_otra_foto(reloj, memoria):
     assert Retiro.objects.count() == 1
 
 
+def test_el_estatico_deja_una_entrega_por_dia(reloj, memoria):
+    reloj(local("07:00"))
+    alta = estatico()
+    assert alta.status_code == 201, alta.content
+    token = alta.json()["token"]
+    reloj(local("12:50"))
+    assert validar(token).status_code == 200
+    assert confirmar(token).status_code == 201
+    reloj(local("12:50", "2027-01-12"))
+    assert validar(token).status_code == 200
+    segunda = confirmar(token)
+    assert segunda.status_code == 201, segunda.content
+    assert Retiro.objects.count() == 2
+    assert {fila.fecha_local.isoformat() for fila in Retiro.objects.all()} == {"2027-01-11", "2027-01-12"}
+    assert len(memoria.objetos) == 2
+    assert confirmar(token, imagen=_jpeg(), nombre="otra.jpg").status_code == 200
+    assert len(memoria.objetos) == 2
+    otro = _consumido_sin_reloj()
+    assert confirmar(otro).status_code == 409
+    assert Retiro.objects.count() == 2
+
+
+def _consumido_sin_reloj():
+    token = abrir().json()["token"]
+    assert validar(token).status_code == 200
+    return token
+
+
 def test_otro_conjunto_del_mismo_pase_es_conflicto(reloj, red, memoria):
     _ficha_hermano(red)
     token = _consumido(reloj, DEL_PADRE, DEL_PADRE_HERMANO)
@@ -293,10 +321,10 @@ def test_una_carrera_por_el_mismo_conjunto_devuelve_lo_guardado(reloj, memoria, 
     visitas = {"n": 0}
     original = registro._los_de
 
-    def los(pase_id, bloquear=False):
+    def los(pase_id, dia, bloquear=False):
         visitas["n"] += 1
         if visitas["n"] < 3:
-            return original(pase_id, bloquear=bloquear)
+            return original(pase_id, dia, bloquear=bloquear)
         return [
             SimpleNamespace(
                 id=9,
@@ -369,6 +397,14 @@ def test_otro_plantel_no_encuentra_el_retiro(reloj):
     assert quien.get(LISTA).json()["results"] == []
 
 
+def test_si_el_objeto_ya_no_esta_la_lectura_responde_404(reloj, memoria):
+    fila = _entregado(reloj)
+    memoria.objetos.clear()
+    foto = cliente().get(f"{LISTA}{fila.pk}/evidencia/")
+    assert foto.status_code == 404
+    assert foto.json()["detalle"] == "La evidencia ya no está disponible."
+
+
 def test_la_evidencia_purgada_responde_que_ya_no_esta(reloj):
     fila = _entregado(reloj)
     fila.foto_entrega_key = ""
@@ -436,6 +472,35 @@ def test_un_objeto_que_ya_no_esta_permite_olvidar_la_clave(memoria):
     assert purgar(almacen=memoria, instituciones=_Plazo(30), ahora=ahora).borradas == 1
     fila.refresh_from_db()
     assert fila.foto_entrega_key == ""
+
+
+def test_sin_bucket_la_purga_no_olvida_la_clave():
+    ahora = local("12:00")
+    fila = _retiro(ESTUDIANTE, ahora - timedelta(days=40), "evidencias/1/sigue.fernet")
+    resultado = purgar(almacen=AlmacenSinConfigurar(), instituciones=_Plazo(30), ahora=ahora)
+    assert resultado.borradas == 0 and resultado.fallos == 1
+    fila.refresh_from_db()
+    assert fila.foto_entrega_key == "evidencias/1/sigue.fernet"
+
+
+def test_una_subida_sin_fila_la_borra_la_purga(reloj, memoria, monkeypatch):
+    token = _consumido(reloj)
+
+    def estalla(*_args, **_kwargs):
+        raise RuntimeError("la base no escribió")
+
+    def no_borra(_clave):
+        raise ServicioNoDisponible("no se pudo borrar")
+
+    monkeypatch.setattr(Retiro.objects, "bulk_create", estalla)
+    memoria.eliminar = no_borra
+    with pytest.raises(RuntimeError):
+        confirmar(token)
+    assert memoria.objetos and EvidenciaHuerfana.objects.count() == 1
+    memoria.eliminar = AlmacenEnMemoria.eliminar.__get__(memoria, AlmacenEnMemoria)
+    resultado = purgar(almacen=memoria, instituciones=_Plazo(caida=True), ahora=local("12:50"))
+    assert resultado.borradas == 1 and resultado.fallos == 0
+    assert not EvidenciaHuerfana.objects.exists() and not memoria.objetos
 
 
 def test_el_comando_falla_si_no_pudo_purgar_todo(monkeypatch):

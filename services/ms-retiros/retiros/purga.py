@@ -11,7 +11,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from retiros.almacen import Almacen
-from retiros.models import Retiro
+from retiros.models import EvidenciaHuerfana, Retiro
 from retiros.puertos import Instituciones, ServicioNoDisponible
 
 logger = logging.getLogger(__name__)
@@ -25,8 +25,7 @@ class Resultado:
 
 def purgar(*, almacen: Almacen, instituciones: Instituciones, ahora=None) -> Resultado:
     ahora = ahora or timezone.now()
-    borradas = 0
-    fallos = 0
+    borradas, fallos = _purgar_huerfanas(almacen)
     planteles = (
         Retiro.objects.exclude(foto_entrega_key="")
         .values_list("institucion_id", flat=True)
@@ -70,6 +69,26 @@ def _corte(ahora, dias: int, zona) -> datetime:
     hoy = ahora.astimezone(zona).date()
     # Día local + N días <= hoy. Puede faltar un poco para las N*24 h: se borra antes, no después.
     return datetime.combine(hoy - timedelta(days=dias - 1), time.min, tzinfo=zona)
+
+
+def _purgar_huerfanas(almacen: Almacen) -> tuple[int, int]:
+    """Borra objetos que se subieron y no quedaron en un Retiro. No espera al plazo."""
+    borradas = 0
+    fallos = 0
+    pendientes = list(EvidenciaHuerfana.objects.values_list("pk", flat=True))
+    for pk in pendientes:
+        try:
+            with transaction.atomic():
+                fila = EvidenciaHuerfana.objects.select_for_update().get(pk=pk)
+                almacen.eliminar(fila.clave)
+                fila.delete()
+            borradas += 1
+        except EvidenciaHuerfana.DoesNotExist:
+            continue
+        except Exception as exc:
+            logger.error("No se pudo borrar la evidencia huérfana %s: %s", pk, type(exc).__name__)
+            fallos += 1
+    return borradas, fallos
 
 
 def _borrar_una(pk: int, almacen: Almacen) -> bool:

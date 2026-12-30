@@ -3,6 +3,7 @@ from pathlib import Path
 from django.core.exceptions import ImproperlyConfigured
 
 from shared.django_settings import cargar_secreto_env, construir_configuracion_base
+from shared.fotos_documento import MAX_FOTO_BYTES
 from shared.registro import LOGGING  # noqa: F401
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -50,8 +51,8 @@ if not FERNET_KEY:
     raise ImproperlyConfigured("FERNET_KEY no está configurada.")
 
 # Una foto de 5 MB no cabe en el tope de 2.5 MB de Django. El margen es el multipart, no otra foto.
-FILE_UPLOAD_MAX_MEMORY_SIZE = 5_242_880
-DATA_UPLOAD_MAX_MEMORY_SIZE = 5_242_880 + 64 * 1024
+FILE_UPLOAD_MAX_MEMORY_SIZE = MAX_FOTO_BYTES
+DATA_UPLOAD_MAX_MEMORY_SIZE = MAX_FOTO_BYTES + 64 * 1024
 
 # Vacío: no se guarda evidencia. El job de purga y la API usan el mismo bucket.
 MINIO_ENDPOINT_URL = env("MINIO_ENDPOINT_URL", default="").strip()

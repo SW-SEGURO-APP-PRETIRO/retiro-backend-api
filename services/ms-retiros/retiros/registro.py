@@ -14,11 +14,11 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from retiros import consumo, vigencia
-from retiros.almacen import Almacen
 from retiros.consumo import PaseInvalido
+from retiros.almacen import Almacen, AlmacenSinConfigurar
 from retiros.emision import ConflictoPase, NoEncontrado, PermisoDenegado
 from retiros.firma import firma_valida
-from retiros.models import PaseEstudiante, PaseQR, Retiro
+from retiros.models import EvidenciaHuerfana, PaseEstudiante, PaseQR, Retiro
 from retiros.puertos import Dependencias, ServicioNoDisponible, SinAcceso
 from retiros.vigencia import Emisor
 from shared.drf_jwt import entero_positivo
@@ -66,9 +66,10 @@ def registrar(
     del_pase = dict(pase.estudiantes.values_list("estudiante_id", "autorizacion_id"))
     if not pedidos <= del_pase.keys():
         raise SolicitudInvalida("Hay estudiantes que no están en el pase.")
-    # La entrega ya quedó: repetir el mismo conjunto no vuelve a cifrar ni a preguntar.
+    # La entrega de hoy ya quedó: repetir el mismo conjunto no vuelve a cifrar ni a preguntar.
     # Así se recupera una respuesta perdida aunque la autorización cambie después.
-    ya = _los_de(pase.pk)
+    # Un estático de otro día no cuenta: esa fila es de ayer y hoy todavía no se registró.
+    ya = _los_de(pase.pk, dia)
     if {fila.estudiante_id for fila in ya} == pedidos:
         return Registro(ya, creado=False)
     if ya:
@@ -91,7 +92,7 @@ def registrar(
             bloqueado = PaseQR.objects.select_for_update().get(pk=pase.pk)
             if not firma_valida(bloqueado) or not _consumido_hoy(bloqueado, dia, plantel.zona):
                 raise NoEncontrado("El código no es válido.")
-            actuales = _los_de(bloqueado.pk, bloquear=True)
+            actuales = _los_de(bloqueado.pk, dia, bloquear=True)
             if {fila.estudiante_id for fila in actuales} == pedidos:
                 raise _MismoConjunto(actuales)
             if actuales or _ya_entregados_hoy(institucion_id, dia, pedidos):
@@ -119,21 +120,21 @@ def registrar(
             "Retiro registrado: pase_id=%s institucion_id=%s cantidad=%s",
             pase.pk, institucion_id, len(pedidos),
         )
-        return Registro(_los_de(pase.pk), creado=True)
+        return Registro(_los_de(pase.pk, dia), creado=True)
     except _MismoConjunto as exc:
-        _descartar(almacen, claves)
+        _descartar(almacen, claves, institucion_id)
         return Registro(exc.filas, creado=False)
     except IntegrityError:
         # La transacción ya se revirtió. El ganador dejó sus filas; estas fotos no tienen dueño.
-        _descartar(almacen, claves)
-        actuales = _los_de(pase.pk)
+        _descartar(almacen, claves, institucion_id)
+        actuales = _los_de(pase.pk, dia)
         if {fila.estudiante_id for fila in actuales} == pedidos:
             return Registro(actuales, creado=False)
         if _ya_entregados_hoy(institucion_id, dia, pedidos):
             raise ConflictoPase("El estudiante ya fue entregado hoy.")
         raise ConflictoPase("Ese pase ya tiene otra entrega.")
     except Exception:
-        _descartar(almacen, claves)
+        _descartar(almacen, claves, institucion_id)
         raise
 
 
@@ -188,8 +189,8 @@ def _revalidar(pase: PaseQR, pedidos: set[int], del_pase: dict[int, int], dia, d
             raise PermisoDenegado("El estudiante no está activo.")
 
 
-def _los_de(pase_id: int, *, bloquear: bool = False) -> list[Retiro]:
-    consulta = Retiro.objects.filter(pase_id=pase_id).order_by("estudiante_id")
+def _los_de(pase_id: int, dia, *, bloquear: bool = False) -> list[Retiro]:
+    consulta = Retiro.objects.filter(pase_id=pase_id, fecha_local=dia).order_by("estudiante_id")
     if bloquear:
         consulta = consulta.select_for_update()
     return list(consulta)
@@ -201,13 +202,22 @@ def _ya_entregados_hoy(institucion_id: int, dia, estudiante_ids: set[int]) -> bo
     ).exists()
 
 
-def _descartar(almacen: Almacen, claves: list[tuple[int, str]]) -> None:
+def _descartar(almacen: Almacen, claves: list[tuple[int, str]], institucion_id: int) -> None:
+    # Sin bucket la subida no llegó a crear el objeto: no hay nada que anotar.
+    if isinstance(almacen, AlmacenSinConfigurar):
+        return
     for _estudiante_id, clave in claves:
         try:
             almacen.eliminar(clave)
         except Exception:
-            # Sin fila que la apunte, la clave es lo único que permite borrarla a mano.
+            # La purga borra esta fila. El log conserva la clave por si la base tampoco responde.
             logger.error("Evidencia huérfana sin borrar: clave=%s", clave)
+            try:
+                EvidenciaHuerfana.objects.get_or_create(
+                    clave=clave, defaults={"institucion_id": institucion_id}
+                )
+            except Exception:
+                logger.error("No se pudo anotar la evidencia huérfana del plantel %s", institucion_id)
 
 
 def leer_imagen(ciphertext: bytes) -> tuple[bytes, str]:
