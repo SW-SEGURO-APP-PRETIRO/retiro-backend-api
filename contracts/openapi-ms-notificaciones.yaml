@@ -6,6 +6,7 @@ paths:
   /api/v1/chat/conectados/:
     get:
       operationId: api_v1_chat_conectados_retrieve
+      deprecated: true
       description: GET /api/v1/chat/conectados/ — quién está en línea en mi institución
         (HU-28).
       tags:
@@ -22,6 +23,7 @@ paths:
   /api/v1/chat/contactos/:
     get:
       operationId: api_v1_chat_contactos_retrieve
+      deprecated: true
       description: GET /api/v1/chat/contactos/ — ids de usuarios con los que ya comparto
         una sala (HU-28).
       tags:
@@ -38,6 +40,7 @@ paths:
   /api/v1/chat/mensajes/{mensaje_id}/leido/:
     post:
       operationId: api_v1_chat_mensajes_leido_create
+      deprecated: true
       description: |-
         POST /api/v1/chat/mensajes/<id>/leido/ — estado de entrega (documento de
         arquitectura 3.4). Lo avisa en vivo a la sala vía Channels.
@@ -67,6 +70,7 @@ paths:
   /api/v1/chat/salas/:
     get:
       operationId: api_v1_chat_salas_list
+      deprecated: true
       description: GET lista mis salas generales; POST inicia/recupera una conversación
         privada.
       tags:
@@ -84,6 +88,7 @@ paths:
           description: ''
     post:
       operationId: api_v1_chat_salas_create
+      deprecated: true
       description: GET lista mis salas generales; POST inicia/recupera una conversación
         privada.
       tags:
@@ -118,6 +123,7 @@ paths:
   /api/v1/chat/salas/{sala_id}/mensajes/:
     get:
       operationId: api_v1_chat_salas_mensajes_retrieve
+      deprecated: true
       description: GET/POST sobre una sala específica (general o privada) por su id.
       parameters:
       - in: path
@@ -144,6 +150,7 @@ paths:
           description: ''
     post:
       operationId: api_v1_chat_salas_mensajes_create
+      deprecated: true
       description: GET/POST sobre una sala específica (general o privada) por su id.
       parameters:
       - in: path
@@ -189,6 +196,7 @@ paths:
   /api/v1/chat/salas/general/:
     get:
       operationId: api_v1_chat_salas_general_retrieve
+      deprecated: true
       description: 'Atajo a la sala general: GET/POST con `institucion_id` como query/body
         param.'
       tags:
@@ -210,6 +218,7 @@ paths:
           description: ''
     post:
       operationId: api_v1_chat_salas_general_create
+      deprecated: true
       description: 'Atajo a la sala general: GET/POST con `institucion_id` como query/body
         param.'
       tags:
