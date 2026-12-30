@@ -280,3 +280,12 @@ async def test_no_se_reconecta_con_un_access_revocado(redis_falso):
     otro = await abrir()
     await otro.send_json_to({"evento": "auth", "token": access(1, jti="cortado")})
     await cierra_con(otro, 4001)
+
+
+async def test_no_se_reconecta_con_un_access_vencido():
+    socket = await entrar(1)
+    await socket.disconnect()
+    ahora = int(time.time())
+    otro = await abrir()
+    await otro.send_json_to({"evento": "auth", "token": access(1, iat=ahora - 901, exp=ahora - 1)})
+    await cierra_con(otro, 4001)
