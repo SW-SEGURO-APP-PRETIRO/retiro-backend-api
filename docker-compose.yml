@@ -826,8 +826,54 @@ services:
       DB_USER: usr_notificaciones
       DB_PASSWORD: ${DB_NOTIFICACIONES_PASSWORD:?Set DB_NOTIFICACIONES_PASSWORD in .env}
 
-  # Cada dueño registra su microservicio HTTP/ASGI (`<<: *django-service-base`, `/health`,
-  # y `daphne -b 0.0.0.0 -p 8000 config.asgi:application` en `ms-chat`)
+  # Salas, mensajes y presencia del chat institucional (#42).
+  ms-chat:
+    <<: *django-service-base
+    build:
+      context: .
+      dockerfile: services/ms-chat/Dockerfile
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             exec daphne -b 0.0.0.0 -p 8000 config.asgi:application"
+    environment:
+      <<: *django-env-base
+      SERVICE_NAME: ms-chat
+      DJANGO_SECRET_KEY: ${MS_CHAT_SECRET_KEY:?Set MS_CHAT_SECRET_KEY in .env}
+      DB_HOST: sqlserver
+      DB_PORT: "1433"
+      DB_NAME: db_chat
+      DB_USER: usr_chat
+      DB_PASSWORD: ${DB_CHAT_PASSWORD:?Set DB_CHAT_PASSWORD in .env}
+      # Para comprobar que el destinatario de una sala privada es del mismo plantel.
+      MS_IDENTIDADES_URL: http://ms-identidades:8000
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+
+  # Borra los mensajes de más de 90 días. Un fallo no detiene el ciclo: se reintenta en la siguiente vuelta.
+  ms-chat-retencion:
+    <<: *django-worker-base
+    init: true
+    build:
+      context: .
+      dockerfile: services/ms-chat/Dockerfile
+    command: >
+      sh -c "while true; do python manage.py purgar_mensajes || echo 'Purga de mensajes con fallos'; sleep $${RETENCION_CHAT_INTERVALO_SEGUNDOS}; done"
+    environment:
+      <<: *django-env-base
+      SERVICE_NAME: ms-chat
+      DJANGO_SECRET_KEY: ${MS_CHAT_SECRET_KEY:?Set MS_CHAT_SECRET_KEY in .env}
+      PYTHONUNBUFFERED: "1"
+      DB_HOST: sqlserver
+      DB_PORT: "1433"
+      DB_NAME: db_chat
+      DB_USER: usr_chat
+      DB_PASSWORD: ${DB_CHAT_PASSWORD:?Set DB_CHAT_PASSWORD in .env}
+      RETENCION_CHAT_INTERVALO_SEGUNDOS: ${RETENCION_CHAT_INTERVALO_SEGUNDOS:-3600}
+    depends_on:
+      # Sus migraciones crean las tablas que se purgan aquí.
+      ms-chat:
+        condition: service_healthy
+
+  # Cada dueño registra su microservicio HTTP/ASGI (`<<: *django-service-base`, `/health`)
   # y sus workers de RabbitMQ (`<<: *django-worker-base`) una vez que el servicio exista en `main`.
   # Consulta los patrones, variables y montaje de secretos en `sql-init/README.md`.
   # Para exponer herramientas de depuración solo en loopback local, usa el overlay opcional:

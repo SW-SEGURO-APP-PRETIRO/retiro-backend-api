@@ -720,6 +720,7 @@ def test_servicios_base_env_example_alineados_con_compose_y_secretos():
         "services/_plantilla/.env.example",
         "services/ms-auditoria/.env.example",
         "services/ms-notificaciones/.env.example",
+        "services/ms-chat/.env.example",
     ):
         env_map = _parse_env_file(REPO_ROOT / rel_path)
         assert env_map["JWT_PUBLIC_KEY_PATH"] == "/run/secrets/jwt_public_key"
@@ -1181,6 +1182,43 @@ def test_compose_programa_la_purga_de_evidencia_de_ms_retiros():
         "ms-retiros": "service_healthy",
         "minio-init": "service_completed_successfully",
     }
+
+
+def test_compose_registra_ms_chat_sobre_daphne():
+    services = _resolve_compose_config()["services"]
+    chat = services["ms-chat"]
+
+    orden = " ".join(chat["command"])
+    assert "manage.py migrate --noinput" in orden
+    assert "exec daphne -b 0.0.0.0 -p 8000 config.asgi:application" in orden
+    assert set(chat["networks"]) == {"backend_internal"} and not chat.get("ports")
+    assert "http://localhost:8000/health" in " ".join(chat["healthcheck"]["test"])
+    assert (chat["environment"]["DB_NAME"], chat["environment"]["DB_USER"]) == ("db_chat", "usr_chat")
+    assert chat["environment"]["MS_IDENTIDADES_URL"] == "http://ms-identidades:8000"
+    token = services["ms-identidades"]["environment"]["INTERNAL_SERVICE_TOKEN"]
+    assert chat["environment"]["INTERNAL_SERVICE_TOKEN"] == token
+    # Solo valida tokens: no firma ni cifra.
+    assert [s["source"] for s in chat["secrets"]] == ["jwt_public_key"]
+
+
+def test_compose_programa_la_purga_de_mensajes_de_ms_chat():
+    services = _resolve_compose_config()["services"]
+    cron, api = services["ms-chat-retencion"], services["ms-chat"]
+
+    orden = " ".join(cron["command"])
+    assert "python manage.py purgar_mensajes ||" in orden and "while true" in orden
+    assert "sleep $${RETENCION_CHAT_INTERVALO_SEGUNDOS}" in orden
+    assert cron["environment"]["RETENCION_CHAT_INTERVALO_SEGUNDOS"] == "3600"
+    for variable in ("DB_HOST", "DB_NAME", "DB_USER", "DB_PASSWORD"):
+        assert cron["environment"][variable] == api["environment"][variable], variable
+    # No llama a otros servicios.
+    assert "INTERNAL_SERVICE_TOKEN" not in cron["environment"]
+    assert [s["source"] for s in cron["secrets"]] == ["jwt_public_key"]
+    assert cron["build"] == api["build"]
+    assert cron["restart"] == "unless-stopped"
+    assert cron.get("init") is True
+    assert set(cron["networks"]) == {"backend_internal"} and not cron.get("ports")
+    assert {n: dep["condition"] for n, dep in cron["depends_on"].items()} == {"ms-chat": "service_healthy"}
 
 
 def test_sqlserver_tls_usa_certificado_de_ca_y_contenedores_confian_en_la_ca():
