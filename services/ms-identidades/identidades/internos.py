@@ -67,9 +67,12 @@ def foto_padre(perfil_id: int, institucion_id: int) -> dict:
     try:
         cifrado = almacen_mod.almacen().obtener(perfil.foto_documento_key)
         claro, mime = descifrar_foto_documento(cifrado)
-    except (ServicioNoDisponible, ValueError) as exc:
-        # ValueError: la llave Fernet no sirve. FotoDocumentoInvalidaError también lo es.
-        # El texto no se escribe: puede describir la llave. El de boto, tampoco.
+    except ServicioNoDisponible:
+        # MinIO o la red: sigue siendo 503 y la puerta lo cuenta como caída.
+        raise
+    except ValueError as exc:
+        # La llave no sirve, o el objeto no es una foto. FotoDocumentoInvalidaError también es ValueError.
+        # El texto no se escribe: puede describir la llave.
         logger.error("No se pudo leer la foto del padre %s: %s", perfil_id, type(exc).__name__)
         raise FotoNoLegible() from None
     texto = base64.b64encode(claro).decode("ascii")

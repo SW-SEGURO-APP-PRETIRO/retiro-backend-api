@@ -119,8 +119,16 @@ def test_el_jwt_de_una_persona_no_entrega_la_foto(fotos):
     assert cedula(12) not in respuesta.content.decode()
 
 
-@pytest.mark.parametrize("caso", ["vacia", "ausente", "corrupta", "sin_almacen"])
-def test_si_no_se_puede_leer_es_503_sin_secretos(caso, interno, fotos, caplog):
+@pytest.mark.parametrize(
+    ("caso", "codigo", "detalle"),
+    [
+        ("vacia", 422, "No se pudo leer la foto del documento."),
+        ("corrupta", 422, "No se pudo leer la foto del documento."),
+        ("ausente", 422, "No se pudo leer la foto del documento."),
+        ("sin_almacen", 503, "El servicio no está disponible. Intente de nuevo."),
+    ],
+)
+def test_si_no_se_puede_leer_no_filtra_secretos(caso, codigo, detalle, interno, fotos, caplog):
     clave = "" if caso == "vacia" else "identidades/padres/12.enc"
     perfil = crear_perfil(12, telefono="0991234567", foto_documento_key=clave)
     crear_membresia(12, "PADRE")
@@ -131,8 +139,8 @@ def test_si_no_se_puede_leer_es_503_sin_secretos(caso, interno, fotos, caplog):
         almacen.usar(almacen.AlmacenSinConfigurar())
     caplog.set_level("ERROR")
     respuesta = interno.get(url(perfil.pk), {"institucion_id": PLANTEL})
-    assert respuesta.status_code == 503
-    assert respuesta.json() == {"detalle": "No se pudo leer la foto del documento."}
+    assert respuesta.status_code == codigo
+    assert respuesta.json() == {"detalle": detalle}
     texto = respuesta.content.decode()
     assert "0991234567" not in texto and cedula(12) not in texto
     if clave:
@@ -140,12 +148,12 @@ def test_si_no_se_puede_leer_es_503_sin_secretos(caso, interno, fotos, caplog):
     assert "0991234567" not in caplog.text and cedula(12) not in caplog.text
 
 
-def test_una_llave_fernet_invalida_es_503_sin_secretos(interno, fotos, caplog, monkeypatch):
+def test_una_llave_fernet_invalida_es_422_sin_secretos(interno, fotos, caplog, monkeypatch):
     perfil, _, _ = padre_con_foto(fotos)
     monkeypatch.setattr(settings, "FERNET_KEY", "no-es-una-llave-fernet")
     caplog.set_level("ERROR")
     respuesta = interno.get(url(perfil.pk), {"institucion_id": PLANTEL})
-    assert respuesta.status_code == 503
+    assert respuesta.status_code == 422
     assert respuesta.json() == {"detalle": "No se pudo leer la foto del documento."}
     texto = respuesta.content.decode() + caplog.text
     assert "no-es-una-llave-fernet" not in texto

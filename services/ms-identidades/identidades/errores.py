@@ -13,13 +13,20 @@ class ServicioNoDisponible(Exception):
     mensaje = "El servicio no está disponible. Intente de nuevo."
 
 
-class FotoNoLegible(ServicioNoDisponible):
-    """La foto del padre no se pudo leer. El mensaje no cita la clave ni el objeto."""
+class FotoNoLegible(Exception):
+    """La foto está guardada, pero no se puede leer. Responde 422.
+
+    No es una caída de MinIO ni de la red: un 503 abriría el cortacircuito de
+    `ms-identidades` en la puerta y negaría también la jornada de otros pases.
+    El mensaje no cita la clave ni el objeto.
+    """
 
     mensaje = "No se pudo leer la foto del documento."
 
 
 def manejar_error(exc, context):
+    if isinstance(exc, FotoNoLegible):
+        return Response({"detalle": exc.mensaje}, status=status.HTTP_422_UNPROCESSABLE_ENTITY)
     if isinstance(exc, ServicioNoDisponible):
         return Response({"detalle": exc.mensaje}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
     if isinstance(exc, PermisoDenegado):

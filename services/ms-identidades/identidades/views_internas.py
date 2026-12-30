@@ -95,7 +95,8 @@ class FotoPadreInternoView(InternaView):
             400: DATOS_INVALIDOS,
             401: SIN_TOKEN,
             404: OpenApiResponse(DetalleErrorSerializer, "El perfil no existe o no es padre activo de ese plantel."),
-            503: OpenApiResponse(DetalleErrorSerializer, "No se pudo leer la foto del documento."),
+            422: OpenApiResponse(DetalleErrorSerializer, "No se pudo leer la foto del documento."),
+            503: OpenApiResponse(DetalleErrorSerializer, "El servicio no está disponible. Intente de nuevo."),
         },
     )
     def get(self, request, perfil_id: int):

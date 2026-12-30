@@ -391,7 +391,11 @@ class Identidades(_Cliente):
             raise self._inesperada() from exc
 
     def foto_padre(self, *, perfil_id: int, institucion_id: int) -> Foto:
-        """Imagen del documento del padre. 404 es FotoNoEncontrada; lo demás, ServicioNoDisponible."""
+        """Imagen del documento del padre.
+
+        404 es FotoNoEncontrada. Un 422 es una foto que no se puede leer: no abre el
+        cortacircuito. Lo demás, ServicioNoDisponible.
+        """
         if not settings.INTERNAL_SERVICE_TOKEN:
             raise ServicioNoDisponible("INTERNAL_SERVICE_TOKEN no está configurado.")
         try:

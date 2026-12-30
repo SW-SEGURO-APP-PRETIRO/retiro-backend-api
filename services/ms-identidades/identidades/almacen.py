@@ -4,7 +4,7 @@ from typing import Protocol
 
 from django.conf import settings
 
-from identidades.errores import ServicioNoDisponible
+from identidades.errores import FotoNoLegible, ServicioNoDisponible
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +49,8 @@ class AlmacenS3:
             return respuesta["Body"].read()
         except self._errores as exc:
             # Sin la clave ni el texto de boto: el error de S3 puede citarla.
+            if _objeto_ausente(exc):
+                raise FotoNoLegible from None
             logger.error("No se pudo leer la foto en MinIO: %s", type(exc).__name__)
             raise ServicioNoDisponible from None
 
@@ -58,6 +60,17 @@ class AlmacenS3:
         except self._errores as exc:
             logger.error("No se pudo borrar la foto %s de MinIO: %s", clave, type(exc).__name__)
             raise ServicioNoDisponible from exc
+
+
+def _objeto_ausente(exc: Exception) -> bool:
+    """El objeto no está. Una caída de red o de MinIO no entra aquí."""
+    respuesta = getattr(exc, "response", None)
+    if not isinstance(respuesta, dict):
+        return False
+    error = respuesta.get("Error")
+    if not isinstance(error, dict):
+        return False
+    return error.get("Code") in {"NoSuchKey", "404"}
 
 
 def _errores_boto() -> tuple[type[Exception], ...]:
@@ -78,7 +91,7 @@ class AlmacenEnMemoria:
     def obtener(self, clave: str) -> bytes:
         objeto = self.objetos.get(clave)
         if objeto is None:
-            raise ServicioNoDisponible
+            raise FotoNoLegible
         return bytes(objeto)
 
     def eliminar(self, clave: str) -> None:

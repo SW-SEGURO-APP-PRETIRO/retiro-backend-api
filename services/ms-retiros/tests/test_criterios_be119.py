@@ -1,8 +1,10 @@
 """La puerta muestra la foto de cédula del padre y no consume el QR si no puede leerla (#119)."""
 import pytest
 
+from retiros import puertos
 from retiros.models import PaseQR, Retiro
-from tests.conftest import DEL_PADRE, FOTO_PADRE, PADRE, abrir, local, validar
+from retiros.puertos import ServicioNoDisponible
+from tests.conftest import DEL_PADRE, FOTO_PADRE, PADRE, PLANTEL, abrir, local, validar
 from tests.test_criterios_be34 import dato
 
 pytestmark = pytest.mark.django_db
@@ -72,6 +74,30 @@ def test_la_foto_usa_la_verificacion_que_ya_autorizo(reloj, red):
     # Una lectura para autorizar y otra al consumir. La foto va entre las dos, sin una tercera.
     assert len(verificaciones) == 2 and len(fotos) == 1
     assert verificaciones[0] < fotos[0] < verificaciones[1]
+
+
+def test_cinco_422_no_cuentan_en_el_cortacircuito(red):
+    red.foto_padre_estado = 422
+    cliente = puertos.Identidades("http://ms-identidades:8000", "token-de-prueba")
+    for _ in range(5):
+        with pytest.raises(ServicioNoDisponible):
+            cliente.foto_padre(perfil_id=PADRE, institucion_id=PLANTEL)
+    breaker = puertos._breaker("ms-identidades")
+    assert breaker.current_state == "closed"
+    assert breaker.fail_counter == 0
+
+
+def test_cinco_fotos_ilegibles_no_abren_el_cortacircuito(reloj, red):
+    reloj(local("12:50"))
+    token = dato(abrir(), 201)["token"]
+    red.foto_padre_estado = 422
+    for _ in range(5):
+        assert dato(validar(token), 503)["detalle"] == "No se pudo comprobar el pase. No se autorizó el retiro."
+        _vigente()
+    red.foto_padre_estado = None
+    antes = len([p for p in red.peticiones if p.servicio == "ms-identidades"])
+    assert validar(token).status_code == 200
+    assert len([p for p in red.peticiones if p.servicio == "ms-identidades"]) > antes
 
 
 def test_un_pase_que_ya_no_autoriza_no_pide_la_foto(reloj, red):
