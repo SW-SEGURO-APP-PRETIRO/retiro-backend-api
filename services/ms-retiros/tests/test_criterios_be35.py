@@ -314,6 +314,7 @@ def test_si_la_base_falla_despues_de_subir_se_borra_el_objeto(reloj, memoria, mo
     with pytest.raises(RuntimeError):
         confirmar(token)
     assert not memoria.objetos and not Retiro.objects.exists()
+    assert not EvidenciaHuerfana.objects.exists()
 
 
 def test_una_carrera_por_el_mismo_conjunto_devuelve_lo_guardado(reloj, memoria, monkeypatch):
@@ -498,6 +499,11 @@ def test_una_subida_sin_fila_la_borra_la_purga(reloj, memoria, monkeypatch):
         confirmar(token)
     assert memoria.objetos and EvidenciaHuerfana.objects.count() == 1
     memoria.eliminar = AlmacenEnMemoria.eliminar.__get__(memoria, AlmacenEnMemoria)
+    # Menos de una hora: puede ser la confirmación en curso. No se borra.
+    EvidenciaHuerfana.objects.update(creada_en=local("12:50"))
+    assert purgar(almacen=memoria, instituciones=_Plazo(caida=True), ahora=local("12:50")).borradas == 0
+    assert memoria.objetos and EvidenciaHuerfana.objects.count() == 1
+    EvidenciaHuerfana.objects.update(creada_en=local("10:00"))
     resultado = purgar(almacen=memoria, instituciones=_Plazo(caida=True), ahora=local("12:50"))
     assert resultado.borradas == 1 and resultado.fallos == 0
     assert not EvidenciaHuerfana.objects.exists() and not memoria.objetos

@@ -648,7 +648,7 @@ components:
           minItems: 1
         foto:
           type: string
-          format: uri
+          format: binary
           description: Una foto PNG o JPEG, de hasta 5 MB, para toda la confirmación.
       required:
       - estudiante_ids

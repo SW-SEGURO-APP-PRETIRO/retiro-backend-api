@@ -1,12 +1,19 @@
 import json
 
 from django.conf import settings
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from retiros.emision import Modalidad
 from shared.fotos_documento import MAX_FOTO_BYTES
 
 MAX_ID = 2**63 - 1
+
+
+@extend_schema_field(OpenApiTypes.BINARY)
+class _FotoBinaria(serializers.FileField):
+    """El contrato la publica como archivo, no como una URL."""
 
 
 class HealthSerializer(serializers.Serializer):
@@ -141,7 +148,7 @@ class RegistrarSerializer(serializers.Serializer):
     estudiante_ids = ListaIds(
         help_text="Estudiantes efectivamente entregados. Quien no va en la lista puede salir hoy con otro pase."
     )
-    foto = serializers.FileField(help_text="Una foto PNG o JPEG, de hasta 5 MB, para toda la confirmación.")
+    foto = _FotoBinaria(help_text="Una foto PNG o JPEG, de hasta 5 MB, para toda la confirmación.")
 
     def validate_estudiante_ids(self, ids):
         if len(set(ids)) != len(ids):

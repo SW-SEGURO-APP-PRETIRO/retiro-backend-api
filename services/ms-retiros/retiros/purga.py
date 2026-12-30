@@ -72,14 +72,24 @@ def _corte(ahora, dias: int, zona) -> datetime:
 
 
 def _purgar_huerfanas(almacen: Almacen) -> tuple[int, int]:
-    """Borra objetos que se subieron y no quedaron en un Retiro. No espera al plazo."""
+    """Borra objetos que se subieron y no quedaron en un Retiro. No espera al plazo.
+
+    Una fila de menos de una hora puede ser una confirmación en curso: no se toca.
+    Si el Retiro ya apunta a esa clave, solo se quita la marca.
+    """
     borradas = 0
     fallos = 0
+    ahora = timezone.now()
     pendientes = list(EvidenciaHuerfana.objects.values_list("pk", flat=True))
     for pk in pendientes:
         try:
             with transaction.atomic():
                 fila = EvidenciaHuerfana.objects.select_for_update().get(pk=pk)
+                if ahora - fila.creada_en < timedelta(hours=1):
+                    continue
+                if Retiro.objects.filter(foto_entrega_key=fila.clave).exists():
+                    fila.delete()
+                    continue
                 almacen.eliminar(fila.clave)
                 fila.delete()
             borradas += 1

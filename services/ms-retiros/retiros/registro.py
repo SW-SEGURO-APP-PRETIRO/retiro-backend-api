@@ -87,6 +87,9 @@ def registrar(
         for estudiante_id in sorted(pedidos):
             clave = f"evidencias/{institucion_id}/{uuid4().hex}.fernet"
             claves.append((estudiante_id, clave))
+            if not isinstance(almacen, AlmacenSinConfigurar):
+                # Queda anotada antes del put: si el proceso muere, la purga la ve.
+                EvidenciaHuerfana.objects.create(institucion_id=institucion_id, clave=clave)
             almacen.guardar(clave, cifrado)
         with transaction.atomic():
             bloqueado = PaseQR.objects.select_for_update().get(pk=pase.pk)
@@ -116,6 +119,7 @@ def registrar(
                 ]
             )
             PaseEstudiante.objects.filter(pase=bloqueado, estudiante_id__in=pedidos).update(retirado_en=ahora)
+            EvidenciaHuerfana.objects.filter(clave__in=[clave for _, clave in claves]).delete()
         logger.info(
             "Retiro registrado: pase_id=%s institucion_id=%s cantidad=%s",
             pase.pk, institucion_id, len(pedidos),
@@ -203,10 +207,12 @@ def _ya_entregados_hoy(institucion_id: int, dia, estudiante_ids: set[int]) -> bo
 
 
 def _descartar(almacen: Almacen, claves: list[tuple[int, str]], institucion_id: int) -> None:
-    # Sin bucket la subida no llegó a crear el objeto: no hay nada que anotar.
+    textos = [clave for _estudiante_id, clave in claves]
+    # Sin bucket la subida no llegó a crear el objeto.
     if isinstance(almacen, AlmacenSinConfigurar):
+        EvidenciaHuerfana.objects.filter(clave__in=textos).delete()
         return
-    for _estudiante_id, clave in claves:
+    for clave in textos:
         try:
             almacen.eliminar(clave)
         except Exception:
@@ -218,6 +224,8 @@ def _descartar(almacen: Almacen, claves: list[tuple[int, str]], institucion_id: 
                 )
             except Exception:
                 logger.error("No se pudo anotar la evidencia huérfana del plantel %s", institucion_id)
+            continue
+        EvidenciaHuerfana.objects.filter(clave=clave).delete()
 
 
 def leer_imagen(ciphertext: bytes) -> tuple[bytes, str]:

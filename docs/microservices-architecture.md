@@ -38,7 +38,7 @@ La nueva arquitectura se rige bajo principios formales de diseño de software y 
 
 ## 3. Arquitectura de los 9 Microservicios y Distribución de las 25 Tablas
 
-El modelo relacional global está compuesto por **25 tablas**, distribuidas en nueve microservicios por responsabilidad de dominio. El número de tablas por servicio no es un criterio de diseño ni una cuota. Las transacciones ACID solo abarcan datos propiedad de un mismo servicio.
+El modelo relacional global está compuesto por **25 tablas**, distribuidas en nueve microservicios por responsabilidad de dominio. El número de tablas por servicio no es un criterio de diseño ni una cuota. Las transacciones ACID solo abarcan datos propiedad de un mismo servicio. `EvidenciaHuerfana` es una cola operativa de `ms-retiros` y no entra en esas 25.
 
 ```text
 +---------------------------------------------------------------------------------------------------------------------------------------------------+
