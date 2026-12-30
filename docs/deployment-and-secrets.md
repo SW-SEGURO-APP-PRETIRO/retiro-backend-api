@@ -141,7 +141,7 @@ Controles de red obligatorios:
 | `jwt_private_key` | Archivo montado `/run/secrets/jwt_private_key` | Solo `ms-auth` | Git, imagen Docker, BD, logs |
 | `jwt_public_key` | Archivo montado `/run/secrets/jwt_public_key` | Todos los microservicios y workers | — (clave pública; igual fuera de Git por higiene) |
 | `fernet_key` | Archivo montado `/run/secrets/fernet_key` | `ms-auth` (TOTP), `ms-identidades` (foto de padre), `ms-estudiantes`, `ms-cuidadores` y `ms-retiros` (evidencia de entrega). `ms-retiros-worker` y `ms-retiros-retencion` no la montan | Git, imagen Docker, BD, logs |
-| `hmac_autorizaciones_key` | Archivo montado `/run/secrets/hmac_autorizaciones_key` | Solo `ms-cuidadores` | Git, imagen Docker, BD, logs |
+| `hmac_autorizaciones_key` | Archivo montado `/run/secrets/hmac_autorizaciones_key` | Solo `ms-cuidadores` y su worker `ms-cuidadores-retencion` | Git, imagen Docker, BD, logs |
 | `hmac_pases_key` | Archivo montado `/run/secrets/hmac_pases_key` | `ms-retiros` y `ms-retiros-worker` firman los pases QR. `ms-retiros-retencion` la monta solo para arrancar; no firma | Git, imagen Docker, BD, logs |
 | `sqlserver_tls_key` / `sqlserver_tls_cert` | Secretos Compose `/run/secrets/sqlserver_tls_*` | Solo `sqlserver` (copiados a `/tmp/sqlserver-tls/` en arranque) | Git, imagen Docker, volumen `sqlserver_data`, logs |
 | `sqlserver_ca.pem` / `sqlserver_ca.key` | `sqlserver_ca.pem` montado `:ro` en `/usr/local/share/ca-certificates/retiro-sqlserver-ca.crt`; `sqlserver_ca.key` fuera de Compose | Todos los microservicios, workers y `ms-auditoria-migrate` (solo `.pem`) | Nunca montar `sqlserver_ca.key` en contenedores ni versionar en Git |
@@ -177,7 +177,7 @@ Controles de red obligatorios:
    - Reemplazar los archivos apuntados por `JWT_PRIVATE_KEY_FILE` y `JWT_PUBLIC_KEY_FILE`.
    - Recrear `ms-auth` y todos los servicios consumidores:
      ```bash
-     docker compose up -d --force-recreate ms-auth ms-auth-worker ms-auth-avisos ms-instituciones ms-identidades ms-identidades-worker ms-estudiantes ms-cuidadores ms-retiros ms-retiros-worker ms-auditoria ms-auditoria-worker ms-notificaciones ms-notificaciones-worker ms-alertas-worker
+     docker compose up -d --force-recreate ms-auth ms-auth-worker ms-auth-avisos ms-instituciones ms-identidades ms-identidades-worker ms-estudiantes ms-cuidadores ms-cuidadores-worker ms-cuidadores-retencion ms-retiros ms-retiros-worker ms-auditoria ms-auditoria-worker ms-notificaciones ms-notificaciones-worker ms-alertas-worker
      ```
    - **Impacto esperado:** todos los `access` y `refresh` firmados con la clave anterior quedan rechazados de inmediato; los usuarios deberán volver a autenticarse. En caso de compromiso de `jwt_private.pem`, ejecutar esta rotación inmediatamente.
 

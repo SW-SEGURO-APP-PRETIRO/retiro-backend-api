@@ -168,6 +168,8 @@ De igual manera se registran `ms-notificaciones-worker` (`python manage.py consu
 
 `ms-identidades-worker` (`python manage.py enviar_avisos`) usa `services/ms-identidades/Dockerfile` y `db_identidades`. No consume colas: reenvía a `auth.revocaciones` y `retiros.revocaciones` los avisos `membresia.desactivada` que no salieron al dar la baja. Espera a que `ms-identidades` esté sano, porque sus migraciones crean la tabla de avisos. No recibe el token interno, y sí las variables `DB_ENCRYPT`, `DB_TRUST_SERVER_CERTIFICATE` y `DB_SERVER_CERTIFICATE`.
 
+`ms-cuidadores-worker` (`python manage.py enviar_avisos`) usa `services/ms-cuidadores/Dockerfile` y `db_cuidadores`. Hace lo mismo con los avisos `autorizacion.revocada` que no salieron al revocar: los reenvía a `retiros.revocaciones`. Espera a que `ms-cuidadores` esté sano, porque sus migraciones crean la tabla de avisos. Solo recibe `jwt_public_key`: no firma, no cifra ni llama a otros servicios, así que `FERNET_KEY_PATH` y `HMAC_AUTORIZACIONES_KEY_PATH` apuntan a ese archivo, que no sirve para eso, y no recibe el token interno.
+
 `ms-retiros-worker` (`python manage.py consumir_revocaciones`) usa `services/ms-retiros/Dockerfile` y `db_retiros`. Lee `retiros.revocaciones` y anula pases. Recibe `hmac_pases_key`, porque anular un pase es comprobar su firma y volver a firmarlo; no recibe el token interno. Espera a que `ms-retiros` esté sano, porque sus migraciones crean las columnas que consulta.
 
 ## Pruebas locales de validación

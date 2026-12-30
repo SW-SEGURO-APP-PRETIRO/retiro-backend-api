@@ -1255,3 +1255,33 @@ def test_sqlserver_tls_usa_certificado_de_ca_y_contenedores_confian_en_la_ca():
         assert "TrustServerCertificate=yes" not in content, (
             f"{settings_py.relative_to(REPO_ROOT)} no debe fijar TrustServerCertificate=yes"
         )
+
+
+def test_compose_registra_el_worker_de_avisos_de_ms_cuidadores():
+    services = _resolve_compose_config()["services"]
+    worker, api = services["ms-cuidadores-worker"], services["ms-cuidadores"]
+
+    assert worker["command"] == ["python", "manage.py", "enviar_avisos"]
+    assert worker["build"] == api["build"]
+    assert worker["restart"] == "unless-stopped"
+    assert set(worker["networks"]) == {"backend_internal"} and not worker.get("ports")
+    assert {nombre: dep["condition"] for nombre, dep in worker["depends_on"].items()} == {
+        "sql-init": "service_completed_successfully",
+        "rabbitmq": "service_healthy",
+        # Sus migraciones crean la tabla de avisos.
+        "ms-cuidadores": "service_healthy",
+    }
+    # La misma base y el mismo RabbitMQ que la API, con TLS validado contra la misma CA.
+    for variable in (
+        "RABBITMQ_URL", "DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD",
+        "DB_ENCRYPT", "DB_TRUST_SERVER_CERTIFICATE", "DB_SERVER_CERTIFICATE",
+    ):
+        assert worker["environment"][variable] == api["environment"][variable], variable
+    assert worker["volumes"] == api["volumes"]
+    assert worker["environment"]["PYTHONUNBUFFERED"] == "1"
+    # No firma, no cifra ni llama a nadie: solo la llave pública, y las rutas exigidas van a un archivo inútil.
+    assert [s["source"] for s in worker["secrets"]] == ["jwt_public_key"]
+    for variable in ("FERNET_KEY_PATH", "HMAC_AUTORIZACIONES_KEY_PATH"):
+        assert worker["environment"][variable] == "/run/secrets/jwt_public_key"
+    for variable in ("INTERNAL_SERVICE_TOKEN", "MINIO_ACCESS_KEY", "MINIO_SECRET_KEY", "MS_IDENTIDADES_URL"):
+        assert variable not in worker["environment"], variable

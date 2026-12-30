@@ -25,7 +25,7 @@ El modelo define **26 tablas** distribuidas en nueve microservicios. `EvidenciaH
 | **MS Instituciones (`ms-instituciones`)** | `Institucion`, `Curso`, `Puerta` | Catálogo raíz (*Tenant*); incluye zona horaria, plazo de retención y parámetros de horario del QR (`holgura_minutos`, `hora_apertura_qr`, `duracion_anticipada_minutos`, `margen_previo_minutos`). No existe verificación de correo previa. |
 | **MS Identidades (`ms-identidades`)** | `PerfilPersona`, `MembresiaInstitucion`, `AvisoPendiente` | `PerfilPersona` solo corresponde a usuarios con cuenta. `MembresiaInstitucion` vincula cuenta, institución, rol, puerta del guardia y, para ese rol, el tramo de jornada. El Administrador del Sistema es global y no tiene membresía escolar. `AvisoPendiente` guarda, en la misma transacción que la baja, el aviso `membresia.desactivada` para `auth.revocaciones` y `retiros.revocaciones`, hasta que RabbitMQ lo recibe; solo lleva ids. |
 | **MS Estudiantes (`ms-estudiantes`)** | `Estudiante`, `RelacionPadreEstudiante` | Padrón y vínculos padre-estudiante administrados por el colegio. `foto_key` es la foto del documento que el padre entrega y el colegio sube; se elimina al inactivar al estudiante. |
-| **MS Cuidadores (`ms-cuidadores`)** | `Cuidador`, `AutorizacionCuidador`, `PropuestaFijo`, `PersonaBloqueada` | `Cuidador.perfil_id` solo aplica a FIJOS. `PropuestaFijo` guarda los datos con que cada padre registró al fijo, para detectar suplantaciones; su correo va cifrado y solo dura hasta crear la cuenta. Fijo y temporal guardan `foto_documento_key` cifrada. El temporal no tiene cuenta, perfil, teléfono ni correo, y su autorización lleva `fecha_inicio` y `fecha_fin`. `es_titular` marca el pase del propio padre y queda fuera del cupo. |
+| **MS Cuidadores (`ms-cuidadores`)** | `Cuidador`, `AutorizacionCuidador`, `PropuestaFijo`, `PersonaBloqueada`, `AvisoPendiente` | `AvisoPendiente` guarda, en la misma transacción que la revocación, el aviso `autorizacion.revocada` para `retiros.revocaciones`, hasta que RabbitMQ lo recibe; solo lleva ids. Es otra tabla que la de `ms-identidades`, en `db_cuidadores`. `Cuidador.perfil_id` solo aplica a FIJOS. `PropuestaFijo` guarda los datos con que cada padre registró al fijo, para detectar suplantaciones; su correo va cifrado y solo dura hasta crear la cuenta. Fijo y temporal guardan `foto_documento_key` cifrada. El temporal no tiene cuenta, perfil, teléfono ni correo, y su autorización lleva `fecha_inicio` y `fecha_fin`. `es_titular` marca el pase del propio padre y queda fuera del cupo. |
 | **MS Retiros y QR (`ms-retiros`)** | `SesionSalida`, `PaseQR`, `PaseEstudiante`, `Retiro` | `PaseEstudiante.autorizacion_id` mantiene autorización individual por hijo. Un QR grupal puede abarcar hermanos con la misma hora de salida; el primer escaneo válido lo consume y permite registrar retiros parciales, uno por hijo entregado. `Retiro` impone unicidad por pase/estudiante/día local y por estudiante/día local. El QR estático, que es una sola fila, puede dejar una entrega por día. La columna `foto_entrega_key` es la clave del objeto cifrado, no la imagen, y `fecha_hora` es el instante. |
 | **MS Notificaciones (`ms-notificaciones`)** | `Notificacion`, `DispositivoFCM` | Desacoplado de chat (2 tablas) para gestión de alertas push sanitizadas (FCM / `FDP_ETC.2`), registro de tokens de dispositivos móviles e historial de lectura por `destinatario_id`. |
 | **MS Chat (`ms-chat`)** | `SalaChat`, `SalaParticipante`, `MensajeChat`, `LecturaMensajeChat` | Microservicio dedicado en tiempo real (4 tablas) sobre WebSockets seguros (WSS) y Redis Pub/Sub, con estado de lectura por participante y desacoplado por `institucion_id` y `usuario_id`. El `ADMIN_SISTEMA` no participa en chats escolares. |
@@ -241,6 +241,13 @@ erDiagram
         bool activa
         bigint registrada_por_id
         datetime registrada_en
+    }
+    AvisoPendienteCuidadores {
+        bigint id PK
+        string cola "retiros.revocaciones"
+        text cuerpo "evento JSON, solo ids"
+        int intentos
+        datetime creado_en
     }
     SesionSalida {
         bigint id PK

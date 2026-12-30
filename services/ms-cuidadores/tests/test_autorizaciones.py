@@ -6,8 +6,9 @@ from django.db import connection
 from django.utils import timezone
 
 from cuidadores import autorizaciones as a
+from cuidadores import avisos
 from cuidadores.firma import firma_valida
-from cuidadores.models import AutorizacionCuidador, Cuidador, PropuestaFijo
+from cuidadores.models import AutorizacionCuidador, AvisoPendiente, Cuidador, PropuestaFijo
 from cuidadores.services import PermisoDenegado, ReautenticacionRequerida
 from tests.conftest import ESTUDIANTE, OTRO_PLANTEL, PLANTEL, VINCULOS, Vinculos, actor, cedula, hoy, subida
 
@@ -424,7 +425,7 @@ def test_una_aprobada_con_firma_rota_no_ocupa_cupo(cambio, temporal):
 @pytest.fixture
 def publicados(monkeypatch):
     eventos = []
-    monkeypatch.setattr(a.event_bus, "publicar", lambda cola, evento: eventos.append((cola, evento)))
+    monkeypatch.setattr(avisos.event_bus, "publicar", lambda cola, evento: eventos.append((cola, evento)))
     return eventos
 
 
@@ -470,9 +471,10 @@ def test_si_rabbitmq_falla_la_revocacion_se_mantiene(temporal, monkeypatch, capl
     def caido(cola, evento):
         raise ConnectionError
 
-    monkeypatch.setattr(a.event_bus, "publicar", caido)
+    monkeypatch.setattr(avisos.event_bus, "publicar", caido)
     fila = temporal()
     with django_capture_on_commit_callbacks(execute=True):
         a.revocar(PADRE, fila.pk, vinculos=VINCULOS)
     assert guardada(fila).estado == "REVOCADO"
-    assert "No se publicó autorizacion.revocada" in caplog.text
+    assert "Aviso pendiente sin enviar" in caplog.text
+    assert AvisoPendiente.objects.get().intentos == 1
