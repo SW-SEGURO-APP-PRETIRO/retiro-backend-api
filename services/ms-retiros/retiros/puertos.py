@@ -4,6 +4,7 @@
 - `ms-estudiantes`: estado y curso al emitir (JWT) y la ficha del estudiante en la puerta (token interno).
 - `ms-instituciones`: zona, holgura, horario del QR, hora de salida del curso y la puerta (JWT).
 - `ms-identidades`: jornada y puerta asignada del guardia (JWT). El teléfono de esa respuesta se descarta.
+  Si el pase es del padre, la foto de su documento se pide por la ruta interna y no se guarda.
 
 El cortacircuito solo cuenta fallos de red y HTTP 500 o más. Un 403, un 404 o un JSON mal formado
 no lo abren: son respuestas, no una caída.
@@ -26,6 +27,10 @@ _TOPE_FOTO = 8_000_000
 
 class ServicioNoDisponible(Exception):
     """Otro servicio no responde, responde algo inesperado o no está configurado."""
+
+
+class FotoNoEncontrada(Exception):
+    """La ruta de la foto respondió 404. No es un corte del servicio ni abre el cortacircuito."""
 
 
 class SinAcceso(Exception):
@@ -199,7 +204,7 @@ class Cuidadores(_Cliente):
             raise self._inesperada() from exc
 
     def ficha(self, *, institucion_id: int, autorizacion_id: int) -> FichaQuienRetira | None:
-        """Nombres, cédula y, si no es el titular, la foto. None si no existe. Sin teléfono ni correo."""
+        """Nombres y cédula. La foto, solo si no es el titular. None si no existe. Sin teléfono ni correo."""
         if not settings.INTERNAL_SERVICE_TOKEN:
             raise ServicioNoDisponible("INTERNAL_SERVICE_TOKEN no está configurado.")
         try:
@@ -224,7 +229,7 @@ class Cuidadores(_Cliente):
                 nombres=_texto(datos["nombres"]),
                 apellidos=_texto(datos["apellidos"]),
                 numero_documento=_texto(datos["numero_documento"]),
-                # El padre no muestra su foto en su propio pase, aunque el otro servicio la envíe.
+                # La foto del titular no sale de esta ficha: vive en ms-identidades.
                 foto=None if es_titular else _foto(datos.get("foto_documento")),
             )
         except (KeyError, TypeError, ValueError) as exc:
@@ -384,6 +389,28 @@ class Identidades(_Cliente):
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise self._inesperada() from exc
+
+    def foto_padre(self, *, perfil_id: int, institucion_id: int) -> Foto:
+        """Imagen del documento del padre. 404 es FotoNoEncontrada; lo demás, ServicioNoDisponible."""
+        if not settings.INTERNAL_SERVICE_TOKEN:
+            raise ServicioNoDisponible("INTERNAL_SERVICE_TOKEN no está configurado.")
+        try:
+            datos = self._get(
+                f"/api/v1/identidades/internos/padres/{perfil_id}/foto-documento/",
+                {"X-Internal-Service-Token": settings.INTERNAL_SERVICE_TOKEN},
+                {"institucion_id": str(institucion_id)},
+            )
+        except SinAcceso as exc:
+            raise ServicioNoDisponible(str(exc)) from exc
+        if datos is None:
+            raise FotoNoEncontrada()
+        try:
+            foto = _foto(datos)
+        except ValueError as exc:
+            raise self._inesperada() from exc
+        if foto is None or foto.tipo not in ("image/png", "image/jpeg"):
+            raise self._inesperada()
+        return foto
 
 
 @dataclass(frozen=True)

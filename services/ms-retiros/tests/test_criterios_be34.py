@@ -1,5 +1,6 @@
 """Criterios de aceptación de BE-3.4 (#34): la puerta, la jornada y la entrega parcial."""
 import pytest
+from django.conf import settings
 
 from retiros.firma import firmar
 from retiros.models import PaseEstudiante, PaseQR, Retiro, SesionSalida
@@ -9,6 +10,7 @@ from tests.conftest import (
     DEL_PADRE,
     ESTUDIANTE,
     FIJO,
+    FOTO_PADRE,
     FOTO_PNG,
     GUARDIA,
     OTRA_PUERTA,
@@ -44,7 +46,7 @@ def _vigente():
 # --- La puerta acepta dentro de la ventana y no registra el retiro ---
 
 
-def test_el_guardia_ve_al_padre_sin_su_foto_y_al_estudiante_con_la_suya(reloj, red):
+def test_el_guardia_ve_la_foto_del_padre_y_la_del_estudiante(reloj, red):
     reloj(local("12:50"))
     token = dato(abrir(), 201)["token"]
     respuesta = validar(token)
@@ -53,7 +55,11 @@ def test_el_guardia_ve_al_padre_sin_su_foto_y_al_estudiante_con_la_suya(reloj, r
     assert (cuerpo["tipo"], cuerpo["modalidad"]) == ("DINAMICO", "NORMAL")
     quien = cuerpo["quien_retira"]
     assert (quien["nombres"], quien["apellidos"], quien["numero_documento"]) == ("Ana", "Paz", "1710034065")
-    assert quien["foto_documento"] is None
+    assert quien["foto_documento"] == {"contenido": FOTO_PADRE, "tipo": "image/png"}
+    fotos = [p for p in red.peticiones if p.ruta.endswith("/foto-documento/")]
+    assert len(fotos) == 1 and fotos[0].servicio == "ms-identidades"
+    assert fotos[0].cabeceras["X-Internal-Service-Token"] == settings.INTERNAL_SERVICE_TOKEN
+    assert "Authorization" not in fotos[0].cabeceras
     estudiante = cuerpo["estudiantes"][0]
     assert estudiante["estudiante_id"] == ESTUDIANTE and estudiante["pendiente"] is True
     assert estudiante["foto_documento"] == {"contenido": FOTO_PNG, "tipo": "image/png"}
@@ -69,14 +75,16 @@ def test_la_anticipada_se_acepta_al_generarla_aunque_falte_para_la_salida(reloj)
     reloj(local("11:00"))
     token = dato(abrir(modalidad="ANTICIPADA"), 201)["token"]
     cuerpo = dato(validar(token))
-    assert cuerpo["modalidad"] == "ANTICIPADA" and cuerpo["quien_retira"]["foto_documento"] is None
+    assert cuerpo["modalidad"] == "ANTICIPADA"
+    assert cuerpo["quien_retira"]["foto_documento"] == {"contenido": FOTO_PADRE, "tipo": "image/png"}
 
 
-def test_el_fijo_si_lleva_la_foto_de_su_documento(reloj, fijo_visible):
+def test_el_fijo_si_lleva_la_foto_de_su_documento(reloj, fijo_visible, red):
     reloj(local("12:50"))
     token = dato(abrir(cliente("CUIDADOR_FIJO", FIJO), DEL_FIJO), 201)["token"]
     quien = dato(validar(token))["quien_retira"]
     assert quien["foto_documento"] == {"contenido": FOTO_PNG, "tipo": "image/png"}
+    assert not any(p.ruta.endswith("/foto-documento/") for p in red.peticiones)
 
 
 def test_el_temporal_se_acepta_en_la_misma_ventana_y_sigue_vigente(reloj):
@@ -101,11 +109,12 @@ def test_un_retiro_ya_registrado_deja_al_estudiante_en_no_pendiente(reloj):
 # --- Antes de la ventana no se consume ni cuenta ---
 
 
-def test_llegar_antes_del_margen_no_consume_ni_cuenta(reloj, bus, redis_falso):
+def test_llegar_antes_del_margen_no_consume_ni_cuenta(reloj, bus, redis_falso, red):
     reloj(local("11:00"))
     token = dato(abrir(), 201)["token"]
     respuesta = validar(token)
     assert dato(respuesta, 409) == {"detalle": "Todavía no es hora."}
+    assert not any(p.ruta.endswith("/foto-documento/") for p in red.peticiones)
     _vigente()
     assert SesionSalida.objects.get().estado == "VIGENTE"
     assert bus.alertas == []

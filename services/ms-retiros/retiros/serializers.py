@@ -70,7 +70,7 @@ class PersonaPuertaSerializer(serializers.Serializer):
     numero_documento = serializers.CharField()
     foto_documento = FotoDocumentoSerializer(
         allow_null=True,
-        help_text="Null en el pase del propio padre. El fijo y el temporal sí la traen.",
+        help_text="La traen el padre, el fijo y el temporal.",
     )
 
 

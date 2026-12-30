@@ -19,6 +19,7 @@ from retiros.puertos import (
     FichaEstudiante,
     FichaQuienRetira,
     Foto,
+    FotoNoEncontrada,
     Plantel,
     ServicioNoDisponible,
     SinAcceso,
@@ -86,9 +87,15 @@ def validar(guardia, codigo: str, *, puerta_id: int, deps: Dependencias, ip_orig
         _auditar(guardia, motivo="TODAVIA_NO_ES_HORA", puerta_id=puerta_id, pase_id=pase.pk, ip_origen=ip_origen)
         raise TodaviaNoEsHora("Todavía no es hora.")
 
+    # Todavía no se consumió: si la foto del padre falla, el QR sigue vigente.
+    foto_padre = _foto_del_padre(pase, deps) if quien.es_titular else None
+    if quien.es_titular and foto_padre is None:
+        _auditar(guardia, motivo="FOTO_QUIEN_RETIRA", puerta_id=puerta_id, pase_id=pase.pk, ip_origen=ip_origen)
+        raise PermisoDenegado("Falta la foto del documento de quien retira.")
+
     pase = _consumir(guardia, codigo, puerta_id, deps, ip_origen)
     dia = horario.dia(timezone.now())
-    return _resultado(pase, quien, fichas, dia)
+    return _resultado(pase, quien, fichas, dia, foto_padre)
 
 
 def _exigir_turno(guardia, puerta_id: int, deps: Dependencias) -> Plantel:
@@ -207,7 +214,28 @@ def _consumir(guardia, codigo: str, puerta_id: int, deps: Dependencias, ip_orige
     )
 
 
-def _resultado(pase: PaseQR, quien: FichaQuienRetira, fichas: list[FichaEstudiante], dia) -> Resultado:
+def _foto_del_padre(pase: PaseQR, deps: Dependencias) -> Foto | None:
+    """None si identidades responde 404. Si no responde o la foto no se lee, no vuelve."""
+    fila = pase.estudiantes.order_by("estudiante_id").first()
+    if fila is None:
+        raise ServicioNoDisponible(f"El pase {pase.pk} no tiene estudiantes.")
+    actual = deps.cuidadores.verificar(institucion_id=pase.institucion_id, autorizacion_id=fila.autorizacion_id)
+    if (
+        actual is None
+        or actual.perfil_id is None
+        or not actual.es_titular
+        or actual.cuidador_id != pase.cuidador_id
+    ):
+        raise ServicioNoDisponible(f"No hay perfil del padre para el pase {pase.pk}.")
+    try:
+        return deps.identidades.foto_padre(perfil_id=actual.perfil_id, institucion_id=pase.institucion_id)
+    except FotoNoEncontrada:
+        return None
+
+
+def _resultado(
+    pase: PaseQR, quien: FichaQuienRetira, fichas: list[FichaEstudiante], dia, foto_padre: Foto | None,
+) -> Resultado:
     entregados = set(
         Retiro.objects.filter(
             institucion_id=pase.institucion_id, fecha_local=dia, estudiante_id__in=[f.estudiante_id for f in fichas]
@@ -221,7 +249,7 @@ def _resultado(pase: PaseQR, quien: FichaQuienRetira, fichas: list[FichaEstudian
             nombres=quien.nombres,
             apellidos=quien.apellidos,
             numero_documento=quien.numero_documento,
-            foto_documento=None if quien.es_titular else quien.foto,
+            foto_documento=foto_padre if quien.es_titular else quien.foto,
         ),
         estudiantes=[
             EstudianteVisible(
