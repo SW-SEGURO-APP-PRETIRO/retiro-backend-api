@@ -25,9 +25,13 @@ ESTUDIANTE, CURSO = 5, 3
 # Hermano de ESTUDIANTE: otro curso, con la misma hora de salida.
 HERMANO, OTRO_CURSO = 6, 4
 GUARDIA, PUERTA, OTRA_PUERTA = 90, 7, 8
-# 1x1 PNG. El padre también lo trae en el doble, para comprobar que la puerta lo descarta.
+# 1x1 PNG. La ficha simulada lo manda también para el titular; la puerta no usa esa copia.
 FOTO_PNG = (
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
+# Otra imagen, la que identidades devuelve para el padre. Distinta, para no confundirla con la ficha.
+FOTO_PADRE = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 )
 # Autorizaciones que conoce el ms-cuidadores simulado.
 DEL_PADRE, DEL_FIJO, DE_OTRO_FIJO, TEMPORAL = 100, 101, 102, 103
@@ -133,6 +137,9 @@ class Red:
         self.otro_curso = {**self.curso, "id": OTRO_CURSO}
         self.hermano = {**self.estudiante, "id": HERMANO, "curso_id": OTRO_CURSO}
         self.solicitantes = {}  # autorización -> perfil del padre que la pidió; si falta, PADRE
+        self.foto_padre = {"contenido": FOTO_PADRE, "tipo": "image/png"}
+        self.foto_padre_caida = False
+        self.foto_padre_estado = None
         self.autorizaciones = {
             DEL_PADRE_HERMANO: self._autorizacion(
                 DEL_PADRE_HERMANO, 50, "FIJO", PADRE, es_titular=True, estudiante_id=HERMANO
@@ -192,6 +199,11 @@ class Red:
                 extra = self.estudiantes_extra.get(estudiante_id)
                 return (200, extra) if extra else (404, {"detalle": "no"})
             return 404, {"detalle": "no"}
+        if partes[:2] == ["identidades", "internos"]:
+            assert headers["X-Internal-Service-Token"] == settings.INTERNAL_SERVICE_TOKEN
+            if len(partes) == 5 and partes[2] == "padres" and partes[4] == "foto-documento" and partes[3].isdigit():
+                return self._foto_padre(int(partes[3]), fields)
+            return 404, {"detalle": "no"}
         # Las demás rutas usan el JWT de la persona y nunca el token interno.
         assert "X-Internal-Service-Token" not in headers
         quien = jwt.decode(headers["Authorization"].removeprefix("Bearer "), options={"verify_signature": False})
@@ -213,8 +225,17 @@ class Red:
             return 200, self.plantel
         return 200, self.otro_curso if partes[2] == str(OTRO_CURSO) else self.curso
 
+    def _foto_padre(self, perfil_id, fields):
+        if self.foto_padre_caida:
+            raise urllib3.exceptions.ConnectTimeoutError()
+        if self.foto_padre_estado:
+            return self.foto_padre_estado, {"detalle": "No se pudo leer la foto del documento."}
+        if fields.get("institucion_id") != str(PLANTEL) or perfil_id != PADRE or self.foto_padre is None:
+            return 404, {"detalle": "El perfil no es un padre activo de ese plantel."}
+        return 200, self.foto_padre
+
     def _ficha_quien(self, fila):
-        # El titular también «envía» foto: la puerta tiene que dejarla en null.
+        # El titular también «envía» foto: la puerta no la usa. La del padre sale de identidades.
         return {
             "autorizacion_id": fila["autorizacion_id"], "institucion_id": fila["institucion_id"],
             "estudiante_id": fila["estudiante_id"], "cuidador_id": fila["cuidador_id"],

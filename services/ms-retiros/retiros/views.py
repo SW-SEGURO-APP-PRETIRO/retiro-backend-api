@@ -182,7 +182,7 @@ class ValidarView(APIView):
             "El QR normal y el del temporal se aceptan desde el margen previo a la salida hasta la salida más "
             "la holgura. Uno presentado antes se rechaza sin consumirlo y sin contar para las alertas. "
             "La salida anticipada se acepta mientras su sesión siga vigente. Si una dependencia no responde, "
-            "no se autoriza el retiro. La foto del padre no se envía en su propio pase."
+            "no se autoriza el retiro. La foto de quien retira, también la del padre, sale solo en esta respuesta."
         ),
         request=ValidarSerializer,
         responses={

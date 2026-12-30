@@ -343,8 +343,8 @@ class FichaInternaView(APIView):
         summary="Nombres, cédula y foto de quien retira, para la puerta",
         description=(
             "Para ms-retiros, con `X-Internal-Service-Token`. No incluye teléfono ni correo. "
-            "El titular no lleva foto: su pase no la muestra. Si la firma no cuadra, se responde 409 "
-            "y la puerta debe negar el retiro."
+            "El titular no lleva foto en esta ficha: la puerta la pide a ms-identidades. "
+            "Si la firma no cuadra, se responde 409 y la puerta debe negar el retiro."
         ),
         parameters=[ConsultaVerificacionSerializer],
         responses={

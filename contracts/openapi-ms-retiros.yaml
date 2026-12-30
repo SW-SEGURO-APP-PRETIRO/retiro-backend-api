@@ -201,7 +201,8 @@ paths:
         margen previo a la salida hasta la salida más la holgura. Uno presentado antes
         se rechaza sin consumirlo y sin contar para las alertas. La salida anticipada
         se acepta mientras su sesión siga vigente. Si una dependencia no responde,
-        no se autoriza el retiro. La foto del padre no se envía en su propio pase.
+        no se autoriza el retiro. La foto de quien retira, también la del padre, sale
+        solo en esta respuesta.
       summary: Validar un QR en la puerta y mostrar a quién se entrega
       tags:
       - Pases
@@ -436,8 +437,7 @@ components:
           allOf:
           - $ref: '#/components/schemas/FotoDocumento'
           nullable: true
-          description: Null en el pase del propio padre. El fijo y el temporal sí
-            la traen.
+          description: La traen el padre, el fijo y el temporal.
       required:
       - apellidos
       - foto_documento

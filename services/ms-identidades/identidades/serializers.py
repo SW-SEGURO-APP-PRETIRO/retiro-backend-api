@@ -99,6 +99,13 @@ class PadreInternoSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class FotoPadreSerializer(serializers.Serializer):
+    """Solo la imagen. La ruta del pase titular no usa este cuerpo."""
+
+    contenido = serializers.CharField()
+    tipo = serializers.ChoiceField(choices=["image/png", "image/jpeg"])
+
+
 class MiPerfilSerializer(serializers.ModelSerializer):
     # Sin `foto_documento_key`: es la ubicación del objeto cifrado.
     membresia = JornadaSerializer(
