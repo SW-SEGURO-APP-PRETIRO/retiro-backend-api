@@ -22,6 +22,7 @@ from cuidadores.serializers import (
     ConflictoSerializer,
     ConsultaVerificacionSerializer,
     DetalleErrorSerializer,
+    FichaPuertaSerializer,
     FiltrosBloqueoSerializer,
     FiltrosSerializer,
     HealthSerializer,
@@ -330,6 +331,38 @@ class VerificacionInternaView(APIView):
         institucion_id = consulta.validated_data["institucion_id"]
         resultado = autorizaciones.verificar(institucion_id=institucion_id, autorizacion_id=pk)
         return Response(VerificacionSerializer(resultado).data)
+
+
+class FichaInternaView(APIView):
+    authentication_classes = [TokenServicioInterno]
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        operation_id="ficha_de_quien_retira",
+        tags=["Internos"],
+        summary="Nombres, cédula y foto de quien retira, para la puerta",
+        description=(
+            "Para ms-retiros, con `X-Internal-Service-Token`. No incluye teléfono ni correo. "
+            "El titular no lleva foto: su pase no la muestra. Si la firma no cuadra, se responde 409 "
+            "y la puerta debe negar el retiro."
+        ),
+        parameters=[ConsultaVerificacionSerializer],
+        responses={
+            200: FichaPuertaSerializer,
+            400: DATOS_INVALIDOS,
+            401: OpenApiResponse(DetalleErrorSerializer, "Falta el token de servicio o no es válido."),
+            404: OpenApiResponse(DetalleErrorSerializer, "No existe en ese plantel."),
+            409: OpenApiResponse(DetalleErrorSerializer, "La autorización no supera la comprobación de integridad."),
+            503: OpenApiResponse(DetalleErrorSerializer, "No se pudo leer la foto del documento."),
+        },
+    )
+    def get(self, request, pk: int):
+        consulta = ConsultaVerificacionSerializer(data=request.query_params)
+        consulta.is_valid(raise_exception=True)
+        resultado = autorizaciones.ficha_puerta(
+            institucion_id=consulta.validated_data["institucion_id"], autorizacion_id=pk
+        )
+        return Response(FichaPuertaSerializer(resultado).data)
 
 
 BLOQUEO_NO_ENCONTRADO = OpenApiResponse(DetalleErrorSerializer, "No existe en el plantel.")

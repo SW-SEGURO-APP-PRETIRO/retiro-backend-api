@@ -9,6 +9,7 @@ from django.conf import settings
 from django.db import IntegrityError, connection, transaction
 
 from retiros import tokens
+from retiros.firma import firma_valida
 from retiros.models import PaseEstudiante, PaseQR, Retiro, SesionSalida
 from tests.conftest import (
     DEL_FIJO,
@@ -46,6 +47,7 @@ def test_existen_las_cuatro_tablas_del_er():
 def test_sesion_salida_no_guarda_puerta_ni_jornada():
     assert {c.name for c in SesionSalida._meta.fields} == {
         "id", "institucion_id", "cuidador_id", "inicia_en", "expira_en", "rotacion_actual", "estado",
+        "modalidad",
     }
 
 
@@ -109,13 +111,13 @@ def test_los_logs_no_llevan_tokens_ni_claves(reloj, caplog, redis_falso):
 # --- Salida normal ---
 
 
-@pytest.mark.parametrize("hora", ["06:00:00", "09:30:00", "13:00:00"])
-def test_normal_se_abre_de_06_a_la_salida_y_vence_con_la_holgura(reloj, hora):
+@pytest.mark.parametrize("hora", ["06:00:00", "09:30:00", "13:00:00", "13:15:00", "13:29:59"])
+def test_normal_se_abre_hasta_la_salida_mas_la_holgura(reloj, hora):
     reloj(local(hora))
     assert instante(dato(abrir())["sesion_expira_en"]) == local("13:30")
 
 
-@pytest.mark.parametrize("hora", ["00:00:00", "05:59:59.999999", "13:00:00.000001", "13:15:00", "23:59:59"])
+@pytest.mark.parametrize("hora", ["00:00:00", "05:59:59.999999", "13:30:00", "13:30:00.000001", "23:59:59"])
 def test_normal_no_se_abre_fuera_de_su_horario(reloj, hora):
     reloj(local(hora))
     dato(abrir(), 409)
@@ -143,7 +145,9 @@ def test_la_hora_especial_del_estudiante_y_la_holgura_del_plantel_mandan(reloj, 
     red.plantel["holgura_minutos"] = 45
     reloj(local("11:00"))
     assert instante(dato(abrir())["sesion_expira_en"]) == local("11:45")
-    reloj(local("11:00:01"))
+    reloj(local("11:44:59"))
+    assert instante(dato(abrir())["sesion_expira_en"]) == local("11:45")
+    reloj(local("11:45"))
     dato(abrir(), 409)
 
 
@@ -155,6 +159,30 @@ def test_usa_la_zona_del_plantel_y_no_la_del_servidor(reloj, red):
     dato(abrir(), 409)
     reloj(local("06:00", zona=galapagos))
     assert instante(dato(abrir())["sesion_expira_en"]) == local("13:30", zona=galapagos)
+
+
+def test_la_hora_de_apertura_es_la_del_plantel(reloj, red):
+    red.plantel["hora_apertura_qr"] = "07:00:00"
+    reloj(local("06:30"))
+    dato(abrir(), 409)
+    reloj(local("07:00"))
+    assert instante(dato(abrir())["sesion_expira_en"]) == local("13:30")
+
+
+def test_la_anticipada_dura_lo_que_configuro_el_plantel(reloj, red):
+    red.plantel["duracion_anticipada_minutos"] = 25
+    inicio = local("08:00")
+    reloj(inicio)
+    sesion = dato(abrir(modalidad="ANTICIPADA"))
+    assert instante(sesion["sesion_expira_en"]) == inicio + timedelta(minutes=25)
+    assert SesionSalida.objects.get().modalidad == "ANTICIPADA"
+
+
+def test_cambiar_la_modalidad_rompe_la_firma(reloj):
+    abrir()
+    assert firma_valida(PaseQR.objects.get())
+    SesionSalida.objects.update(modalidad="ANTICIPADA")
+    assert not firma_valida(PaseQR.objects.get())
 
 
 def test_de_noche_el_dia_es_el_local_aunque_en_utc_sea_el_siguiente(reloj, red):

@@ -764,6 +764,69 @@ paths:
               schema:
                 $ref: '#/components/schemas/DetalleError'
           description: 'El rol no permite la operación, o falta `step_up: true`.'
+  /api/v1/cuidadores/internos/autorizaciones/{id}/ficha/:
+    get:
+      operationId: ficha_de_quien_retira
+      description: 'Para ms-retiros, con `X-Internal-Service-Token`. No incluye teléfono
+        ni correo. El titular no lleva foto: su pase no la muestra. Si la firma no
+        cuadra, se responde 409 y la puerta debe negar el retiro.'
+      summary: Nombres, cédula y foto de quien retira, para la puerta
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      - in: query
+        name: institucion_id
+        schema:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        required: true
+      tags:
+      - Internos
+      security:
+      - TokenServicioInterno: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FichaPuerta'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el token de servicio o no es válido.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No existe en ese plantel.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: La autorización no supera la comprobación de integridad.
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No se pudo leer la foto del documento.
   /api/v1/cuidadores/internos/autorizaciones/{id}/verificacion/:
     get:
       operationId: verificar_autorizacion
@@ -1280,6 +1343,50 @@ components:
         * `VALIDA` - Válida
         * `CONFLICTO` - En conflicto
         * `DESCARTADA` - Descartada
+    FichaPuerta:
+      type: object
+      description: Sin teléfono ni correo. La foto va solo si no es el titular.
+      properties:
+        autorizacion_id:
+          type: integer
+        institucion_id:
+          type: integer
+        estudiante_id:
+          type: integer
+        cuidador_id:
+          type: integer
+        es_titular:
+          type: boolean
+        nombres:
+          type: string
+        apellidos:
+          type: string
+        numero_documento:
+          type: string
+        foto_documento:
+          allOf:
+          - $ref: '#/components/schemas/FotoDocumento'
+          nullable: true
+      required:
+      - apellidos
+      - autorizacion_id
+      - cuidador_id
+      - es_titular
+      - estudiante_id
+      - foto_documento
+      - institucion_id
+      - nombres
+      - numero_documento
+    FotoDocumento:
+      type: object
+      properties:
+        contenido:
+          type: string
+        tipo:
+          type: string
+      required:
+      - contenido
+      - tipo
     Health:
       type: object
       properties:

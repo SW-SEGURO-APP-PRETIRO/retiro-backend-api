@@ -7,3 +7,4 @@ class EstudiantesConfig(AppConfig):
 
     def ready(self) -> None:
         import shared.drf_jwt  # noqa: F401
+        from estudiantes import schema  # noqa: F401

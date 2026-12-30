@@ -341,6 +341,58 @@ def verificar(*, institucion_id: int, autorizacion_id: int) -> dict:
     }
 
 
+def ficha_puerta(*, institucion_id: int, autorizacion_id: int) -> dict:
+    """Nombres, cédula y la foto de quien retira, para una sola respuesta de la puerta.
+
+    El titular no lleva foto: la suya vive en ms-identidades y su pase no la muestra.
+    Una firma inválida no se presenta como «no existe»: quien llama debe negar el retiro.
+    """
+    autorizacion = (
+        AutorizacionCuidador.objects.filter(pk=autorizacion_id, institucion_id=institucion_id)
+        .select_related("cuidador")
+        .first()
+    )
+    if autorizacion is None:
+        raise AutorizacionNoEncontrada("La autorización no existe.")
+    if not firma_valida(autorizacion):
+        logger.error("Firma inválida en la autorización %s al armar la ficha", autorizacion.pk)
+        raise FirmaInvalida("La autorización no supera la comprobación de integridad.")
+    cuidador = autorizacion.cuidador
+    return {
+        "autorizacion_id": autorizacion.pk,
+        "institucion_id": autorizacion.institucion_id,
+        "estudiante_id": autorizacion.estudiante_id,
+        "cuidador_id": cuidador.pk,
+        "es_titular": cuidador.es_titular,
+        "nombres": cuidador.nombres,
+        "apellidos": cuidador.apellidos,
+        "numero_documento": cuidador.cedula,
+        "foto_documento": None if cuidador.es_titular else _foto_para_puerta(cuidador),
+    }
+
+
+def _foto_para_puerta(cuidador: Cuidador) -> dict | None:
+    if not cuidador.foto_documento_key:
+        return None
+    import base64
+
+    from cuidadores.puertos import ServicioNoDisponible, almacen
+    from shared.fotos_documento import descifrar_foto_documento
+
+    try:
+        claro, mime = descifrar_foto_documento(almacen().obtener(cuidador.foto_documento_key))
+    except ServicioNoDisponible:
+        raise
+    except Exception as exc:
+        # Sin la clave ni el objeto: el mensaje de un almacén en memoria puede citarla.
+        logger.error("No se pudo leer la foto del cuidador %s: %s", cuidador.pk, type(exc).__name__)
+        raise ServicioNoDisponible("No se pudo leer la foto del documento.") from exc
+    texto = base64.b64encode(claro).decode("ascii")
+    if not isinstance(mime, str) or not mime.startswith("image/") or len(texto) > 8_000_000:
+        raise ServicioNoDisponible("No se pudo leer la foto del documento.")
+    return {"contenido": texto, "tipo": mime}
+
+
 def _perfil(actor) -> int:
     # En el JWT es texto y en la base es un entero: la firma y las comparaciones usan el entero.
     return int(actor.perfil_id)

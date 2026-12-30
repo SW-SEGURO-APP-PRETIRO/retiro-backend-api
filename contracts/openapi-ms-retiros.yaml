@@ -77,10 +77,11 @@ paths:
     post:
       operationId: abrir_sesion_salida
       description: '`PADRE` con su propio pase, o `CUIDADOR_FIJO`. No pide `step_up`.
-        La sesión NORMAL vence a la hora de salida más la holgura; la ANTICIPADA,
-        a los 20 minutos. Abrir otra cierra la anterior. Con varias autorizaciones,
-        un solo código sirve para los hermanos; si una se revoca, muere entero y se
-        puede abrir otra sesión con las demás.'
+        La sesión NORMAL se abre desde la hora de apertura del plantel y vence a la
+        hora de salida más la holgura. La ANTICIPADA solo se genera antes de la salida
+        y dura los minutos que configuró el plantel. Abrir otra cierra la anterior.
+        Con varias autorizaciones, un solo código sirve para los hermanos; si una
+        se revoca, muere entero y se puede abrir otra sesión con las demás.'
       summary: Abrir la sesión de salida y recibir el primer QR dinámico
       tags:
       - Pases
@@ -192,6 +193,71 @@ paths:
               schema:
                 $ref: '#/components/schemas/DetalleError'
           description: Una dependencia no responde. No se emitió nada.
+  /api/v1/retiros/validar/:
+    post:
+      operationId: validar_pase
+      description: Solo `GUARDIA`, en su puerta y dentro de su jornada. No pide `step_up`
+        y no registra el retiro. El QR normal y el del temporal se aceptan desde el
+        margen previo a la salida hasta la salida más la holgura. Uno presentado antes
+        se rechaza sin consumirlo y sin contar para las alertas. La salida anticipada
+        se acepta mientras su sesión siga vigente. Si una dependencia no responde,
+        no se autoriza el retiro. La foto del padre no se envía en su propio pase.
+      summary: Validar un QR en la puerta y mostrar a quién se entrega
+      tags:
+      - Pases
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Validar'
+        required: true
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Validacion'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No es guardia, está fuera de su jornada, la puerta no es la
+            suya o la autorización no permite retirar.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El código no es válido.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Todavía no es hora, el código ya se usó o ya no está vigente.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Una dependencia no responde. No se autorizó el retiro.
   /health:
     get:
       operationId: health_retrieve
@@ -225,7 +291,7 @@ components:
           allOf:
           - $ref: '#/components/schemas/ModalidadEnum'
           description: |-
-            NORMAL: de 06:00 a la hora de salida. ANTICIPADA: antes de la hora de salida, dura 20 minutos.
+            NORMAL: desde la hora de apertura del plantel hasta la hora de salida más la holgura. ANTICIPADA: solo antes de la hora de salida, por los minutos que configuró el plantel.
 
             * `NORMAL` - Normal
             * `ANTICIPADA` - Anticipada
@@ -303,6 +369,42 @@ components:
           format: int64
       required:
       - autorizacion_id
+    EstudiantePuerta:
+      type: object
+      properties:
+        estudiante_id:
+          type: integer
+        nombres:
+          type: string
+        apellidos:
+          type: string
+        numero_documento:
+          type: string
+        foto_documento:
+          $ref: '#/components/schemas/FotoDocumento'
+        pendiente:
+          type: boolean
+          description: True si ese estudiante aún no tiene un retiro registrado en
+            el día local.
+      required:
+      - apellidos
+      - estudiante_id
+      - foto_documento
+      - nombres
+      - numero_documento
+      - pendiente
+    FotoDocumento:
+      type: object
+      properties:
+        contenido:
+          type: string
+          description: Imagen en base64, solo para esta respuesta.
+        tipo:
+          type: string
+          description: Tipo MIME. Empieza por `image/`.
+      required:
+      - contenido
+      - tipo
     Health:
       type: object
       properties:
@@ -321,6 +423,64 @@ components:
       description: |-
         * `NORMAL` - Normal
         * `ANTICIPADA` - Anticipada
+    PersonaPuerta:
+      type: object
+      properties:
+        nombres:
+          type: string
+        apellidos:
+          type: string
+        numero_documento:
+          type: string
+        foto_documento:
+          allOf:
+          - $ref: '#/components/schemas/FotoDocumento'
+          nullable: true
+          description: Null en el pase del propio padre. El fijo y el temporal sí
+            la traen.
+      required:
+      - apellidos
+      - foto_documento
+      - nombres
+      - numero_documento
+    Validacion:
+      type: object
+      properties:
+        pase_id:
+          type: integer
+        tipo:
+          type: string
+        modalidad:
+          type: string
+          nullable: true
+          description: NORMAL o ANTICIPADA. Null en el QR estático del temporal.
+        quien_retira:
+          $ref: '#/components/schemas/PersonaPuerta'
+        estudiantes:
+          type: array
+          items:
+            $ref: '#/components/schemas/EstudiantePuerta'
+      required:
+      - estudiantes
+      - modalidad
+      - pase_id
+      - quien_retira
+      - tipo
+    Validar:
+      type: object
+      properties:
+        token:
+          type: string
+          description: Contenido del QR, 43 caracteres. No se guarda en claro.
+          pattern: ^[A-Za-z0-9_-]{43}$
+        puerta_id:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+      required:
+      - puerta_id
+      - token
   securitySchemes:
     BearerJWT:
       type: http

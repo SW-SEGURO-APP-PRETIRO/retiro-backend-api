@@ -25,6 +25,10 @@ ESTUDIANTE, CURSO = 5, 3
 # Hermano de ESTUDIANTE: otro curso, con la misma hora de salida.
 HERMANO, OTRO_CURSO = 6, 4
 GUARDIA, PUERTA, OTRA_PUERTA = 90, 7, 8
+# 1x1 PNG. El padre también lo trae en el doble, para comprobar que la puerta lo descarta.
+FOTO_PNG = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
 # Autorizaciones que conoce el ms-cuidadores simulado.
 DEL_PADRE, DEL_FIJO, DE_OTRO_FIJO, TEMPORAL = 100, 101, 102, 103
 DEL_PADRE_HERMANO, DEL_FIJO_HERMANO = 110, 111
@@ -106,12 +110,26 @@ class Red:
         self.respuestas = {}  # servicio -> (código, cuerpo) forzado
         self.plantel = {
             "id": PLANTEL, "estado": "ACTIVA", "zona_horaria": "America/Guayaquil", "holgura_minutos": 30,
+            "hora_apertura_qr": "06:00:00", "duracion_anticipada_minutos": 20, "margen_previo_minutos": 15,
         }
         self.curso = {"id": CURSO, "institucion_id": PLANTEL, "hora_salida": "13:00:00", "activo": True}
+        self.puertas = {
+            PUERTA: {"id": PUERTA, "institucion_id": PLANTEL, "nombre": "Principal", "activa": True},
+            OTRA_PUERTA: {"id": OTRA_PUERTA, "institucion_id": PLANTEL, "nombre": "Lateral", "activa": True},
+        }
+        self.guardia = {
+            "id": GUARDIA,
+            "telefono": "0999999999",
+            "membresia": {
+                "institucion_id": PLANTEL, "rol": "GUARDIA", "estado": "ACTIVA", "puerta_id": PUERTA,
+                "hora_inicio": "07:00:00", "hora_fin": "18:00:00", "dias_semana": [1, 2, 3, 4, 5],
+            },
+        }
         self.estudiante = {
             "id": ESTUDIANTE, "institucion_id": PLANTEL, "curso_id": CURSO, "hora_salida_especial": None,
             "estado": "ACTIVO",
         }
+        self.estudiantes_extra = {}
         self.otro_curso = {**self.curso, "id": OTRO_CURSO}
         self.hermano = {**self.estudiante, "id": HERMANO, "curso_id": OTRO_CURSO}
         self.solicitantes = {}  # autorización -> perfil del padre que la pidió; si falta, PADRE
@@ -152,15 +170,33 @@ class Red:
 
     def _responder(self, ruta, fields, headers):
         partes = ruta.strip("/").split("/")[2:]
+        fields = fields or {}
         if partes[:2] == ["cuidadores", "internos"]:
             assert headers["X-Internal-Service-Token"] == settings.INTERNAL_SERVICE_TOKEN
-            fila = self.autorizaciones.get(int(partes[3]))
-            if fila is None or str(fila["institucion_id"]) != fields["institucion_id"]:
+            if len(partes) < 5 or partes[2] != "autorizaciones":
                 return 404, {"detalle": "no"}
-            return 200, fila
+            fila = self.autorizaciones.get(int(partes[3]))
+            if fila is None or str(fila["institucion_id"]) != fields.get("institucion_id"):
+                return 404, {"detalle": "no"}
+            if partes[4] == "verificacion":
+                return 200, fila
+            if partes[4] == "ficha":
+                return 200, self._ficha_quien(fila)
+            return 404, {"detalle": "no"}
+        if partes[:2] == ["estudiantes", "internos"]:
+            assert headers["X-Internal-Service-Token"] == settings.INTERNAL_SERVICE_TOKEN
+            if len(partes) >= 4 and partes[3] == "ficha" and fields.get("institucion_id") == str(PLANTEL):
+                estudiante_id = int(partes[2])
+                if estudiante_id == self.estudiante["id"]:
+                    return 200, self._ficha_estudiante()
+                extra = self.estudiantes_extra.get(estudiante_id)
+                return (200, extra) if extra else (404, {"detalle": "no"})
+            return 404, {"detalle": "no"}
         # Las demás rutas usan el JWT de la persona y nunca el token interno.
         assert "X-Internal-Service-Token" not in headers
         quien = jwt.decode(headers["Authorization"].removeprefix("Bearer "), options={"verify_signature": False})
+        if partes[0] == "identidades" and partes[1:] == ["mi-perfil"]:
+            return (200, self.guardia) if quien["perfil_id"] == str(GUARDIA) else (404, {})
         if partes[0] == "cuidadores":
             # La ven el padre que la pidió y el fijo autorizado, como en ms-cuidadores.
             fila, padre = self.autorizaciones[int(partes[2])], self.solicitantes.get(int(partes[2]), PADRE)
@@ -170,13 +206,37 @@ class Red:
             # Como hoy en ms-estudiantes: el fijo recibe 403.
             fila = self.hermano if partes[1] == str(HERMANO) else self.estudiante
             return (200, fila) if quien["perfil_id"] == str(PADRE) else (403, {})
+        if partes[0] == "instituciones" and len(partes) > 2 and partes[1] == "puertas":
+            puerta = self.puertas.get(int(partes[2]))
+            return (200, puerta) if puerta else (404, {})
         if partes[1] == "mi-institucion":
             return 200, self.plantel
         return 200, self.otro_curso if partes[2] == str(OTRO_CURSO) else self.curso
 
+    def _ficha_quien(self, fila):
+        # El titular también «envía» foto: la puerta tiene que dejarla en null.
+        return {
+            "autorizacion_id": fila["autorizacion_id"], "institucion_id": fila["institucion_id"],
+            "estudiante_id": fila["estudiante_id"], "cuidador_id": fila["cuidador_id"],
+            "es_titular": fila["es_titular"], "nombres": "Ana", "apellidos": "Paz",
+            "numero_documento": "1710034065", "telefono": "0991111111", "correo": "ana@example.com",
+            "foto_documento": {"contenido": FOTO_PNG, "tipo": "image/png"},
+        }
+
+    def _ficha_estudiante(self):
+        return {
+            "id": self.estudiante["id"], "institucion_id": self.estudiante["institucion_id"],
+            "nombres": "Luis", "apellidos": "Paz", "numero_documento": "1750044063",
+            "estado": self.estudiante["estado"], "curso_id": self.estudiante["curso_id"],
+            "hora_salida_especial": self.estudiante["hora_salida_especial"],
+            "foto_documento": None if self.estudiante.get("sin_foto") else {"contenido": FOTO_PNG, "tipo": "image/png"},
+            "telefono": "0992222222", "fecha_nacimiento": "2016-08-20",
+        }
+
 
 @pytest.fixture(autouse=True)
 def red(monkeypatch):
+    puertos.reiniciar_cortacircuitos()
     falsa = Red()
     monkeypatch.setattr(puertos, "_pool", lambda: falsa)
     return falsa
@@ -253,6 +313,17 @@ def rotar(sesion_id, quien=None):
 
 def estatico(quien=None, autorizacion_id=TEMPORAL, **extra):
     return (quien or cliente()).post(ESTATICOS, {"autorizacion_id": autorizacion_id, **extra}, format="json")
+
+
+VALIDAR = "/api/v1/retiros/validar/"
+
+
+def guardia(**extra):
+    return cliente("GUARDIA", GUARDIA, **extra)
+
+
+def validar(token, puerta_id=PUERTA, quien=None):
+    return (quien or guardia()).post(VALIDAR, {"token": token, "puerta_id": puerta_id}, format="json")
 
 
 def escanear(codigo, *, puerta_id=PUERTA, asignada=PUERTA, institucion_id=PLANTEL):

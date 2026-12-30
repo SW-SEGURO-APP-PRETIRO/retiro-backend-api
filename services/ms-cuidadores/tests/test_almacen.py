@@ -1,5 +1,6 @@
 """Almacén de fotos en MinIO/S3 (`puertos.AlmacenS3`), sin MinIO: con un doble del cliente."""
 import logging
+from io import BytesIO
 
 import pytest
 from botocore.exceptions import BotoCoreError, ClientError, EndpointConnectionError
@@ -28,6 +29,10 @@ class ClienteFalso:
     def delete_object(self, **datos):
         self._llamar("delete_object", datos)
 
+    def get_object(self, **datos):
+        self._llamar("get_object", datos)
+        return {"Body": BytesIO(b"cifrado")}
+
     def _llamar(self, nombre, datos):
         self.llamadas.append((nombre, datos))
         if self.error:
@@ -44,22 +49,29 @@ def test_guardar_y_eliminar_usan_el_bucket_de_documentos(settings):
     cliente = ClienteFalso()
     almacen = AlmacenS3(cliente=cliente)
     almacen.guardar(CLAVE, b"cifrado")
+    assert almacen.obtener(CLAVE) == b"cifrado"
     almacen.eliminar(CLAVE)
     assert cliente.llamadas == [
         (
             "put_object",
             {"Bucket": "fotos-prueba", "Key": CLAVE, "Body": b"cifrado", "ContentType": "application/octet-stream"},
         ),
+        ("get_object", {"Bucket": "fotos-prueba", "Key": CLAVE}),
         ("delete_object", {"Bucket": "fotos-prueba", "Key": CLAVE}),
     ]
 
 
 @pytest.mark.parametrize("error", ERRORES, ids=lambda error: type(error).__name__)
-@pytest.mark.parametrize("operacion", ["guardar", "eliminar"])
+@pytest.mark.parametrize("operacion", ["guardar", "obtener", "eliminar"])
 def test_un_fallo_de_minio_falla_cerrado_sin_la_clave_en_el_log(caplog, operacion, error):
     almacen = AlmacenS3(cliente=ClienteFalso(error))
     with caplog.at_level(logging.DEBUG), pytest.raises(ServicioNoDisponible) as fallo:
-        almacen.guardar(CLAVE, b"cifrado") if operacion == "guardar" else almacen.eliminar(CLAVE)
+        if operacion == "guardar":
+            almacen.guardar(CLAVE, b"cifrado")
+        elif operacion == "obtener":
+            almacen.obtener(CLAVE)
+        else:
+            almacen.eliminar(CLAVE)
     [registro] = [r for r in caplog.records if r.name == "cuidadores.puertos"]
     assert type(error).__name__ in registro.getMessage() and registro.exc_info is None
     assert CLAVE not in caplog.text and CLAVE not in str(fallo.value)
@@ -77,7 +89,7 @@ def test_si_minio_falla_registrar_responde_503(vinculados, monkeypatch, ruta, da
 def test_sin_url_no_hay_almacen(settings):
     settings.MINIO_ENDPOINT_URL = ""
     assert isinstance(puertos.almacen(), AlmacenSinConfigurar)
-    for operacion in (lambda a: a.guardar(CLAVE, b""), lambda a: a.eliminar(CLAVE)):
+    for operacion in (lambda a: a.guardar(CLAVE, b""), lambda a: a.obtener(CLAVE), lambda a: a.eliminar(CLAVE)):
         with pytest.raises(ServicioNoDisponible):
             operacion(puertos.almacen())
 

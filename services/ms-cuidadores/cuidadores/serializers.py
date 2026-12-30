@@ -219,3 +219,22 @@ class VerificacionSerializer(serializers.Serializer):
 
 class ConsultaVerificacionSerializer(serializers.Serializer):
     institucion_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1)
+
+
+class FotoDocumentoSerializer(serializers.Serializer):
+    contenido = serializers.CharField()
+    tipo = serializers.CharField()
+
+
+class FichaPuertaSerializer(serializers.Serializer):
+    """Sin teléfono ni correo. La foto va solo si no es el titular."""
+
+    autorizacion_id = serializers.IntegerField()
+    institucion_id = serializers.IntegerField()
+    estudiante_id = serializers.IntegerField()
+    cuidador_id = serializers.IntegerField()
+    es_titular = serializers.BooleanField()
+    nombres = serializers.CharField()
+    apellidos = serializers.CharField()
+    numero_documento = serializers.CharField()
+    foto_documento = FotoDocumentoSerializer(allow_null=True)
