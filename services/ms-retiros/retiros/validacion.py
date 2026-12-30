@@ -23,6 +23,7 @@ from retiros.puertos import (
     Plantel,
     ServicioNoDisponible,
     SinAcceso,
+    Verificacion,
 )
 from shared.drf_jwt import entero_positivo
 
@@ -79,7 +80,8 @@ def validar(guardia, codigo: str, *, puerta_id: int, deps: Dependencias, ip_orig
 
     quien, fichas, horario = _fichas(pase, plantel, deps)
     _negar_si_no_se_puede_mostrar(guardia, pase, quien, fichas, puerta_id, ip_origen)
-    if not _autorizado_ahora(pase, horario.dia(ahora), deps):
+    autorizaciones = _autorizado_ahora(pase, horario.dia(ahora), deps)
+    if autorizaciones is None:
         _consumir(guardia, codigo, puerta_id, deps, ip_origen)
         raise AssertionError("consumir debió rechazar el código")
 
@@ -88,7 +90,8 @@ def validar(guardia, codigo: str, *, puerta_id: int, deps: Dependencias, ip_orig
         raise TodaviaNoEsHora("Todavía no es hora.")
 
     # Todavía no se consumió: si la foto del padre falla, el QR sigue vigente.
-    foto_padre = _foto_del_padre(pase, deps) if quien.es_titular else None
+    # La verificación ya leída decide: no se vuelve a preguntar ni se descifra si no autoriza.
+    foto_padre = _foto_del_padre(pase, autorizaciones, deps) if quien.es_titular else None
     if quien.es_titular and foto_padre is None:
         _auditar(guardia, motivo="FOTO_QUIEN_RETIRA", puerta_id=puerta_id, pase_id=pase.pk, ip_origen=ip_origen)
         raise PermisoDenegado("Falta la foto del documento de quien retira.")
@@ -170,22 +173,25 @@ def _negar_si_no_se_puede_mostrar(guardia, pase, quien: FichaQuienRetira, fichas
         raise PermisoDenegado("Falta la foto del documento de quien retira.")
 
 
-def _autorizado_ahora(pase: PaseQR, dia, deps: Dependencias) -> bool:
-    """False cuando el consumo debe decir el motivo de la autorización, no «todavía no es hora».
+def _autorizado_ahora(pase: PaseQR, dia, deps: Dependencias) -> list[Verificacion] | None:
+    """None cuando el consumo debe decir el motivo de la autorización, no «todavía no es hora».
 
     El rango de fechas solo aplica al QR estático. En el dinámico basta `puede_retirar`:
     si ya está revocado, decir que todavía no es hora le haría creer al guardia que más tarde sí.
+    La lista es la misma lectura que usa la foto del padre: no se vuelve a pedir para descifrar.
     """
     estatico = pase.tipo == PaseQR.Tipo.ESTATICO
+    actuales: list[Verificacion] = []
     for estudiante_id, autorizacion_id in pase.estudiantes.values_list("estudiante_id", "autorizacion_id"):
         actual = deps.cuidadores.verificar(institucion_id=pase.institucion_id, autorizacion_id=autorizacion_id)
         if actual is None or not actual.puede_retirar or (
             estatico and not actual.fecha_inicio <= dia <= actual.fecha_fin
         ):
-            return False
+            return None
         if (actual.cuidador_id, actual.estudiante_id) != (pase.cuidador_id, estudiante_id):
             raise ServicioNoDisponible(f"La autorización {autorizacion_id} no coincide con el pase {pase.pk}.")
-    return True
+        actuales.append(actual)
+    return actuales
 
 
 def _demasiado_temprano(pase: PaseQR, horario: Horario, ahora: datetime) -> bool:
@@ -214,21 +220,30 @@ def _consumir(guardia, codigo: str, puerta_id: int, deps: Dependencias, ip_orige
     )
 
 
-def _foto_del_padre(pase: PaseQR, deps: Dependencias) -> Foto | None:
-    """None si identidades responde 404. Si no responde o la foto no se lee, no vuelve."""
-    fila = pase.estudiantes.order_by("estudiante_id").first()
-    if fila is None:
+def _foto_del_padre(pase: PaseQR, autorizaciones: list[Verificacion], deps: Dependencias) -> Foto | None:
+    """None si identidades responde 404. Si no responde o la foto no se lee, no vuelve.
+
+    Usa la verificación que ya autorizó el pase. Si esa lectura dice que no puede retirar,
+    o el estudiante no es el del pase, no se pide la foto.
+    """
+    if not autorizaciones:
         raise ServicioNoDisponible(f"El pase {pase.pk} no tiene estudiantes.")
-    actual = deps.cuidadores.verificar(institucion_id=pase.institucion_id, autorizacion_id=fila.autorizacion_id)
-    if (
-        actual is None
-        or actual.perfil_id is None
-        or not actual.es_titular
-        or actual.cuidador_id != pase.cuidador_id
-    ):
+    esperados = dict(pase.estudiantes.values_list("estudiante_id", "autorizacion_id"))
+    perfiles: set[int] = set()
+    for actual in autorizaciones:
+        if (
+            not actual.puede_retirar
+            or not actual.es_titular
+            or actual.perfil_id is None
+            or actual.cuidador_id != pase.cuidador_id
+            or esperados.get(actual.estudiante_id) != actual.autorizacion_id
+        ):
+            raise ServicioNoDisponible(f"No hay perfil del padre para el pase {pase.pk}.")
+        perfiles.add(actual.perfil_id)
+    if len(perfiles) != 1:
         raise ServicioNoDisponible(f"No hay perfil del padre para el pase {pase.pk}.")
     try:
-        return deps.identidades.foto_padre(perfil_id=actual.perfil_id, institucion_id=pase.institucion_id)
+        return deps.identidades.foto_padre(perfil_id=perfiles.pop(), institucion_id=pase.institucion_id)
     except FotoNoEncontrada:
         return None
 

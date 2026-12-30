@@ -61,6 +61,37 @@ def test_un_padre_que_identidades_no_reconoce_no_consume(reloj, red, bus):
     assert [evento["detalle"]["motivo"] for evento in bus.auditoria] == ["FOTO_QUIEN_RETIRA"]
 
 
+def test_la_foto_usa_la_verificacion_que_ya_autorizo(reloj, red):
+    reloj(local("12:50"))
+    token = dato(abrir(), 201)["token"]
+    antes = len(red.peticiones)
+    dato(validar(token))
+    hechas = red.peticiones[antes:]
+    verificaciones = [i for i, p in enumerate(hechas) if p.ruta.endswith("/verificacion/")]
+    fotos = [i for i, p in enumerate(hechas) if p.ruta.endswith("/foto-documento/")]
+    # Una lectura para autorizar y otra al consumir. La foto va entre las dos, sin una tercera.
+    assert len(verificaciones) == 2 and len(fotos) == 1
+    assert verificaciones[0] < fotos[0] < verificaciones[1]
+
+
+def test_un_pase_que_ya_no_autoriza_no_pide_la_foto(reloj, red):
+    reloj(local("12:50"))
+    token = dato(abrir(), 201)["token"]
+    red.autorizaciones[DEL_PADRE].update(puede_retirar=False, motivo="NO_VIGENTE")
+    assert dato(validar(token), 403)["detalle"] == "La autorización no permite retirar al estudiante."
+    _vigente()
+    assert not any(p.ruta.endswith("/foto-documento/") for p in red.peticiones)
+
+
+def test_si_el_estudiante_no_coincide_no_pide_la_foto(reloj, red):
+    reloj(local("12:50"))
+    token = dato(abrir(), 201)["token"]
+    red.autorizaciones[DEL_PADRE]["estudiante_id"] = red.autorizaciones[DEL_PADRE]["estudiante_id"] + 1
+    assert dato(validar(token), 503)["detalle"] == "No se pudo comprobar el pase. No se autorizó el retiro."
+    _vigente()
+    assert not any(p.ruta.endswith("/foto-documento/") for p in red.peticiones)
+
+
 def test_un_perfil_distinto_no_entrega_la_foto_del_padre(reloj, red):
     reloj(local("12:50"))
     token = dato(abrir(), 201)["token"]

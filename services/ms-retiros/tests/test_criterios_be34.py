@@ -87,10 +87,13 @@ def test_el_fijo_si_lleva_la_foto_de_su_documento(reloj, fijo_visible, red):
     assert not any(p.ruta.endswith("/foto-documento/") for p in red.peticiones)
 
 
-def test_el_temporal_se_acepta_en_la_misma_ventana_y_sigue_vigente(reloj):
+def test_el_temporal_se_acepta_en_la_misma_ventana_y_sigue_vigente(reloj, red):
     reloj(local("12:50"))
     token = dato(estatico(), 201)["token"]
-    assert dato(validar(token))["modalidad"] is None
+    cuerpo = dato(validar(token))
+    assert cuerpo["modalidad"] is None
+    assert cuerpo["quien_retira"]["foto_documento"] == {"contenido": FOTO_PNG, "tipo": "image/png"}
+    assert not any(p.ruta.endswith("/foto-documento/") for p in red.peticiones)
     pase = PaseQR.objects.get()
     assert pase.estado == "VIGENTE" and pase.ultimo_dia_consumido.isoformat() == "2027-01-11"
 
