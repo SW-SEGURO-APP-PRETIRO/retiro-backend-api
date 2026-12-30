@@ -24,7 +24,7 @@ Contrato: [`contracts/openapi-ms-retiros.yaml`](../../contracts/openapi-ms-retir
 | `GET /api/v1/retiros/` | `PADRE` vinculado o `ADMIN_ESCOLAR` del plantel | Lista sin la imagen. El guardia y el admin de sistema no entran. |
 | `GET /api/v1/retiros/<id>/evidencia/` | Los mismos que la lista | Devuelve la foto descifrada, con `Cache-Control: no-store`. |
 
-La foto es PNG o JPEG, hasta 5 MB. Se cifra con Fernet (`FERNET_KEY_PATH`, fuera de la base y del repo) y cada estudiante queda con su objeto en el bucket `evidencias-retiro`. Quien no va en la lista puede salir ese día con otro pase. Repetir el mismo conjunto el mismo día devuelve las filas ya guardadas. El QR estático deja una entrega nueva cada día del rango. Un proceso aparte, `ms-retiros-retencion`, borra el objeto cuando el día local de la foto más el plazo del plantel ya quedó atrás. Puede adelantarse un poco a N veces 24 horas: borra al empezar ese día, no después. No descifra y no recibe la llave. Si una subida no llega a tener fila, la siguiente vuelta borra ese objeto sin esperar el plazo. El aviso `retiro.confirmado` no se publica aquí.
+La foto es PNG o JPEG, hasta 5 MB. Se cifra con Fernet (`FERNET_KEY_PATH`, fuera de la base y del repo) y cada estudiante queda con su objeto en el bucket `evidencias-retiro`. Quien no va en la lista puede salir ese día con otro pase. Repetir el mismo conjunto el mismo día devuelve las filas ya guardadas. El QR estático deja una entrega nueva cada día del rango. Un proceso aparte, `ms-retiros-retencion`, borra el objeto cuando el día local de la foto más el plazo del plantel ya quedó atrás. Puede adelantarse un poco a N veces 24 horas: borra al empezar ese día, no después. No descifra y no recibe la llave. Si una subida no llega a tener fila, la siguiente vuelta borra ese objeto sin esperar el plazo.
 
 El perfil, el rol y el plantel salen del JWT; si vienen en el cuerpo se ignoran. Ninguna pide `step_up`
 (`contracts/jwt.md`). Un pase ajeno responde 404, igual que uno que no existe.
@@ -65,6 +65,20 @@ estudiante o, si no tiene, la de su curso.
 - Al rotar se comprueban todas otra vez. En la puerta también: si falla una, no sale nadie con ese código.
 - Abrir una sesión cierra las que incluyan a cualquiera de esos estudiantes con esa autorización.
 - El estático no es grupal: `ms-cuidadores` registra a cada temporal para un solo estudiante.
+
+## Avisos (`retiros/publicacion.py`)
+
+Al abrir una sesión, al crear el estático y al confirmar una entrega, el aviso queda en `AvisoPendiente` dentro de la misma transacción. Son `pase.emitido` y `retiro.confirmado`, cada uno en `audit.events` y en `notificaciones.eventos`, con el mismo `event_id`. Rotar no avisa: es el mismo pase con otro token. Volver a mostrar el estático, o repetir la misma entrega, tampoco.
+
+El cuerpo lleva identificadores. No lleva nombres, cédula, token ni la clave de la foto. El destinatario del aviso es la cuenta que pidió el pase (`emisor_id`): el padre en el titular y en el temporal, y el fijo cuando el QR lo pidió él. El texto de la pantalla bloqueada lo arma `ms-notificaciones`.
+
+Si RabbitMQ no responde, el pase o la entrega ya quedaron. Un proceso aparte, `ms-retiros-avisos`, lo reintenta:
+
+```bash
+python manage.py enviar_avisos
+```
+
+Una copia puede salir dos veces. Las dos llevan el mismo `event_id` y el receptor descarta la repetida.
 
 ## Revocaciones (`retiros/revocaciones.py`)
 

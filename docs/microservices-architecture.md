@@ -38,7 +38,7 @@ La nueva arquitectura se rige bajo principios formales de diseño de software y 
 
 ## 3. Arquitectura de los 9 Microservicios y Distribución de las 25 Tablas
 
-El modelo relacional global está compuesto por **25 tablas**, distribuidas en nueve microservicios por responsabilidad de dominio. El número de tablas por servicio no es un criterio de diseño ni una cuota. Las transacciones ACID solo abarcan datos propiedad de un mismo servicio. `EvidenciaHuerfana` es una cola operativa de `ms-retiros` y no entra en esas 25.
+El modelo relacional global está compuesto por **25 tablas**, distribuidas en nueve microservicios por responsabilidad de dominio. El número de tablas por servicio no es un criterio de diseño ni una cuota. Las transacciones ACID solo abarcan datos propiedad de un mismo servicio. En `ms-retiros`, `EvidenciaHuerfana` y `AvisoPendiente` son colas operativas y no entran en esas 25.
 
 ```text
 +---------------------------------------------------------------------------------------------------------------------------------------------------+
@@ -298,7 +298,7 @@ Con este esquema, el motor unificado de SQL Server consume únicamente **$\sim 2
     |                  |                  |-- [Verifica Anti-Replay Redis 30s]                                          |               |               |
     |                  |                  |-- POST /retiros/ sube evidencia cifrada a MinIO                             |               |               |
     |                  |                  |-- [Persiste Retiro en db_retiros]                                           |               |               |
-    |                  |                  |-- retiro.confirmado queda para BE-3.6; esta confirmación no lo publica      |               |               |
+    |                  |                  |-- Encola retiro.confirmado; si RabbitMQ no responde, se reintenta           |               |               |
     |                  |                  |                                                                             |-- Audit Event>|               |
     |<-- 201 Created --|<-- Retorna 201 --|                                                                             |               |-- [HashChain] |
     |                  |                  |                                                                             |-- Push/WSS ------------------>|
@@ -307,7 +307,7 @@ Con este esquema, el motor unificado de SQL Server consume únicamente **$\sim 2
 1. **Petición Perimetral:** El guardia escanea el QR desde la app móvil. La petición `POST /api/v1/retiros/validar/` viaja cifrada con TLS al API Gateway (Caddy), el cual valida cabeceras, aplica rate limiting y redirige el tráfico a `ms-retiros`.
 2. **Validación y Circuit Breaker:** `ms-retiros` valida el JWT localmente. Para contrastar la vigencia operativa, consulta a `ms-cuidadores` (autorización y lista `PersonaBloqueada`), `ms-estudiantes` (estado del estudiante) y `ms-instituciones` (estado de puerta asignada). Estas llamadas pueden usar `pybreaker`; si falla una validación necesaria para la seguridad, el retiro se deniega de forma segura (fail closed), nunca se aprueba por degradación.
 3. **Consumo y persistencia:** `POST /api/v1/retiros/validar/` consume el QR y no escribe `Retiro`. El guardia confirma después, con `POST /api/v1/retiros/`, qué estudiantes fueron entregados. Hay una fila por estudiante y una foto cifrada con Fernet por cada uno, en MinIO. Quien no va en esa confirmación puede salir el mismo día con otro pase. El QR dinámico no se reutiliza. El estático sí, al día siguiente, y esa confirmación deja otra fila. La unicidad es pase/estudiante/día y estudiante/día local.
-4. **Publicación de eventos asíncronos:** `retiro.confirmado` no sale de esta confirmación. Lo publica BE-3.6, de forma recuperable e idempotente, para no perder auditoría ni notificaciones si el proceso cae entre la escritura y el envío.
+4. **Publicación de eventos asíncronos:** Al confirmar la entrega, `ms-retiros` guarda `retiro.confirmado` en la misma transacción. Lo publica al confirmarse y, si RabbitMQ no responde, un proceso aparte lo reintenta con el mismo `event_id`. Así no se pierden la auditoría ni el aviso si el proceso cae entre la escritura y el envío. El cuerpo lleva identificadores. El texto del push lo arma `ms-notificaciones`.
 5. **Procesamiento Desacoplado:**
    * `ms-auditoria` consume el mensaje desde su cola, computa el hash SHA-256 encadenado y lo registra de forma inmutable en `db_auditoria`.
    * `ms-notificaciones` consume el mensaje para despachar una alerta push inmediata mediante Firebase Cloud Messaging al dispositivo del padre de familia, mientras que `ms-chat` gestiona en paralelo los eventos de mensajería y salas WSS en tiempo real de la institución.

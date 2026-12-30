@@ -2,7 +2,7 @@
 
 ## Modelo aprobado: 25 tablas en nueve servicios
 
-El modelo define **25 tablas** distribuidas en nueve microservicios. `EvidenciaHuerfana`, en `ms-retiros`, es la cola operativa de un objeto subido que no llegó a una fila de `Retiro`. No entra en esas 25. El registro institucional y la cuenta del Administrador Escolar quedan pendientes; al aprobarlos el Administrador del Sistema, la cuenta se activa con las credenciales definidas en el formulario, sin verificación previa del correo. El cuidador temporal no tiene cuenta ni `PerfilPersona`; sus datos mínimos viven en `Cuidador`. Las imágenes se almacenan cifradas en Object Storage. La distribución de servicios se basa en dominios, no en un límite artificial de tablas por servicio.
+El modelo define **25 tablas** distribuidas en nueve microservicios. `EvidenciaHuerfana`, en `ms-retiros`, es la cola operativa de un objeto subido que no llegó a una fila de `Retiro`. `AvisoPendiente`, en el mismo servicio, es la cola de `pase.emitido` y `retiro.confirmado` que todavía no llegaron a RabbitMQ; solo lleva identificadores. Ninguna de las dos entra en esas 25. El registro institucional y la cuenta del Administrador Escolar quedan pendientes; al aprobarlos el Administrador del Sistema, la cuenta se activa con las credenciales definidas en el formulario, sin verificación previa del correo. El cuidador temporal no tiene cuenta ni `PerfilPersona`; sus datos mínimos viven en `Cuidador`. Las imágenes se almacenan cifradas en Object Storage. La distribución de servicios se basa en dominios, no en un límite artificial de tablas por servicio.
 
 ### Reglas de integridad y normalización aplicadas
 
