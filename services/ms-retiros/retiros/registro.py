@@ -2,7 +2,7 @@
 
 Una foto para toda la confirmación. Cada estudiante entregado queda con su propio objeto cifrado:
 borrar uno no borra el de otro. Quien no va en la lista no tiene fila y puede salir ese día con otro pase.
-No publica `retiro.confirmado`: eso es BE-3.6.
+`retiro.confirmado` se encola en la misma transacción, una vez por confirmación (BE-3.6).
 """
 import logging
 from dataclasses import dataclass
@@ -13,7 +13,7 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from retiros import consumo, vigencia
+from retiros import consumo, publicacion, vigencia
 from retiros.consumo import PaseInvalido
 from retiros.almacen import Almacen, AlmacenSinConfigurar
 from retiros.emision import ConflictoPase, NoEncontrado, PermisoDenegado
@@ -44,7 +44,7 @@ class _MismoConjunto(Exception):
 
 def registrar(
     guardia, codigo: str, *, puerta_id: int, estudiante_ids: list[int], foto: bytes, deps: Dependencias,
-    almacen: Almacen,
+    almacen: Almacen, ip_origen: str | None = None,
 ) -> Registro:
     """Crea una fila `Retiro` por estudiante entregado, o devuelve la misma si el conjunto ya se registró."""
     plantel = _exigir_turno(guardia, puerta_id, deps)
@@ -120,6 +120,9 @@ def registrar(
             )
             PaseEstudiante.objects.filter(pase=bloqueado, estudiante_id__in=pedidos).update(retirado_en=ahora)
             EvidenciaHuerfana.objects.filter(clave__in=[clave for _, clave in claves]).delete()
+            publicacion.anotar_retiro(
+                bloqueado, _los_de(bloqueado.pk, dia), actor_id=entero_positivo(guardia.id), ip_origen=ip_origen,
+            )
         logger.info(
             "Retiro registrado: pase_id=%s institucion_id=%s cantidad=%s",
             pase.pk, institucion_id, len(pedidos),

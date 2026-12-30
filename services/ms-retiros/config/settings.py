@@ -43,7 +43,8 @@ if MAX_HERMANOS_POR_PASE < 1:
     raise ImproperlyConfigured("MAX_HERMANOS_POR_PASE debe ser al menos 1.")
 
 # Cifra la evidencia de entrega. Archivo fuera de la base y del repo (/run/secrets/fernet_key).
-# El worker que solo anula pases y el que solo borra objetos reciben otra ruta: no descifran.
+# El worker que solo anula pases, el que solo borra objetos y el que solo publica avisos
+# reciben otra ruta: no descifran.
 FERNET_KEY = cargar_secreto_env(
     env, inline_var="FERNET_KEY", path_var="FERNET_KEY_PATH", strip_file=True
 ).encode("utf-8")

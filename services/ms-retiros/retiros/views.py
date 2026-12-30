@@ -115,6 +115,7 @@ class SesionView(CodigoView):
             autorizacion_ids=datos.validated_data["autorizacion_ids"],
             modalidad=datos.validated_data["modalidad"],
             deps=puertos.conectar(request.auth),
+            ip_origen=ip_cliente(request),
         )
         return Response(CodigoDinamicoSerializer(codigo).data, status=status.HTTP_201_CREATED)
 
@@ -166,7 +167,10 @@ class EstaticoView(CodigoView):
         datos = EmitirEstaticoSerializer(data=request.data)
         datos.is_valid(raise_exception=True)
         codigo = emision.emitir_estatico(
-            request.user, deps=puertos.conectar(request.auth), **datos.validated_data
+            request.user,
+            deps=puertos.conectar(request.auth),
+            ip_origen=ip_cliente(request),
+            **datos.validated_data,
         )
         return Response(
             CodigoEstaticoSerializer(codigo).data,
@@ -322,6 +326,7 @@ class RetirosView(_SinCache):
                 foto=datos.validated_data["foto"].read(),
                 deps=puertos.conectar(request.auth),
                 almacen=almacen(),
+                ip_origen=ip_cliente(request),
             )
         except SolicitudInvalida as exc:
             return Response({"detalle": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
