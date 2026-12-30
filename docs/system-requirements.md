@@ -34,7 +34,7 @@ Desarrollar un ecosistema web y móvil distribuido en microservicios que permita
 
 ## 2. Evolución de la Arquitectura del Sistema (2do Bimestre)
 
-El sistema evoluciona de un monolito modular a una arquitectura distribuida de **9 microservicios autónomos** y **25 tablas** en **9 bases de datos lógicas aisladas** (*Database-per-Service*):
+El sistema evoluciona de un monolito modular a una arquitectura distribuida de **9 microservicios autónomos** y **26 tablas** en **9 bases de datos lógicas aisladas** (*Database-per-Service*):
 
 * **Aplicativo Móvil Nativo (`retiro-mobile-app` - Flutter / Dart):** Para Padres, Guardias y Cuidadores Fijos. Implementa bloqueo físico de capturas de pantalla (`FLAG_SECURE` / `flutter_windowmanager`), escaneo instantáneo de códigos QR (`mobile_scanner`), notificaciones push (FCM) y comunicación en tiempo real (`web_socket_channel` sobre `wss://`).
 * **Aplicativo Web Administrativo (`retiro-admin-web` - Vue.js 3 + Vite + Pinia):** Single Page Application (SPA) desacoplada para el **Administrador del Sistema** y el **Administrador Escolar**, enfocada en gestión institucional, asignaciones, aprobación de cuidadores, chat y revisión de bitácoras inmutables.
@@ -124,11 +124,11 @@ El sistema evoluciona de un monolito modular a una arquitectura distribuida de *
 
 ---
 
-## 5. Microservicios del Sistema (9 Servicios y 25 Tablas)
+## 5. Microservicios del Sistema (9 Servicios y 26 Tablas)
 
 | Microservicio | Base de Datos | Tablas | Responsabilidad Principal |
 | :--- | :--- | :--- | :--- |
-| **`ms-auth`** | `db_auth` | `Usuario`, `TokenRecuperacion` (2) | Autenticación Argon2id, 2FA TOTP, bloqueo por intentos fallidos, recuperación de clave y emisión de JWT RS256. |
+| **`ms-auth`** | `db_auth` | `Usuario`, `TokenRecuperacion`, `AvisoPendiente` (3) | Autenticación Argon2id, 2FA TOTP, bloqueo por intentos fallidos, recuperación de clave y emisión de JWT RS256. `AvisoPendiente` guarda `cuenta.bloqueada` hasta que sale a RabbitMQ. |
 | **`ms-instituciones`** | `db_instituciones` | `Institucion`, `Curso`, `Puerta` (3) | Gestión del catálogo multi-tenant de colegios, horarios de salida por curso y puertas físicas de evacuación. |
 | **`ms-identidades`** | `db_identidades` | `PerfilPersona`, `MembresiaInstitucion`, `AvisoPendiente` (3) | Identidad civil única de usuarios con cuenta y asignación de roles institucionales RBAC. `AvisoPendiente` guarda los avisos de baja hasta que salen a RabbitMQ. |
 | **`ms-estudiantes`** | `db_estudiantes` | `Estudiante`, `RelacionPadreEstudiante` (2) | Padrón estudiantil, fotografías en MinIO/S3 (`foto_key`) y vínculos legales de patria potestad/custodia. |

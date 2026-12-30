@@ -92,7 +92,15 @@ Lo recibe `ms-retiros` por la cola `retiros.revocaciones`, para invalidar los pa
 {"event_id": "…", "version": "1.0", "tipo": "cuenta.bloqueada", "ocurrido_en": "2026-12-26T20:40:00-05:00", "institucion_id": null, "actor_id": 1, "usuario_id": 31}
 ```
 
-`institucion_id` va en `null` porque la cuenta es global. Puede llegar repetido. Si Redis o RabbitMQ fallan, la cuenta queda bloqueada, se responde 503 y repetir la operación envía el aviso que faltó.
+`institucion_id` va en `null` porque la cuenta es global. Puede llegar repetido: la segunda vez `ms-retiros` no encuentra nada nuevo que anular.
+
+El aviso se guarda en `AvisoPendiente`, en la misma transacción que el bloqueo, y solo lleva ids. Al confirmarse se intenta enviar. Si RabbitMQ no responde, la cuenta queda bloqueada, la llamada termina igual y `ms-auth-avisos` lo reintenta:
+
+```bash
+python manage.py enviar_avisos
+```
+
+Si Redis no responde, se responde 503: pueden quedar tokens sin revocar. Repetir la llamada cierra lo que faltó. El aviso, si todavía no salió, sigue en la tabla.
 
 ## Cierre de sesiones por `auth.revocaciones`
 
