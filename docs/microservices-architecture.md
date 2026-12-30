@@ -84,9 +84,10 @@ El modelo relacional global está compuesto por **26 tablas**, distribuidas en n
 ### 3.3. MS 3: `ms-identidades` (Servicio de Perfiles Civiles y Membresías Institucionales)
 
 * **Base de Datos Asignada:** `db_identidades` (Usuario de BD: `usr_identidades`)
-* **Tablas (2):**
+* **Tablas (3):**
   1. `PerfilPersona`: Datos civiles de personas con cuenta (cédula/identificación, nombres, apellidos y teléfono), asociados a `Usuario`. No se crea perfil para cuidadores temporales.
   2. `MembresiaInstitucion`: Asignación formal por institución para Administrador Escolar, Guardia, Padre y Cuidador Fijo; incluye la puerta asignada al Guardia. El Administrador del Sistema es global y no tiene membresía escolar.
+  3. `AvisoPendiente`: `membresia.desactivada` guardado hasta que RabbitMQ lo recibe, una copia para `auth.revocaciones` y otra para `retiros.revocaciones`. El cuerpo es JSON y solo lleva ids. Es otra tabla, en otra base, que la de `ms-auth`.
 * **Responsabilidades de Seguridad y Reglas de Negocio:**
   * Gestión de Control de Acceso Basado en Roles (RBAC - `FMT_SMR.1`) y aislamiento multi-tenant por membresía institucional.
   * Principio de separación de cuentas: el registro de credenciales de autenticación (`db_auth`) permanece desacoplado de las identidades civiles y laborales (`db_identidades`).
