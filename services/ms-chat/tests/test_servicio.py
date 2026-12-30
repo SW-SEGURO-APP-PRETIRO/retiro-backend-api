@@ -67,13 +67,19 @@ def respuestas(monkeypatch):
 
 def test_pertenece_si_hay_una_membresia_activa_en_el_plantel(respuestas):
     pedidas = respuestas(200, {"perfil_id": 8, "membresias": [{"rol": "PADRE", "institucion_id": 4}]})
-    assert identidades.pertenece_al_plantel(2, 4) is True
-    assert identidades.pertenece_al_plantel(2, 7) is False
+    assert identidades.usa_el_chat_en(2, 4) is True
+    assert identidades.usa_el_chat_en(2, 7) is False
     metodo, url, cabeceras = pedidas[0]
     assert (metodo, url) == ("GET", "http://ms-identidades:8000/api/v1/identidades/internos/usuarios/2/contexto/")
     assert cabeceras["X-Internal-Service-Token"] == settings.INTERNAL_SERVICE_TOKEN
     respuestas(404, {"detalle": "x"})
-    assert identidades.pertenece_al_plantel(2, 4) is False
+    assert identidades.usa_el_chat_en(2, 4) is False
+
+
+@pytest.mark.parametrize("rol, usa", [("ADMIN_ESCOLAR", True), ("GUARDIA", False), ("CUIDADOR_FIJO", False)])
+def test_no_se_abre_una_privada_con_quien_no_usa_el_chat(respuestas, rol, usa):
+    respuestas(200, {"perfil_id": 8, "membresias": [{"rol": rol, "institucion_id": 4}]})
+    assert identidades.usa_el_chat_en(2, 4) is usa
 
 
 @pytest.mark.parametrize(
@@ -83,14 +89,14 @@ def test_pertenece_si_hay_una_membresia_activa_en_el_plantel(respuestas):
 def test_sin_respuesta_clara_falla_cerrado(respuestas, estado, cuerpo):
     respuestas(estado, cuerpo)
     with pytest.raises(identidades.ServicioNoDisponible):
-        identidades.pertenece_al_plantel(2, 4)
+        identidades.usa_el_chat_en(2, 4)
 
 
 def test_el_cortacircuito_deja_de_llamar_tras_cinco_caidas(respuestas):
     pedidas = respuestas(503, {})
     for _ in range(8):
         with pytest.raises(identidades.ServicioNoDisponible):
-            identidades.pertenece_al_plantel(2, 4)
+            identidades.usa_el_chat_en(2, 4)
     assert len(pedidas) == 5
 
 
@@ -98,5 +104,5 @@ def test_sin_token_interno_no_llama(respuestas, settings):
     pedidas = respuestas(200, {"membresias": []})
     settings.INTERNAL_SERVICE_TOKEN = ""
     with pytest.raises(identidades.ServicioNoDisponible):
-        identidades.pertenece_al_plantel(2, 4)
+        identidades.usa_el_chat_en(2, 4)
     assert pedidas == []

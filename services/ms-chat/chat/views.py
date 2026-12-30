@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 COMUNES = {
     401: OpenApiResponse(DetalleErrorSerializer, "Falta el access o no es válido."),
-    403: OpenApiResponse(DetalleErrorSerializer, "El rol no usa el chat (`ADMIN_SISTEMA`)."),
+    403: OpenApiResponse(DetalleErrorSerializer, "El rol no usa el chat. Solo entran `ADMIN_ESCOLAR` y `PADRE`."),
     503: OpenApiResponse(DetalleErrorSerializer, "No se pudo comprobar la sesión o el plantel."),
 }
 INVALIDO = OpenApiResponse({"type": "object", "additionalProperties": {}}, "Errores por campo, o `detalle`.")
@@ -64,7 +64,7 @@ class SalasView(APIView):
             200: OpenApiResponse(SalaSerializer, "Ya existía."),
             201: OpenApiResponse(SalaSerializer, "Se creó."),
             400: INVALIDO,
-            404: OpenApiResponse(DetalleErrorSerializer, "El destinatario no existe en la institución."),
+            404: OpenApiResponse(DetalleErrorSerializer, "El destinatario no existe en la institución o no usa el chat."),
             **COMUNES,
         },
     )

@@ -13,8 +13,8 @@ Los usuarios y el plantel son ids de otros servicios, sin claves foráneas entre
 
 ## Quién entra
 
-`ADMIN_ESCOLAR`, `PADRE`, `GUARDIA` y `CUIDADOR_FIJO`, cada uno en su plantel. `ADMIN_SISTEMA` no participa:
-recibe 403 en REST y `4003` en el WebSocket.
+`ADMIN_ESCOLAR` y `PADRE`, cada uno en su plantel. `GUARDIA`, `CUIDADOR_FIJO` y `ADMIN_SISTEMA` no participan:
+reciben 403 en REST y `4003` en el WebSocket.
 
 El usuario, el rol y el plantel salen del JWT; si vienen en la petición se ignoran. Una sala de otro plantel, o
 una privada ajena, responde 404 igual que una que no existe. Ni el `ADMIN_ESCOLAR` lee las privadas de otros.
@@ -36,7 +36,8 @@ Contrato: [`contracts/openapi-ms-chat.yaml`](../../contracts/openapi-ms-chat.yam
 Cada página trae los 50 mensajes más recientes, del más antiguo al más nuevo. Para los anteriores se pasa
 `antes_de` con el id del primero.
 
-Al abrir una privada se pregunta a `ms-identidades` si el destinatario tiene una membresía activa en el plantel.
+Al abrir una privada se pregunta a `ms-identidades` si el destinatario tiene una membresía activa en el plantel
+con un rol que usa el chat.
 Si no responde, la petición termina en 503 y no se crea la sala.
 
 ## WebSocket: `/ws/chat/`

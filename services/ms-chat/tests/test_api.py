@@ -47,9 +47,17 @@ def test_admin_sistema_recibe_403_y_sin_token_401(metodo, ruta):
     assert not SalaChat.objects.exists()
 
 
-@pytest.mark.parametrize("rol", ["ADMIN_ESCOLAR", "PADRE", "GUARDIA", "CUIDADOR_FIJO"])
-def test_los_roles_de_plantel_entran(rol):
+@pytest.mark.parametrize("rol", ["ADMIN_ESCOLAR", "PADRE"])
+def test_administrador_escolar_y_padre_entran(rol):
     assert uno(rol=rol).get(f"{B}/salas/").status_code == 200
+
+
+@pytest.mark.parametrize("rol", ["GUARDIA", "CUIDADOR_FIJO"])
+@pytest.mark.parametrize("metodo, ruta", RUTAS)
+def test_guardia_y_cuidador_fijo_reciben_403(metodo, ruta, rol):
+    datos = {"destinatario_id": 2, "contenido": "x"}
+    assert getattr(uno(rol=rol), metodo)(f"{B}/{ruta}", datos, format="json").status_code == 403
+    assert not SalaChat.objects.exists()
 
 
 def test_access_revocado_401_y_redis_caido_503(redis_falso):
@@ -103,7 +111,7 @@ def test_sin_ms_identidades_no_se_abre_la_privada(monkeypatch):
     def caido(*_):
         raise ServicioNoDisponible("caído")
 
-    monkeypatch.setattr(salas, "pertenece_al_plantel", caido)
+    monkeypatch.setattr(salas, "usa_el_chat_en", caido)
     assert uno().post(f"{B}/salas/", {"destinatario_id": 2}, format="json").status_code == 503
     assert not SalaChat.objects.exists()
 

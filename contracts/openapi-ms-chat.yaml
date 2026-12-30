@@ -30,7 +30,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DetalleError'
-          description: El rol no usa el chat (`ADMIN_SISTEMA`).
+          description: El rol no usa el chat. Solo entran `ADMIN_ESCOLAR` y `PADRE`.
         '503':
           content:
             application/json:
@@ -63,7 +63,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DetalleError'
-          description: El rol no usa el chat (`ADMIN_SISTEMA`).
+          description: El rol no usa el chat. Solo entran `ADMIN_ESCOLAR` y `PADRE`.
         '503':
           content:
             application/json:
@@ -109,7 +109,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DetalleError'
-          description: El rol no usa el chat (`ADMIN_SISTEMA`).
+          description: El rol no usa el chat. Solo entran `ADMIN_ESCOLAR` y `PADRE`.
         '503':
           content:
             application/json:
@@ -144,7 +144,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DetalleError'
-          description: El rol no usa el chat (`ADMIN_SISTEMA`).
+          description: El rol no usa el chat. Solo entran `ADMIN_ESCOLAR` y `PADRE`.
         '503':
           content:
             application/json:
@@ -189,7 +189,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DetalleError'
-          description: El destinatario no existe en la institución.
+          description: El destinatario no existe en la institución o no usa el chat.
         '401':
           content:
             application/json:
@@ -201,7 +201,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DetalleError'
-          description: El rol no usa el chat (`ADMIN_SISTEMA`).
+          description: El rol no usa el chat. Solo entran `ADMIN_ESCOLAR` y `PADRE`.
         '503':
           content:
             application/json:
@@ -263,7 +263,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DetalleError'
-          description: El rol no usa el chat (`ADMIN_SISTEMA`).
+          description: El rol no usa el chat. Solo entran `ADMIN_ESCOLAR` y `PADRE`.
         '503':
           content:
             application/json:
@@ -321,7 +321,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DetalleError'
-          description: El rol no usa el chat (`ADMIN_SISTEMA`).
+          description: El rol no usa el chat. Solo entran `ADMIN_ESCOLAR` y `PADRE`.
         '503':
           content:
             application/json:
@@ -370,7 +370,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DetalleError'
-          description: El rol no usa el chat (`ADMIN_SISTEMA`).
+          description: El rol no usa el chat. Solo entran `ADMIN_ESCOLAR` y `PADRE`.
         '503':
           content:
             application/json:
@@ -415,7 +415,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DetalleError'
-          description: El rol no usa el chat (`ADMIN_SISTEMA`).
+          description: El rol no usa el chat. Solo entran `ADMIN_ESCOLAR` y `PADRE`.
         '503':
           content:
             application/json:

@@ -74,7 +74,7 @@ def redis_falso(monkeypatch):
 def plantel_de(monkeypatch):
     """Plantel de cada cuenta. Quien no esté aquí no existe para ms-identidades."""
     cuentas = {1: 4, 2: 4, 3: 4, 9: 7}
-    monkeypatch.setattr(salas, "pertenece_al_plantel", lambda cuenta, plantel: cuentas.get(cuenta) == plantel)
+    monkeypatch.setattr(salas, "usa_el_chat_en", lambda cuenta, plantel: cuentas.get(cuenta) == plantel)
     identidades.cortacircuito.close()
     return cuentas
 

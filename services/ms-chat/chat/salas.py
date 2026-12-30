@@ -6,7 +6,7 @@ from django.db import transaction
 from django.db.models import Max, Q
 from django.utils.html import strip_tags
 
-from chat.identidades import pertenece_al_plantel
+from chat.identidades import usa_el_chat_en
 from chat.models import LecturaMensajeChat, MensajeChat, SalaChat, SalaParticipante
 from chat.permisos import Persona
 
@@ -68,8 +68,8 @@ def abrir_privada(persona: Persona, destinatario_id: int, nombre: str = "") -> t
     if destinatario_id == persona.usuario_id:
         raise DatoInvalido("No puede iniciar una conversación con usted mismo.")
     # Fuera de la transacción: es una llamada de red.
-    if not pertenece_al_plantel(destinatario_id, persona.institucion_id):
-        raise NoEncontrado("El destinatario no existe en su institución.")
+    if not usa_el_chat_en(destinatario_id, persona.institucion_id):
+        raise NoEncontrado("El destinatario no existe en su institución o no usa el chat.")
     cuentas = sorted((persona.usuario_id, destinatario_id))
     with transaction.atomic():
         sala, creada = SalaChat.objects.get_or_create(

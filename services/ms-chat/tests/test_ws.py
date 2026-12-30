@@ -106,9 +106,11 @@ async def test_sin_redis_no_se_abre_sesion(redis_falso):
     await cierra_con(socket, 4001)
 
 
-async def test_admin_sistema_cierra_4003_sin_auth_ok():
+@pytest.mark.parametrize("rol", ["ADMIN_SISTEMA", "GUARDIA", "CUIDADOR_FIJO"])
+async def test_un_rol_sin_chat_cierra_4003_sin_auth_ok(rol):
+    token = access_admin_sistema() if rol == "ADMIN_SISTEMA" else access(rol=rol)
     socket = await abrir()
-    await socket.send_json_to({"evento": "auth", "token": access_admin_sistema()})
+    await socket.send_json_to({"evento": "auth", "token": token})
     await cierra_con(socket, 4003)
 
 
