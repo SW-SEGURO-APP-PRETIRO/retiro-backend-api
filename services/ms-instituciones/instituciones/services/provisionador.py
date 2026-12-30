@@ -11,7 +11,11 @@ from django.contrib.auth.hashers import make_password
 from django.views.decorators.debug import sensitive_variables
 
 from instituciones.models import Institucion
-from instituciones.services.excepciones import ProvisionadorCuentaError
+from instituciones.services.excepciones import (
+    MENSAJE_CONFLICTO_POSTULACION,
+    ConflictoInstitucionError,
+    ProvisionadorCuentaError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +112,7 @@ class HttpProvisionadorCuenta:
         self._internal_token = token_limpio
         self._http = urllib3.PoolManager(num_pools=4, maxsize=10, retries=False)
 
-    def _post_json(self, path: str, payload: dict) -> dict:
+    def _post_json(self, path: str, payload: dict, *, conflicto_en_409: bool = False) -> dict:
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
@@ -123,6 +127,8 @@ class HttpProvisionadorCuenta:
                 headers=headers,
                 timeout=urllib3.Timeout(connect=self._timeout, read=self._timeout),
             )
+            if conflicto_en_409 and resp.status == 409:
+                raise ConflictoInstitucionError(MENSAJE_CONFLICTO_POSTULACION)
             if not (200 <= resp.status < 300):
                 raise ProvisionadorCuentaError(
                     f"ms-auth respondió estado HTTP {resp.status} al provisionar la cuenta."
@@ -150,7 +156,7 @@ class HttpProvisionadorCuenta:
             "password_hash": admin_escolar["password_hash"],
             "contrasena_temporal": False,
         }
-        data = self._post_json("/api/v1/auth/internos/postulantes/", payload)
+        data = self._post_json("/api/v1/auth/internos/postulantes/", payload, conflicto_en_409=True)
         usuario_id = data.get("usuario_id") if data.get("usuario_id") is not None else data.get("id")
         if isinstance(usuario_id, bool) or not isinstance(usuario_id, int) or usuario_id <= 0:
             raise ProvisionadorCuentaError(

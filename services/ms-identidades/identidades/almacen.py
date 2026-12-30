@@ -4,13 +4,15 @@ from typing import Protocol
 
 from django.conf import settings
 
-from identidades.errores import ServicioNoDisponible
+from identidades.errores import FotoNoLegible, ServicioNoDisponible
 
 logger = logging.getLogger(__name__)
 
 
 class Almacen(Protocol):
     def guardar(self, clave: str, datos: bytes) -> None: ...
+
+    def obtener(self, clave: str) -> bytes: ...
 
     def eliminar(self, clave: str) -> None: ...
 
@@ -41,12 +43,34 @@ class AlmacenS3:
             logger.error("No se pudo guardar la foto en MinIO: %s", type(exc).__name__)
             raise ServicioNoDisponible from exc
 
+    def obtener(self, clave: str) -> bytes:
+        try:
+            respuesta = self._cliente.get_object(Bucket=self._bucket, Key=clave)
+            return respuesta["Body"].read()
+        except self._errores as exc:
+            # Sin la clave ni el texto de boto: el error de S3 puede citarla.
+            if _objeto_ausente(exc):
+                raise FotoNoLegible from None
+            logger.error("No se pudo leer la foto en MinIO: %s", type(exc).__name__)
+            raise ServicioNoDisponible from None
+
     def eliminar(self, clave: str) -> None:
         try:
             self._cliente.delete_object(Bucket=self._bucket, Key=clave)
         except self._errores as exc:
             logger.error("No se pudo borrar la foto %s de MinIO: %s", clave, type(exc).__name__)
             raise ServicioNoDisponible from exc
+
+
+def _objeto_ausente(exc: Exception) -> bool:
+    """El objeto no está. Una caída de red o de MinIO no entra aquí."""
+    respuesta = getattr(exc, "response", None)
+    if not isinstance(respuesta, dict):
+        return False
+    error = respuesta.get("Error")
+    if not isinstance(error, dict):
+        return False
+    return error.get("Code") in {"NoSuchKey", "404"}
 
 
 def _errores_boto() -> tuple[type[Exception], ...]:
@@ -64,6 +88,12 @@ class AlmacenEnMemoria:
     def guardar(self, clave: str, datos: bytes) -> None:
         self.objetos[clave] = bytes(datos)
 
+    def obtener(self, clave: str) -> bytes:
+        objeto = self.objetos.get(clave)
+        if objeto is None:
+            raise FotoNoLegible
+        return bytes(objeto)
+
     def eliminar(self, clave: str) -> None:
         self.objetos.pop(clave, None)
 
@@ -72,6 +102,9 @@ class AlmacenSinConfigurar:
     """Sin `MINIO_ENDPOINT_URL` no se guarda ninguna foto: el alta del padre responde 503."""
 
     def guardar(self, clave: str, datos: bytes) -> None:
+        raise ServicioNoDisponible
+
+    def obtener(self, clave: str) -> bytes:
         raise ServicioNoDisponible
 
     def eliminar(self, clave: str) -> None:

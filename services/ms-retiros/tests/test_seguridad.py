@@ -1,8 +1,9 @@
 """Ataques de notes/seguridad/ataques-qr-y-auth.md que tocan a la emisión, y fallos de dependencias."""
 import pytest
+from django.conf import settings
 from django.db import connection
 
-from retiros.emision import _tomar_turno
+from retiros.emision import tomar_turno, turno_autorizacion
 from retiros.firma import firma_valida, firmar
 from retiros.models import PaseEstudiante, PaseQR, SesionSalida
 from tests.conftest import (
@@ -114,7 +115,8 @@ def test_nadie_mas_rota_la_sesion():
     [
         {},
         {"autorizacion_ids": [], "modalidad": "NORMAL"},
-        {"autorizacion_ids": [DEL_PADRE, DEL_FIJO], "modalidad": "NORMAL"},
+        {"autorizacion_ids": [DEL_PADRE, DEL_PADRE], "modalidad": "NORMAL"},
+        {"autorizacion_ids": list(range(1, settings.MAX_HERMANOS_POR_PASE + 2)), "modalidad": "NORMAL"},
         {"autorizacion_ids": [0], "modalidad": "NORMAL"},
         {"autorizacion_ids": ["' OR 1=1--"], "modalidad": "NORMAL"},
         {"autorizacion_ids": [2**63], "modalidad": "NORMAL"},
@@ -207,6 +209,12 @@ def test_al_rotar_tambien_falla_cerrado(red, servicio):
         ("plantel", {"zona_horaria": "Marte/Olimpo"}),
         ("plantel", {"zona_horaria": "../../etc/passwd"}),
         ("plantel", {"holgura_minutos": 600}),
+        ("plantel", {"hora_apertura_qr": "04:59:00"}),
+        ("plantel", {"hora_apertura_qr": "10:01:00"}),
+        ("plantel", {"duracion_anticipada_minutos": 4}),
+        ("plantel", {"duracion_anticipada_minutos": 31}),
+        ("plantel", {"margen_previo_minutos": -1}),
+        ("plantel", {"margen_previo_minutos": 31}),
         ("plantel", {"id": OTRO_PLANTEL}),
         ("curso", {"activo": False}),
         ("curso", {"hora_salida": "tarde"}),
@@ -259,6 +267,8 @@ CAMBIOS = {
     "cuidador_id": 52,
     "hash_token": "0" * 64,
     "numero_rotacion": 9,
+    "emisor_id": 501,
+    "acceso_emitido_en": local("11:00"),
     "creado_en": local("01:00"),
     "expira_en": local("23:00"),
     "usado_en": local("12:00"),
@@ -377,8 +387,8 @@ def test_turno_por_autorizacion_en_sql_server(monkeypatch, resultado):
     monkeypatch.setattr(connection, "cursor", lambda: cursor)
     if resultado < 0:
         with pytest.raises(ConflictoPase):
-            _tomar_turno(PLANTEL, DEL_PADRE)
+            tomar_turno(turno_autorizacion(PLANTEL, DEL_PADRE))
     else:
-        _tomar_turno(PLANTEL, DEL_PADRE)
+        tomar_turno(turno_autorizacion(PLANTEL, DEL_PADRE))
     ((sql, parametros),) = cursor.llamadas
     assert "sp_getapplock" in sql and parametros == [f"pases:{PLANTEL}:{DEL_PADRE}"]

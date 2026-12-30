@@ -140,12 +140,12 @@ Controles de red obligatorios:
 |---|---|---|---|
 | `jwt_private_key` | Archivo montado `/run/secrets/jwt_private_key` | Solo `ms-auth` | Git, imagen Docker, BD, logs |
 | `jwt_public_key` | Archivo montado `/run/secrets/jwt_public_key` | Todos los microservicios y workers | — (clave pública; igual fuera de Git por higiene) |
-| `fernet_key` | Archivo montado `/run/secrets/fernet_key` | `ms-auth` (TOTP), `ms-identidades` (foto de padre), `ms-estudiantes`, `ms-cuidadores` (y `ms-retiros` en `BE-3.5`) | Git, imagen Docker, BD, logs |
+| `fernet_key` | Archivo montado `/run/secrets/fernet_key` | `ms-auth` (TOTP), `ms-identidades` (foto de padre), `ms-estudiantes`, `ms-cuidadores` y `ms-retiros` (evidencia de entrega). `ms-retiros-worker` y `ms-retiros-retencion` no la montan | Git, imagen Docker, BD, logs |
 | `hmac_autorizaciones_key` | Archivo montado `/run/secrets/hmac_autorizaciones_key` | Solo `ms-cuidadores` y su worker `ms-cuidadores-retencion` | Git, imagen Docker, BD, logs |
-| `hmac_pases_key` | Archivo montado `/run/secrets/hmac_pases_key` | Solo `ms-retiros` (firma de pases QR) | Git, imagen Docker, BD, logs |
+| `hmac_pases_key` | Archivo montado `/run/secrets/hmac_pases_key` | `ms-retiros` y `ms-retiros-worker` firman los pases QR. `ms-retiros-retencion` la monta solo para arrancar; no firma | Git, imagen Docker, BD, logs |
 | `sqlserver_tls_key` / `sqlserver_tls_cert` | Secretos Compose `/run/secrets/sqlserver_tls_*` | Solo `sqlserver` (copiados a `/tmp/sqlserver-tls/` en arranque) | Git, imagen Docker, volumen `sqlserver_data`, logs |
 | `sqlserver_ca.pem` / `sqlserver_ca.key` | `sqlserver_ca.pem` montado `:ro` en `/usr/local/share/ca-certificates/retiro-sqlserver-ca.crt`; `sqlserver_ca.key` fuera de Compose | Todos los microservicios, workers y `ms-auditoria-migrate` (solo `.pem`) | Nunca montar `sqlserver_ca.key` en contenedores ni versionar en Git |
-| `INTERNAL_SERVICE_TOKEN` | Variable `.env` (≥ 32 chars) | `ms-auth`, `ms-instituciones`, `ms-identidades`, `ms-cuidadores`, `ms-retiros` | Git, gateway, frontend/móvil |
+| `INTERNAL_SERVICE_TOKEN` | Variable `.env` (≥ 32 chars) | `ms-auth`, `ms-instituciones`, `ms-identidades`, `ms-cuidadores`, `ms-retiros` y `ms-retiros-retencion` (lee el plazo) | Git, gateway, frontend/móvil |
 | `MS_*_SECRET_KEY` (9) | Variables `.env` | Cada microservicio respectivo | Compartir entre servicios o Git |
 | `MSSQL_SA_PASSWORD` y `DB_*_PASSWORD` (10) | Variables `.env` | `sqlserver`, `sql-init`, cada microservicio en su propia BD y `ms-auditoria-migrate` (`DB_AUDITORIA_MIGRATOR_PASSWORD` / `usr_auditoria_migrator`) | Git, logs, `argv` (`SQLCMDPASSWORD` por env) |
 | `REDIS_PASSWORD` | Variable `.env` | `redis` (vía `/tmp/redis.conf` modo `0600`) y microservicios | `argv` de procesos, Git |
@@ -177,14 +177,14 @@ Controles de red obligatorios:
    - Reemplazar los archivos apuntados por `JWT_PRIVATE_KEY_FILE` y `JWT_PUBLIC_KEY_FILE`.
    - Recrear `ms-auth` y todos los servicios consumidores:
      ```bash
-     docker compose up -d --force-recreate ms-auth ms-auth-worker ms-instituciones ms-identidades ms-identidades-worker ms-estudiantes ms-cuidadores ms-cuidadores-worker ms-cuidadores-retencion ms-retiros ms-auditoria ms-auditoria-worker ms-notificaciones ms-notificaciones-worker ms-alertas-worker
+     docker compose up -d --force-recreate ms-auth ms-auth-worker ms-auth-avisos ms-instituciones ms-identidades ms-identidades-worker ms-estudiantes ms-cuidadores ms-cuidadores-worker ms-cuidadores-retencion ms-retiros ms-retiros-worker ms-auditoria ms-auditoria-worker ms-notificaciones ms-notificaciones-worker ms-alertas-worker
      ```
    - **Impacto esperado:** todos los `access` y `refresh` firmados con la clave anterior quedan rechazados de inmediato; los usuarios deberán volver a autenticarse. En caso de compromiso de `jwt_private.pem`, ejecutar esta rotación inmediatamente.
 
 3. **Token interno entre microservicios (`INTERNAL_SERVICE_TOKEN`):**
    - Generar un nuevo valor aleatorio de ≥ 32 bytes (`python3 -c "import secrets; print(secrets.token_hex(32))"`).
    - Actualizar `INTERNAL_SERVICE_TOKEN` en `.env`.
-   - Recrear simultáneamente los servicios que lo intercambian (`ms-auth`, `ms-instituciones`, `ms-identidades`, `ms-cuidadores`, `ms-retiros`) en una ventana breve de mantenimiento.
+   - Recrear simultáneamente los servicios que lo intercambian (`ms-auth`, `ms-instituciones`, `ms-identidades`, `ms-cuidadores`, `ms-retiros`, `ms-retiros-retencion`) en una ventana breve de mantenimiento.
 
 4. **Llave Fernet (`fernet.key`):**
    - **Precaución crítica:** `fernet.key` cifra secretos TOTP en `db_auth`, correos temporales en `PropuestaFijo` (`db_cuidadores`) y fotografías/evidencias en MinIO/S3 (`ms-identidades`, `ms-estudiantes`, `ms-cuidadores`, `ms-retiros`). **Nunca** sobrescribir `fernet.key` directamente sin re-cifrar antes los registros y objetos existentes, pues se volverían ilegibles.
@@ -193,7 +193,7 @@ Controles de red obligatorios:
 5. **Claves HMAC (`hmac_autorizaciones.key` y `hmac_pases.key`):**
    - **Precaución crítica:** `hmac_autorizaciones.key` firma las filas de `AutorizacionCuidador` y las huellas de correo en `PropuestaFijo` (solo `ms-cuidadores`); `hmac_pases.key` firma los pases QR emitidos por `ms-retiros`.
    - Procedimiento seguro para `hmac_autorizaciones.key`: entrar en ventana de mantenimiento -> re-calcular las firmas HMAC vigentes con la nueva clave (≥ 32 bytes) dentro de una transacción verificada -> actualizar `HMAC_AUTORIZACIONES_KEY_FILE` -> recrear `ms-cuidadores` -> ejecutar verificación de integridad.
-   - Procedimiento seguro para `hmac_pases.key`: rotar fuera del horario de retiro (o tras vencer los pases vigentes), reemplazar `HMAC_PASES_KEY_FILE` y recrear `ms-retiros`.
+   - Procedimiento seguro para `hmac_pases.key`: rotar fuera del horario de retiro (o tras vencer los pases vigentes), reemplazar `HMAC_PASES_KEY_FILE` y recrear `ms-retiros` y `ms-retiros-worker` a la vez: con llaves distintas, el worker no podría anular los pases nuevos. Recrear también `ms-retiros-retencion`: monta el archivo para arrancar y no firma.
 
 6. **Certificado TLS de SQL Server (`sqlserver.pem` / `sqlserver.key`) y CA (`sqlserver_ca.pem`):**
    - **Rotación rutinaria del certificado del servidor (misma CA):** emitir un nuevo par `sqlserver.pem`/`sqlserver.key` firmado por `sqlserver_ca.key` con `CN=sqlserver` y `SAN=DNS:sqlserver, DNS:localhost`, reemplazar los archivos apuntados por `SQLSERVER_TLS_CERT_FILE` y `SQLSERVER_TLS_KEY_FILE` (modo `0644`/`0600`) y recrear `sqlserver`:

@@ -14,6 +14,7 @@ from cuidadores.views import (
     ConflictoResolverView,
     SolicitudFijoView,
     TemporalView,
+    FichaInternaView,
     TitularInternoView,
     VerificacionInternaView,
 )
@@ -33,6 +34,11 @@ urlpatterns = [
         "api/v1/cuidadores/internos/autorizaciones/<int:pk>/verificacion/",
         VerificacionInternaView.as_view(),
         name="verificacion-interna",
+    ),
+    path(
+        "api/v1/cuidadores/internos/autorizaciones/<int:pk>/ficha/",
+        FichaInternaView.as_view(),
+        name="ficha-interna",
     ),
     path("api/v1/cuidadores/bloqueos/", BloqueoListView.as_view(), name="bloqueo-list"),
     path("api/v1/cuidadores/bloqueos/<int:pk>/", BloqueoDetailView.as_view(), name="bloqueo-detail"),

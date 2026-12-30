@@ -9,6 +9,7 @@ from estudiantes.views import (
     RelacionListCreateView,
     RelacionRevocarView,
 )
+from estudiantes.views_internas import FichaInternaView
 
 urlpatterns = [
     path("api/v1/estudiantes/", EstudianteListCreateView.as_view(), name="estudiante-list-create"),
@@ -31,6 +32,11 @@ urlpatterns = [
         "api/v1/estudiantes/relaciones-padre-estudiante/<int:pk>/revocar/",
         RelacionRevocarView.as_view(),
         name="relacion-revocar",
+    ),
+    path(
+        "api/v1/estudiantes/internos/<int:pk>/ficha/",
+        FichaInternaView.as_view(),
+        name="estudiante-ficha-interna",
     ),
     path("api/v1/estudiantes/<int:pk>/", EstudianteDetailView.as_view(), name="estudiante-detail"),
     path(

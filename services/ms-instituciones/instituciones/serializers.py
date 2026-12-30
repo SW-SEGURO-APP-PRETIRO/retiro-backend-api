@@ -1,3 +1,5 @@
+import re
+
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
@@ -24,6 +26,13 @@ class NombreInstitucionInternoSerializer(serializers.Serializer):
     nombre = serializers.CharField(read_only=True)
 
 
+class RetencionInstitucionInternoSerializer(serializers.Serializer):
+    """Solo lo que el job de purga necesita. Sin nombre, RUC ni contacto."""
+
+    retencion_foto_entrega_dias = serializers.IntegerField(min_value=30, max_value=365)
+    zona_horaria = serializers.CharField()
+
+
 class AdminEscolarPostulanteSerializer(serializers.Serializer):
     correo = serializers.EmailField(max_length=254)
     cedula = serializers.CharField(max_length=10, validators=[validar_cedula_ec])
@@ -37,8 +46,18 @@ class AdminEscolarPostulanteSerializer(serializers.Serializer):
         trim_whitespace=False,
     )
 
+    def validate_telefono(self, value: str) -> str:
+        limpio = re.sub(r"[\s().-]", "", value or "")
+        if len(limpio) > 15:
+            raise serializers.ValidationError("El teléfono del administrador tiene demasiados dígitos.")
+        return value.strip()
+
 
 class RegistroInstitucionSerializer(serializers.ModelSerializer):
+    # Sin UniqueValidator de DRF: evita distinguir en 400 si el RUC o correo ya existen
+    # frente a un 409 de ms-auth (ambos devuelven el mismo 409 genérico desde el servicio).
+    ruc = serializers.CharField(max_length=13, validators=[validar_ruc_ec])
+    correo = serializers.EmailField(max_length=254)
     admin_escolar = AdminEscolarPostulanteSerializer(write_only=True)
 
     class Meta:

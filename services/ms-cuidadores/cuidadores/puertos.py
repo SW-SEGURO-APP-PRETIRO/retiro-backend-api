@@ -88,6 +88,14 @@ class AlmacenS3:
             logger.error("No se pudo guardar la foto en MinIO: %s", type(exc).__name__)
             raise ServicioNoDisponible("No se pudo guardar la foto del documento.") from exc
 
+    def obtener(self, key: str) -> bytes:
+        try:
+            respuesta = self._cliente.get_object(Bucket=self._bucket, Key=key)
+            return respuesta["Body"].read()
+        except self._errores as exc:
+            logger.error("No se pudo leer la foto en MinIO: %s", type(exc).__name__)
+            raise ServicioNoDisponible("No se pudo leer la foto del documento.") from exc
+
     def eliminar(self, key: str) -> None:
         try:
             self._cliente.delete_object(Bucket=self._bucket, Key=key)
@@ -112,6 +120,9 @@ def _cliente_s3():
 
 class AlmacenSinConfigurar:
     def guardar(self, key: str, data: bytes) -> None:
+        raise ServicioNoDisponible("El almacén de fotos (MINIO_ENDPOINT_URL) no está configurado.")
+
+    def obtener(self, key: str) -> bytes:
         raise ServicioNoDisponible("El almacén de fotos (MINIO_ENDPOINT_URL) no está configurado.")
 
     def eliminar(self, key: str) -> None:

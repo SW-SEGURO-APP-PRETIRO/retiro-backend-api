@@ -1,7 +1,8 @@
 """Consumo de un código en la puerta (BE-3.2): cada código sirve una vez; el del temporal, una por día.
 
-Aún no tiene endpoint: lo llamará `POST /retiros/validar/` (BE-3.4), que ya habrá comprobado el rol y
-la jornada, y obtenido de ms-identidades la puerta asignada al guardia.
+`POST /retiros/validar/` (BE-3.4) lo llama después del rol, la jornada y la ventana de aceptación.
+`reconocer` y `clasificar` no escriben: la puerta las usa para no decir «todavía no es hora» a un
+código vencido o repetido, y para no consumir uno que aún no es hora.
 
 Las consultas a otros servicios van antes de la transacción. Dentro, con la fila bloqueada, se
 comprueba todo otra vez: de varios escaneos simultáneos solo uno encuentra el pase sin usar.
@@ -15,11 +16,12 @@ import redis
 from django.db import transaction
 from django.utils import timezone
 
-from retiros import antirrepeticion, avisos, tokens
+from retiros import antirrepeticion, avisos, tokens, vigencia
 from retiros.emision import PermisoDenegado
 from retiros.firma import firma_valida, firmar
 from retiros.models import PaseQR, SesionSalida
 from retiros.puertos import Dependencias, ServicioNoDisponible, SinAcceso
+from retiros.vigencia import Emisor
 from shared.drf_jwt import entero_positivo
 
 logger = logging.getLogger(__name__)
@@ -67,6 +69,26 @@ class AutorizacionNegada(PaseRechazado, PermisoDenegado):
     """El código está bien, pero hoy la autorización no permite retirar."""
 
 
+def reconocer(institucion_id: int, codigo: str) -> PaseQR:
+    """Localiza el pase y comprueba la firma. No audita ni escribe."""
+    pase = _buscar(institucion_id, codigo)
+    _exigir_firma(pase)
+    return pase
+
+
+def clasificar(pase: PaseQR, ahora: datetime, zona: ZoneInfo) -> str:
+    """`usar`, `vencido` o `repetido`. No escribe. Una sesión ya cerrada cuenta como vencida."""
+    if pase.sesion_id is not None and pase.sesion.estado != SesionSalida.Estado.VIGENTE:
+        return "vencido"
+    try:
+        _exigir_disponible(pase, ahora, zona)
+    except PaseConsumido:
+        return "repetido"
+    except PaseVencido:
+        return "vencido"
+    return "usar"
+
+
 def consumir(
     guardia, codigo: str, *, puerta_id: int, puerta_asignada_id: int | None, deps: Dependencias,
     ip_origen: str | None = None,
@@ -94,6 +116,7 @@ def consumir(
 
 def _consumir(institucion_id: int, codigo: str, deps: Dependencias) -> PaseQR:
     pase = _buscar(institucion_id, codigo)
+    _exigir_emisor(pase)
     _exigir_firma(pase)
     try:
         zona = deps.instituciones.plantel(institucion_id).zona
@@ -111,16 +134,19 @@ def _consumir(institucion_id: int, codigo: str, deps: Dependencias) -> PaseQR:
             # «vencido» haría descartar un código que mañana sirve.
             _exigir_autorizacion(pase, _dia(ahora, zona), deps)
         raise
+    _exigir_cuenta(pase)
     _exigir_autorizacion(pase, _dia(ahora, zona), deps)
 
     with transaction.atomic():
         # Primero la sesión y después el pase, como al rotar: en otro orden se bloquearían entre sí.
         sesion = pase.sesion_id and SesionSalida.objects.select_for_update().get(pk=pase.sesion_id)
         pase = PaseQR.objects.select_for_update().get(pk=pase.pk)
+        _exigir_emisor(pase)
         _exigir_firma(pase)
         ahora = timezone.now()
         dia = _dia(ahora, zona)
         vence = _exigir_disponible(pase, ahora, zona)
+        _exigir_cuenta(pase)
         if antirrepeticion.esta_marcado(pase, dia):
             # La marca solo se pone después de confirmar el consumo. Si la fila dice que no se usó,
             # alguien repuso la anterior, que conserva una firma correcta.
@@ -157,6 +183,19 @@ def _buscar(institucion_id: int, codigo: str) -> PaseQR:
     return pase
 
 
+def _exigir_emisor(pase: PaseQR) -> None:
+    """Filas de antes de guardar el emisor: no se pueden firmar y no deben parecer alteradas."""
+    if pase.emisor_id is None or pase.acceso_emitido_en is None:
+        raise PaseVencido("El código ya no está vigente.", motivo="ANULADO", pase_id=pase.pk)
+
+
+def _exigir_cuenta(pase: PaseQR) -> None:
+    """La marca la escribe el bloqueo o la baja, aunque el worker no haya anulado la fila."""
+    emisor = Emisor(pase.emisor_id, pase.institucion_id, pase.acceso_emitido_en)
+    if vigencia.cuenta_revocada(emisor):
+        raise PaseVencido("El código ya no está vigente.", motivo="ANULADO", pase_id=pase.pk)
+
+
 def _exigir_firma(pase: PaseQR) -> None:
     if not firma_valida(pase):
         logger.error("Firma inválida en el pase %s al consumirlo", pase.pk)
@@ -175,7 +214,9 @@ def _exigir_disponible(pase: PaseQR, ahora: datetime, zona: ZoneInfo) -> datetim
         limite = pase.expira_en.astimezone(zona).time()
         vence = min(vence, datetime.combine(dia, limite, tzinfo=zona))
     if pase.estado != PaseQR.Estado.VIGENTE or ahora >= vence:
-        raise PaseVencido("El código ya no está vigente.", motivo="VENCIDO", pase_id=pase.pk)
+        # En la bitácora se distingue el revocado. Al guardia se le dice lo mismo.
+        motivo = "ANULADO" if pase.estado == PaseQR.Estado.ANULADO else "VENCIDO"
+        raise PaseVencido("El código ya no está vigente.", motivo=motivo, pase_id=pase.pk)
     return vence
 
 

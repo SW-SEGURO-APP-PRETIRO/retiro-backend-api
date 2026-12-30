@@ -36,9 +36,9 @@ La nueva arquitectura se rige bajo principios formales de diseño de software y 
 | **Observabilidad y Salud** | Prometheus + Grafana + Endpoints `/health` | Elastic Stack (ELK) / Datadog | Recolección de métricas de telemetría operativa, paneles visuales de rendimiento y bitácoras estructuradas. | Integración con *django-prometheus* (monitoreo de latencia y tasas de error HTTP), tableros Grafana, logs estructurados JSON sanitizados sin credenciales (`FAU_GEN.1`). |
 | **Contenerización y CI/CD** | Docker Compose + GitHub Actions | Podman + GitLab CI | Empaquetamiento desacoplado en contenedores y automatización de pruebas y compilación continua. | Un Dockerfile optimizado por microservicio, pipeline automatizado de validación con *pytest*, linters de seguridad (*bandit*) y compilación de imágenes para despliegue Cloud. |
 
-## 3. Arquitectura de los 9 Microservicios y Distribución de las 25 Tablas
+## 3. Arquitectura de los 9 Microservicios y Distribución de las 26 Tablas
 
-El modelo relacional global está compuesto por **26 tablas**, distribuidas en nueve microservicios por responsabilidad de dominio. El número de tablas por servicio no es un criterio de diseño ni una cuota. Las transacciones ACID solo abarcan datos propiedad de un mismo servicio.
+El modelo relacional global está compuesto por **26 tablas**, distribuidas en nueve microservicios por responsabilidad de dominio. El número de tablas por servicio no es un criterio de diseño ni una cuota. Las transacciones ACID solo abarcan datos propiedad de un mismo servicio. `EvidenciaHuerfana` es una cola operativa de `ms-retiros` y no entra en esas 26.
 
 ```text
 +---------------------------------------------------------------------------------------------------------------------------------------------------+
@@ -49,7 +49,7 @@ El modelo relacional global está compuesto por **26 tablas**, distribuidas en n
 +--------------+  +-----------------+  +--------------+  +--------------+  +---------------+  +--------------+  +-----------------+  +--------+  +---------+
 |   ms-auth    |  |ms-instituciones |  |ms-identidades|  |ms-estudiantes|  | ms-cuidadores |  |  ms-retiros  |  |ms-notificaciones|  |ms-chat |  |ms-audit.|
 |   db_auth    |  |db_instituciones |  |db_identidades|  |db_estudiantes|  | db_cuidadores |  |  db_retiros  |  |db_notificaciones|  |db_chat |  |db_audit |
-|   2 Tablas   |  |    3 Tablas     |  |   3 Tablas   |  |   2 Tablas   |  |   4 Tablas    |  |   4 Tablas   |  |    2 Tablas     |  |4 Tablas|  | 1 Tabla |
+|   3 Tablas   |  |    3 Tablas     |  |   3 Tablas   |  |   2 Tablas   |  |   4 Tablas    |  |   4 Tablas   |  |    2 Tablas     |  |4 Tablas|  | 1 Tabla |
 +--------------+  +-----------------+  +--------------+  +--------------+  +---------------+  +--------------+  +-----------------+  +--------+  +---------+
        |                                                                                             |                   ^               ^          ^
        |                                                                                             +--[ RabbitMQ ]-----+---------------+----------+
@@ -59,9 +59,10 @@ El modelo relacional global está compuesto por **26 tablas**, distribuidas en n
 ### 3.1. MS 1: `ms-auth` (Servicio de Identidad y Autenticación)
 
 * **Base de Datos Asignada:** `db_auth` (Usuario de BD: `usr_auth`)
-* **Tablas (2):**
+* **Tablas (3):**
   1. `Usuario`: Identificador primario `bigint` (consistente con el ER), email, contraseña hash, secret TOTP (2FA), último paso TOTP aceptado (cada código sirve una vez), estado de bloqueo, intentos fallidos acumulados y vencimiento de contraseña temporal.
   2. `TokenRecuperacion`: Token criptográfico unívoco, `usuario_id`, vigencia temporal, estado de utilización.
+  3. `AvisoPendiente`: `cuenta.bloqueada` guardado hasta que RabbitMQ lo recibe. El cuerpo es JSON y solo lleva ids.
 * **Responsabilidades de Seguridad y Reglas de Negocio:**
   * **RS-01:** Derivación de contraseñas con Argon2id (`FCS_COP.1`): al menos 19 MiB, 2 iteraciones y paralelismo 1 (`m=19456`, `t=2`, `p=1`). No hay caducidad periódica de la clave elegida.
   * **RS-02:** Detección de anomalías de ingreso y bloqueo temporal de 15 minutos (o definitivo por administración) tras **3 intentos fallidos consecutivos** de autenticación (`FIA_AFL.1`).
@@ -83,9 +84,10 @@ El modelo relacional global está compuesto por **26 tablas**, distribuidas en n
 ### 3.3. MS 3: `ms-identidades` (Servicio de Perfiles Civiles y Membresías Institucionales)
 
 * **Base de Datos Asignada:** `db_identidades` (Usuario de BD: `usr_identidades`)
-* **Tablas (2):**
+* **Tablas (3):**
   1. `PerfilPersona`: Datos civiles de personas con cuenta (cédula/identificación, nombres, apellidos y teléfono), asociados a `Usuario`. No se crea perfil para cuidadores temporales.
   2. `MembresiaInstitucion`: Asignación formal por institución para Administrador Escolar, Guardia, Padre y Cuidador Fijo; incluye la puerta asignada al Guardia. El Administrador del Sistema es global y no tiene membresía escolar.
+  3. `AvisoPendiente`: `membresia.desactivada` guardado hasta que RabbitMQ lo recibe, una copia para `auth.revocaciones` y otra para `retiros.revocaciones`. El cuerpo es JSON y solo lleva ids. Es otra tabla, en otra base, que la de `ms-auth`.
 * **Responsabilidades de Seguridad y Reglas de Negocio:**
   * Gestión de Control de Acceso Basado en Roles (RBAC - `FMT_SMR.1`) y aislamiento multi-tenant por membresía institucional.
   * Principio de separación de cuentas: el registro de credenciales de autenticación (`db_auth`) permanece desacoplado de las identidades civiles y laborales (`db_identidades`).
@@ -120,9 +122,9 @@ El modelo relacional global está compuesto por **26 tablas**, distribuidas en n
 * **Base de Datos Asignada:** `db_retiros` (Usuario de BD: `usr_retiros`)
 * **Tablas (4):**
   1. `SesionSalida`: Sesión del QR dinámico de un padre o cuidador fijo. No guarda la puerta ni la jornada del guardia; esa jornada vive en `MembresiaInstitucion`.
-  2. `PaseQR`: Token opaco. El QR muestra el token y la base guarda `hash_token`. Estático para temporales, válido cada día del rango hasta la hora de salida más la holgura. Dinámico para el padre y el fijo: rota cada 30 segundos y, en salida normal, vence a la hora de salida más la holgura. La salida anticipada solo se genera antes de esa hora y vence a los 20 minutos.
-  3. `PaseEstudiante`: Asocia los estudiantes incluidos en un QR grupal a sus autorizaciones individuales. Solo se agrupan hermanos del mismo padre con la misma hora de salida.
-  4. `Retiro`: Evento individual de entrega por estudiante, con `UNIQUE(pase_id, estudiante_id)` y unicidad adicional por estudiante y día local. Guarda `foto_entrega_key` cifrada y `fecha_hora`.
+  2. `PaseQR`: Token opaco. El QR muestra el token y la base guarda `hash_token`. Estático para temporales, válido cada día del rango hasta la hora de salida más la holgura. Dinámico para el padre y el fijo: rota cada 30 segundos y, en salida normal, se puede abrir hasta la hora de salida más la holgura, que es su vencimiento. La salida anticipada solo se genera antes de la hora de salida y vence a los minutos que configuró el plantel (`duracion_anticipada_minutos`, 20 por defecto).
+  3. `PaseEstudiante`: Asocia los estudiantes incluidos en un QR grupal a sus autorizaciones individuales. Solo se agrupan hermanos del mismo padre con la misma hora de salida. El proceso `ms-retiros-worker` anula los pases al bloquear la cuenta, dar de baja la membresía o revocar la autorización.
+  4. `Retiro`: Evento individual de entrega por estudiante. Unicidad por pase, estudiante y día local, y también por estudiante y día local. El QR estático es la misma fila cada día, así que cada día puede tener su entrega. Guarda `foto_entrega_key` y `fecha_hora`.
 * **Responsabilidades de Seguridad y Reglas de Negocio:**
   * **RS-29:** El QR dinámico del padre y del cuidador fijo rota cada 30 segundos en Redis. El primer escaneo válido del día consume ese día; una lectura inicia el retiro y se registra una fila `Retiro` por cada estudiante entregado. Se permite entrega parcial; los estudiantes pendientes requieren otro pase ese día. Hermanos con horas de salida distintas requieren pases separados. El estático temporal vuelve a servir al día siguiente dentro de su rango.
   * La autorización de un cuidador fijo permanece vigente hasta revocarse. La temporal cubre los días elegidos, una salida por día. `RECHAZADO` es una solicitud fija no aprobada; `REVOCADO`, un permiso cancelado. El Administrador Escolar aprueba o rechaza solo al fijo; el padre activa al temporal. El padre y el Administrador Escolar pueden revocar.
@@ -297,9 +299,9 @@ Con este esquema, el motor unificado de SQL Server consume únicamente **$\sim 2
     |                  |                  |-- PyBreaker: Puerta Activa -------------------------------->|               |               |               |
     |                  |                  |<-- 200 OK (Puerta Habilitada) ------------------------------|               |               |               |
     |                  |                  |-- [Verifica Anti-Replay Redis 30s]                                          |               |               |
-    |                  |                  |-- [Sube Evidencia Cifrada MinIO]                                            |               |               |
-    |                  |                  |-- [Persiste Retiro ACID en db_retiros]                                      |               |               |
-    |                  |                  |-- [Publica Evento: retiro.confirmado] ------------------------------------->|               |               |
+    |                  |                  |-- POST /retiros/ sube evidencia cifrada a MinIO                             |               |               |
+    |                  |                  |-- [Persiste Retiro en db_retiros]                                           |               |               |
+    |                  |                  |-- retiro.confirmado queda para BE-3.6; esta confirmación no lo publica      |               |               |
     |                  |                  |                                                                             |-- Audit Event>|               |
     |<-- 201 Created --|<-- Retorna 201 --|                                                                             |               |-- [HashChain] |
     |                  |                  |                                                                             |-- Push/WSS ------------------>|
@@ -307,8 +309,8 @@ Con este esquema, el motor unificado de SQL Server consume únicamente **$\sim 2
 
 1. **Petición Perimetral:** El guardia escanea el QR desde la app móvil. La petición `POST /api/v1/retiros/validar/` viaja cifrada con TLS al API Gateway (Caddy), el cual valida cabeceras, aplica rate limiting y redirige el tráfico a `ms-retiros`.
 2. **Validación y Circuit Breaker:** `ms-retiros` valida el JWT localmente. Para contrastar la vigencia operativa, consulta a `ms-cuidadores` (autorización y lista `PersonaBloqueada`), `ms-estudiantes` (estado del estudiante) y `ms-instituciones` (estado de puerta asignada). Estas llamadas pueden usar `pybreaker`; si falla una validación necesaria para la seguridad, el retiro se deniega de forma segura (fail closed), nunca se aprueba por degradación.
-3. **Consumo y persistencia:** Un escaneo válido consume el QR inmediatamente. El guardia confirma qué estudiantes fueron efectivamente entregados; `ms-retiros` registra una fila `Retiro` por cada uno y permite completar el pase parcialmente. No se puede reutilizar el QR consumido. La unicidad incluye pase/estudiante y estudiante/día local. La evidencia se cifra con Fernet antes de subirla a MinIO/S3.
-4. **Publicación de eventos asíncronos:** Tras persistir los retiros, `ms-retiros` publica `retiro.confirmado` en RabbitMQ. La publicación debe ser recuperable e idempotente para no perder auditoría/notificaciones si el proceso cae entre la escritura y el envío.
+3. **Consumo y persistencia:** `POST /api/v1/retiros/validar/` consume el QR y no escribe `Retiro`. El guardia confirma después, con `POST /api/v1/retiros/`, qué estudiantes fueron entregados. Hay una fila por estudiante y una foto cifrada con Fernet por cada uno, en MinIO. Quien no va en esa confirmación puede salir el mismo día con otro pase. El QR dinámico no se reutiliza. El estático sí, al día siguiente, y esa confirmación deja otra fila. La unicidad es pase/estudiante/día y estudiante/día local.
+4. **Publicación de eventos asíncronos:** `retiro.confirmado` no sale de esta confirmación. Lo publica BE-3.6, de forma recuperable e idempotente, para no perder auditoría ni notificaciones si el proceso cae entre la escritura y el envío.
 5. **Procesamiento Desacoplado:**
    * `ms-auditoria` consume el mensaje desde su cola, computa el hash SHA-256 encadenado y lo registra de forma inmutable en `db_auditoria`.
    * `ms-notificaciones` consume el mensaje para despachar una alerta push inmediata mediante Firebase Cloud Messaging al dispositivo del padre de familia, mientras que `ms-chat` gestiona en paralelo los eventos de mensajería y salas WSS en tiempo real de la institución.

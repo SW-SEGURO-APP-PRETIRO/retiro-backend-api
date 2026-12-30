@@ -16,17 +16,26 @@ class SesionSalida(models.Model):
         EXPIRADA = "EXPIRADA", "Expirada"
         ANULADA = "ANULADA", "Anulada"
 
+    class Modalidad(models.TextChoices):
+        NORMAL = "NORMAL", "Normal"
+        ANTICIPADA = "ANTICIPADA", "Anticipada"
+
     institucion_id = models.PositiveBigIntegerField()
     cuidador_id = models.PositiveBigIntegerField()
     inicia_en = models.DateTimeField(default=timezone.now)
     expira_en = models.DateTimeField()
     rotacion_actual = models.PositiveIntegerField(default=1)
     estado = models.CharField(max_length=8, choices=Estado.choices, default=Estado.VIGENTE)
+    # Entra en la firma de cada pase: cambiarla en la base invalida el código.
+    modalidad = models.CharField(max_length=10, choices=Modalidad.choices, default=Modalidad.NORMAL)
 
     class Meta:
         constraints = [
             models.CheckConstraint(
                 condition=Q(estado__in=["VIGENTE", "EXPIRADA", "ANULADA"]), name="ck_sesion_estado"
+            ),
+            models.CheckConstraint(
+                condition=Q(modalidad__in=["NORMAL", "ANTICIPADA"]), name="ck_sesion_modalidad"
             ),
         ]
         indexes = [models.Index(fields=["institucion_id", "cuidador_id", "estado"], name="ix_sesion_inst_cuid_estado")]
@@ -57,6 +66,10 @@ class PaseQR(models.Model):
     sesion = models.ForeignKey(SesionSalida, null=True, blank=True, on_delete=models.PROTECT, related_name="pases")
     hash_token = models.CharField(max_length=64, unique=True)
     numero_rotacion = models.PositiveIntegerField(default=0)
+    # Cuenta que lo pidió (`sub` del JWT) y cuándo se emitió su access: con esto un bloqueo llega a sus
+    # pases (BE-3.3). En el estático es el padre. Nulos solo en filas anteriores, cuya firma ya no vale.
+    emisor_id = models.PositiveBigIntegerField(null=True)
+    acceso_emitido_en = models.DateTimeField(null=True)
     creado_en = models.DateTimeField(default=timezone.now)
     expira_en = models.DateTimeField()
     usado_en = models.DateTimeField(null=True, blank=True)
@@ -90,6 +103,7 @@ class PaseQR(models.Model):
                 name="uq_pase_estatico_vigente",
             ),
         ]
+        indexes = [models.Index(fields=["emisor_id", "estado"], name="ix_pase_emisor_estado")]
 
     def __str__(self):
         # Sin hash: este texto puede terminar en un log.
@@ -115,7 +129,7 @@ class PaseEstudiante(models.Model):
 
 
 class Retiro(models.Model):
-    """Entrega de un estudiante. La registra BE-3.5; aquí solo existe la tabla."""
+    """Entrega de un estudiante. La escribe la confirmación del guardia (BE-3.5)."""
 
     institucion_id = models.PositiveBigIntegerField()
     pase = models.ForeignKey(PaseQR, on_delete=models.PROTECT, related_name="retiros")
@@ -130,7 +144,10 @@ class Retiro(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["pase", "estudiante_id"], name="uq_retiro_pase_estudiante"),
+            # El QR estático es la misma fila cada día: la entrega se distingue por fecha_local.
+            models.UniqueConstraint(
+                fields=["pase", "estudiante_id", "fecha_local"], name="uq_retiro_pase_estudiante_dia"
+            ),
             models.UniqueConstraint(
                 fields=["institucion_id", "estudiante_id", "fecha_local"], name="uq_retiro_estudiante_dia"
             ),
@@ -138,3 +155,14 @@ class Retiro(models.Model):
 
     def __str__(self):
         return f"Retiro {self.pk}"
+
+
+class EvidenciaHuerfana(models.Model):
+    """Objeto subido que no quedó en un `Retiro`. La purga lo borra en la siguiente vuelta."""
+
+    institucion_id = models.PositiveBigIntegerField()
+    clave = models.CharField(max_length=255, unique=True)
+    creada_en = models.DateTimeField(default=timezone.now)
+
+    def __str__(self):
+        return f"Evidencia huérfana {self.pk}"

@@ -60,7 +60,7 @@ def test_debug_desactivado_por_defecto(settings):
     env.pop("DJANGO_DEBUG", None)
     env.update(
         {
-            "PYTHONPATH": f"{service_dir}:{repo_root}",
+            "PYTHONPATH": os.pathsep.join((str(service_dir), str(repo_root))),
             "DJANGO_SECRET_KEY": "check-default-debug",
             "DB_NAME": "db_estudiantes",
             "DB_USER": "usr_estudiantes",

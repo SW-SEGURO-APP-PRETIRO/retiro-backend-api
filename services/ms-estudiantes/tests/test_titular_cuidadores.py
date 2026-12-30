@@ -287,7 +287,8 @@ def test_get_cuidadores_client_exige_url_y_token_interno(settings):
 def test_settings_rechaza_internal_service_token_corto(settings):
     env = {
         "PATH": os.environ.get("PATH", ""),
-        "PYTHONPATH": f"{REPO_ROOT}:{SERVICIO_DIR}",
+        "SYSTEMROOT": os.environ.get("SYSTEMROOT", ""),
+        "PYTHONPATH": os.pathsep.join((str(REPO_ROOT), str(SERVICIO_DIR))),
         "DJANGO_SECRET_KEY": "test-secret-key",
         "DB_NAME": "db_estudiantes",
         "DB_USER": "usr_estudiantes",
