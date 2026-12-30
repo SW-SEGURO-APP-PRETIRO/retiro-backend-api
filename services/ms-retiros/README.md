@@ -1,13 +1,14 @@
 # ms-retiros
 
-Pases QR y retiros. Base propia: `db_retiros`, con cuatro tablas. Hoy **emite** pases (BE-3.1, #31), también
-de hermanos, los **anula** ante una revocación (BE-3.3, #33) y sabe **consumirlos** (BE-3.2, #32), pero todavía
-sin endpoint para la puerta: ese es BE-3.4 (#34).
+Pases QR y retiros. Base propia: `db_retiros`, con cuatro tablas de dominio y una cola de objetos
+que se subieron y no quedaron en un retiro. **Emite** pases (BE-3.1, #31), también
+de hermanos, los **anula** ante una revocación (BE-3.3, #33), los **valida en la puerta** (BE-3.4, #34)
+y **registra la entrega** con una foto cifrada (BE-3.5, #35).
 
 - `SesionSalida`: sesión del QR dinámico de un padre o de un fijo. No es la jornada del guardia.
 - `PaseQR`: un código. El dinámico tiene una fila por rotación; el estático, una para todo su rango.
 - `PaseEstudiante`: estudiante del pase, con su propia autorización.
-- `Retiro`: entrega de un estudiante. La tabla existe; la escribe BE-3.5.
+- `Retiro`: entrega de un estudiante. La escribe `POST /api/v1/retiros/`. La foto no está en la fila: solo la clave del objeto.
 
 ## Endpoints
 
@@ -18,6 +19,12 @@ Contrato: [`contracts/openapi-ms-retiros.yaml`](../../contracts/openapi-ms-retir
 | `POST /api/v1/retiros/sesiones/` | `PADRE` con su propio pase, `CUIDADOR_FIJO` | Abre la sesión y entrega el primer código. Con varias autorizaciones, es grupal. |
 | `POST /api/v1/retiros/sesiones/<id>/rotar/` | El dueño de la sesión | Entrega el siguiente código. La app lo pide antes de cada 30 s. |
 | `POST /api/v1/retiros/pases/estaticos/` | El `PADRE` que autorizó al temporal | La primera vez crea el código (201). Después devuelve el mismo (200). |
+| `POST /api/v1/retiros/validar/` | `GUARDIA` en su puerta y su jornada | Consume el QR y muestra a quién se entrega. No escribe `Retiro`. |
+| `POST /api/v1/retiros/` | El mismo guardia, con el código ya consumido hoy | Registra la entrega y cifra una foto. 201 la primera vez; 200 si se repite el mismo conjunto. |
+| `GET /api/v1/retiros/` | `PADRE` vinculado o `ADMIN_ESCOLAR` del plantel | Lista sin la imagen. El guardia y el admin de sistema no entran. |
+| `GET /api/v1/retiros/<id>/evidencia/` | Los mismos que la lista | Devuelve la foto descifrada, con `Cache-Control: no-store`. |
+
+La foto es PNG o JPEG, hasta 5 MB. Se cifra con Fernet (`FERNET_KEY_PATH`, fuera de la base y del repo) y cada estudiante queda con su objeto en el bucket `evidencias-retiro`. Quien no va en la lista puede salir ese día con otro pase. Repetir el mismo conjunto el mismo día devuelve las filas ya guardadas. El QR estático deja una entrega nueva cada día del rango. Un proceso aparte, `ms-retiros-retencion`, borra el objeto cuando el día local de la foto más el plazo del plantel ya quedó atrás. Puede adelantarse un poco a N veces 24 horas: borra al empezar ese día, no después. No descifra y no recibe la llave. Si una subida no llega a tener fila, la siguiente vuelta borra ese objeto sin esperar el plazo. El aviso `retiro.confirmado` no se publica aquí.
 
 El perfil, el rol y el plantel salen del JWT; si vienen en el cuerpo se ignoran. Ninguna pide `step_up`
 (`contracts/jwt.md`). Un pase ajeno responde 404, igual que uno que no existe.
@@ -144,7 +151,7 @@ firmar en la misma transacción. Nunca volver a firmar una fila con la firma mal
 ## Consumo (`retiros/consumo.py`)
 
 `consumir(guardia, codigo, puerta_id=…, puerta_asignada_id=…, deps=…)` acepta el código y lo gasta en la misma
-transacción, o lanza el motivo del rechazo. No registra el `Retiro` (BE-3.5).
+transacción, o lanza el motivo del rechazo. No registra el `Retiro`: eso lo escribe la confirmación.
 
 **No llamar a `consumir()` dentro de otra `transaction.atomic()`** (BE-3.4 y BE-3.5). La marca de Redis se
 pone al confirmar el consumo; si una transacción externa se deshace después, la marca queda y el

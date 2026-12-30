@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from cryptography.fernet import Fernet
 from django.core.management import call_command
 
 SERVICIO = Path(__file__).resolve().parents[1]
@@ -22,16 +23,17 @@ print(s.HMAC_PASES_KEY.decode(), s.DATABASES["default"]["OPTIONS"]["extra_params
 
 
 def arrancar(tmp_path, clave: str) -> subprocess.CompletedProcess:
-    jwt, hmac = tmp_path / "jwt.pem", tmp_path / "hmac.key"
+    jwt, hmac, fernet = tmp_path / "jwt.pem", tmp_path / "hmac.key", tmp_path / "fernet.key"
     jwt.write_text("jwt")
     hmac.write_text(f" {clave} \n")
+    fernet.write_bytes(Fernet.generate_key())
     entorno = {
         **{k: os.environ[k] for k in ("PATH", "SYSTEMROOT") if k in os.environ},
         "PYTHONPATH": os.pathsep.join([str(SERVICIO), str(RAIZ)]),
         "DJANGO_SECRET_KEY": "solo-para-pruebas",
         "DB_NAME": "pruebas", "DB_USER": "pruebas", "DB_PASSWORD": "pruebas", "DB_HOST": "localhost",
         "REDIS_URL": "redis://127.0.0.1:6399/0", "RABBITMQ_URL": "amqp://127.0.0.1:5699/",
-        "JWT_PUBLIC_KEY_PATH": str(jwt), "HMAC_PASES_KEY_PATH": str(hmac),
+        "JWT_PUBLIC_KEY_PATH": str(jwt), "HMAC_PASES_KEY_PATH": str(hmac), "FERNET_KEY_PATH": str(fernet),
     }
     return subprocess.run(
         [sys.executable, "-B", "-c", PROGRAMA], cwd=SERVICIO, env=entorno, capture_output=True, text=True, check=False

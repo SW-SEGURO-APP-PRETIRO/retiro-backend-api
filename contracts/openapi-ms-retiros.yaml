@@ -4,6 +4,166 @@ info:
   version: 0.1.0
   description: Sesiones de salida y pases QR.
 paths:
+  /api/v1/retiros/:
+    get:
+      operationId: listar_retiros
+      description: '`PADRE` con vínculo vigente, o `ADMIN_ESCOLAR` de ese plantel.
+        No incluye la imagen ni la clave del objeto. `GUARDIA` y `ADMIN_SISTEMA` no
+        leen esta lista.'
+      summary: Listar entregas del plantel, sin la foto
+      tags:
+      - Retiros
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginaRetiros'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El rol no puede ver las entregas.
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No se pudo comprobar el vínculo. No se entregó la lista.
+    post:
+      operationId: registrar_retiro
+      description: Solo `GUARDIA`, en su puerta y dentro de su jornada. El código
+        tiene que haberse consumido hoy. Una foto para toda la confirmación; cada
+        estudiante entregado queda con su propio objeto cifrado. Quien no va en `estudiante_ids`
+        no tiene fila y puede salir ese día con otro pase. Repetir el mismo conjunto
+        devuelve las mismas filas y no sube otra foto. La respuesta no trae la imagen
+        ni la clave.
+      summary: Registrar la entrega y guardar una foto cifrada
+      tags:
+      - Retiros
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Registrar'
+        required: true
+      security:
+      - BearerJWT: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Registro'
+          description: ''
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Registro'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No es guardia, está fuera de su jornada, la puerta no es la
+            suya o la autorización ya no permite retirar.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El código no es válido.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El código no se consumió hoy, el pase ya tiene otra entrega
+            o el estudiante ya salió hoy.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Una dependencia no responde. No se registró el retiro.
+  /api/v1/retiros/{id}/evidencia/:
+    get:
+      operationId: leer_evidencia_retiro
+      description: El padre con vínculo vigente o el admin escolar del plantel. La
+        imagen sale descifrada y no se puede cachear. El guardia y el admin de sistema
+        reciben 403. Si el plazo ya venció, 404.
+      summary: Descargar la foto de una entrega
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Retiros
+      security:
+      - BearerJWT: []
+      responses:
+        '200':
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+          description: PNG o JPEG descifrado.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta el access, no es válido o fue revocado.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El rol, o el vínculo, no permite ver la evidencia.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No existe, es de otro plantel o ya se purgó.
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No se pudo comprobar el acceso o leer la evidencia.
   /api/v1/retiros/pases/estaticos/:
     post:
       operationId: emitir_codigo_estatico
@@ -424,6 +584,26 @@ components:
       description: |-
         * `NORMAL` - Normal
         * `ANTICIPADA` - Anticipada
+    PaginaRetiros:
+      type: object
+      properties:
+        count:
+          type: integer
+        next:
+          type: string
+          nullable: true
+        previous:
+          type: string
+          nullable: true
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Retiro'
+      required:
+      - count
+      - next
+      - previous
+      - results
     PersonaPuerta:
       type: object
       properties:
@@ -443,6 +623,65 @@ components:
       - foto_documento
       - nombres
       - numero_documento
+    Registrar:
+      type: object
+      properties:
+        token:
+          type: string
+          description: Contenido del QR ya consumido hoy. No se guarda en claro.
+          pattern: ^[A-Za-z0-9_-]{43}$
+        puerta_id:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        estudiante_ids:
+          type: array
+          items:
+            type: integer
+            maximum: 9223372036854775807
+            minimum: 1
+            format: int64
+          description: Estudiantes efectivamente entregados. Quien no va en la lista
+            puede salir hoy con otro pase.
+          maxItems: 10
+          minItems: 1
+        foto:
+          type: string
+          format: binary
+          description: Una foto PNG o JPEG, de hasta 5 MB, para toda la confirmación.
+      required:
+      - estudiante_ids
+      - foto
+      - puerta_id
+      - token
+    Registro:
+      type: object
+      properties:
+        retiros:
+          type: array
+          items:
+            $ref: '#/components/schemas/Retiro'
+      required:
+      - retiros
+    Retiro:
+      type: object
+      properties:
+        id:
+          type: integer
+        estudiante_id:
+          type: integer
+        fecha_hora:
+          type: string
+          format: date-time
+        tiene_evidencia:
+          type: boolean
+          readOnly: true
+      required:
+      - estudiante_id
+      - fecha_hora
+      - id
+      - tiene_evidencia
     Validacion:
       type: object
       properties:

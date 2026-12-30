@@ -30,6 +30,7 @@ from instituciones.serializers import (
     MiInstitucionUpdateSerializer,
     MotivoObligatorioSerializer,
     NombreInstitucionInternoSerializer,
+    RetencionInstitucionInternoSerializer,
     PuertaSerializer,
     RegistroInstitucionSerializer,
 )
@@ -620,3 +621,29 @@ class NombreInstitucionInternoView(APIView):
         if nombre is None:
             return Response({"detalle": "La institución no existe."}, status=status.HTTP_404_NOT_FOUND)
         return Response({"nombre": nombre})
+
+
+class RetencionInstitucionInternoView(APIView):
+    """Días de retención y zona del plantel, para el job que borra la evidencia de entrega."""
+
+    authentication_classes = [TokenServicioInterno]
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        tags=["Internos"],
+        responses={
+            200: RetencionInstitucionInternoSerializer,
+            401: DetalleErrorSerializer,
+            404: DetalleErrorSerializer,
+        },
+    )
+    def get(self, request, pk: int):
+        fila = (
+            Institucion.objects.filter(pk=pk)
+            .values_list("retencion_foto_entrega_dias", "zona_horaria")
+            .first()
+        )
+        if fila is None:
+            return Response({"detalle": "La institución no existe."}, status=status.HTTP_404_NOT_FOUND)
+        dias, zona = fila
+        return Response({"retencion_foto_entrega_dias": dias, "zona_horaria": zona})

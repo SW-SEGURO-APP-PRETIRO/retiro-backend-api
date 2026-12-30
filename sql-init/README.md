@@ -38,9 +38,9 @@ Cada login:
   |---|---|---|---|
   | `jwt_public_key` | `JWT_PUBLIC_KEY_PATH` | `/run/secrets/jwt_public_key` | Todos los microservicios y workers (heredado por `*django-service-base`, `*django-worker-base` y `*django-env-base`) |
   | `jwt_private_key` | `JWT_PRIVATE_KEY_PATH` | `/run/secrets/jwt_private_key` | Solo `ms-auth` |
-  | `fernet_key` | `FERNET_KEY_PATH` | `/run/secrets/fernet_key` | `ms-auth` (secreto TOTP) y servicios que cifran documentos/evidencias (`ms-identidades` para la foto del padre, `ms-estudiantes`, `ms-cuidadores`, y `ms-retiros` cuando guarde evidencias en BE-3.5) |
+  | `fernet_key` | `FERNET_KEY_PATH` | `/run/secrets/fernet_key` | `ms-auth` (secreto TOTP) y servicios que cifran documentos o evidencias (`ms-identidades`, `ms-estudiantes`, `ms-cuidadores`, `ms-retiros`). `ms-retiros-worker` y `ms-retiros-retencion` no la montan: no descifran |
   | `hmac_autorizaciones_key` | `HMAC_AUTORIZACIONES_KEY_PATH` | `/run/secrets/hmac_autorizaciones_key` | Solo `ms-cuidadores` y su worker `ms-cuidadores-retencion`, que comprueba y actualiza la firma de los temporales que vence. El worker no recibe `fernet_key`: no descifra fotos |
-  | `hmac_pases_key` | `HMAC_PASES_KEY_PATH` | `/run/secrets/hmac_pases_key` | Solo `ms-retiros` y `ms-retiros-worker` (firman los pases QR) |
+  | `hmac_pases_key` | `HMAC_PASES_KEY_PATH` | `/run/secrets/hmac_pases_key` | `ms-retiros` y `ms-retiros-worker` (firman los pases QR). `ms-retiros-retencion` la monta solo porque el proceso no arranca sin ella; no firma |
   | `sqlserver_tls_cert` / `sqlserver_tls_key` | `SQLSERVER_TLS_CERT_FILE` / `SQLSERVER_TLS_KEY_FILE` | `/run/secrets/sqlserver_tls_*` | Solo `sqlserver` (configurados vía `sql-init/mssql.conf`) |
   | `sqlserver_ca.pem` (CA pública) | `SQLSERVER_CA_CERT_FILE` | `/usr/local/share/ca-certificates/retiro-sqlserver-ca.crt` | Todos los microservicios, workers y `ms-auditoria-migrate` (heredado por `*django-service-base` y `*django-worker-base`; instalado por `shared/docker-entrypoint.sh`) |
 
