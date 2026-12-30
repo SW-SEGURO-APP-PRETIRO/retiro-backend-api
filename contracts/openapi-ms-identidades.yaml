@@ -394,6 +394,65 @@ paths:
               schema:
                 $ref: '#/components/schemas/DetalleError'
           description: El perfil no existe o no es padre activo de ese plantel.
+  /api/v1/identidades/internos/padres/{perfil_id}/foto-documento/:
+    get:
+      operationId: foto_padre_interno
+      description: Para `ms-retiros`, al validar el QR del propio padre. No amplía
+        la ruta que usa `ms-cuidadores`. Solo responde si el perfil tiene la membresía
+        `PADRE` activa en `institucion_id`; si no, 404 sin decir por qué. Devuelve
+        la imagen descifrada solo en esta respuesta, sin teléfono, sin correo y sin
+        la clave del objeto.
+      summary: Foto del documento de un padre activo
+      parameters:
+      - in: query
+        name: institucion_id
+        schema:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        required: true
+      - in: path
+        name: perfil_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - Internos
+      security:
+      - TokenServicioInterno: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FotoPadre'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Errores por campo: `{"campo": ["mensaje"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: Falta `X-Internal-Service-Token` o no es válido.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: El perfil no existe o no es padre activo de ese plantel.
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetalleError'
+          description: No se pudo leer la foto del documento.
   /api/v1/identidades/internos/perfiles/:
     post:
       operationId: crear_perfil_interno
@@ -1231,6 +1290,17 @@ components:
       description: |-
         * `ACTIVA` - Activa
         * `INACTIVA` - Inactiva
+    FotoPadre:
+      type: object
+      description: Solo la imagen. La ruta del pase titular no usa este cuerpo.
+      properties:
+        contenido:
+          type: string
+        tipo:
+          $ref: '#/components/schemas/TipoEnum'
+      required:
+      - contenido
+      - tipo
     Health:
       type: object
       properties:
@@ -1625,6 +1695,14 @@ components:
       - anterior_usuario_id
       - institucion_id
       - nuevo_usuario_id
+    TipoEnum:
+      enum:
+      - image/png
+      - image/jpeg
+      type: string
+      description: |-
+        * `image/png` - image/png
+        * `image/jpeg` - image/jpeg
   securitySchemes:
     BearerJWT:
       type: http

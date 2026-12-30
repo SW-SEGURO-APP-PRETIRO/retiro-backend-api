@@ -4,11 +4,14 @@
 sistema, y consulta el rol de una cuenta antes de emitir su token. Para el `ADMIN_SISTEMA` (BE-1.10)
 busca membresías y sustituye a un administrador escolar.
 """
+import base64
 import logging
 
 from django.db import IntegrityError, transaction
 from django.db.models import QuerySet
 
+from identidades import almacen as almacen_mod
+from identidades.errores import FotoNoLegible, ServicioNoDisponible
 from identidades.models import MembresiaInstitucion, PerfilPersona
 from identidades.services import (
     ConflictoMembresia,
@@ -19,9 +22,13 @@ from identidades.services import (
     exigir_rol_unico,
 )
 from shared.event_bus import publicar_evento_auditoria
+from shared.fotos_documento import FotoDocumentoInvalidaError, descifrar_foto_documento
 
 ADMIN_SISTEMA = "ADMIN_SISTEMA"
 EVENTO_SUSTITUIDO = "administrador.sustituido"
+# Un base64 más largo que esto no sale en la respuesta. La foto guardada cabe: son 5 MB.
+_TOPE_FOTO = 8_000_000
+_TIPOS_FOTO = frozenset({"image/png", "image/jpeg"})
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +52,29 @@ def padre_en_plantel(perfil_id: int, institucion_id: int) -> PerfilPersona:
     ).exists():
         raise PerfilNoEncontrado("El perfil no es un padre activo de ese plantel.")
     return perfil
+
+
+def foto_padre(perfil_id: int, institucion_id: int) -> dict:
+    """Imagen descifrada de un `PADRE` activo, solo para esta respuesta (#119).
+
+    El 404 es el de `padre_en_plantel`: el mismo si el perfil no existe o no es padre de ese plantel.
+    No devuelve teléfono, correo ni la clave del objeto, y esos datos no se escriben en el log.
+    """
+    perfil = padre_en_plantel(perfil_id, institucion_id)
+    if not perfil.foto_documento_key:
+        logger.error("El padre %s no tiene foto de documento.", perfil_id)
+        raise FotoNoLegible()
+    try:
+        cifrado = almacen_mod.almacen().obtener(perfil.foto_documento_key)
+        claro, mime = descifrar_foto_documento(cifrado)
+    except (ServicioNoDisponible, FotoDocumentoInvalidaError) as exc:
+        logger.error("No se pudo leer la foto del padre %s: %s", perfil_id, type(exc).__name__)
+        raise FotoNoLegible() from None
+    texto = base64.b64encode(claro).decode("ascii")
+    if mime not in _TIPOS_FOTO or len(texto) > _TOPE_FOTO:
+        logger.error("No se pudo leer la foto del padre %s: formato", perfil_id)
+        raise FotoNoLegible()
+    return {"contenido": texto, "tipo": mime}
 
 
 def crear_perfil(*, usuario_id: int, institucion_id: int | None, rol: str, **persona) -> PerfilPersona:

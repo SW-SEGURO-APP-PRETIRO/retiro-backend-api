@@ -13,6 +13,12 @@ class ServicioNoDisponible(Exception):
     mensaje = "El servicio no está disponible. Intente de nuevo."
 
 
+class FotoNoLegible(ServicioNoDisponible):
+    """La foto del padre no se pudo leer. El mensaje no cita la clave ni el objeto."""
+
+    mensaje = "No se pudo leer la foto del documento."
+
+
 def manejar_error(exc, context):
     if isinstance(exc, ServicioNoDisponible):
         return Response({"detalle": exc.mensaje}, status=status.HTTP_503_SERVICE_UNAVAILABLE)

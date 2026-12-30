@@ -14,6 +14,7 @@ from identidades.serializers import (
     ContextoSerializer,
     CrearPerfilSerializer,
     DetalleErrorSerializer,
+    FotoPadreSerializer,
     MembresiaInternaSerializer,
     PadreEnPlantelConsultaSerializer,
     PadreInternoSerializer,
@@ -67,6 +68,41 @@ class PadreInternoView(InternaView):
         consulta.is_valid(raise_exception=True)
         perfil = internos.padre_en_plantel(perfil_id, consulta.validated_data["institucion_id"])
         return Response(PadreInternoSerializer(perfil).data)
+
+
+class FotoPadreInternoView(InternaView):
+    """La imagen va en claro: ningún intermediario debe guardarla."""
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        response["Cache-Control"] = "no-store"
+        response["Pragma"] = "no-cache"
+        return response
+
+    @extend_schema(
+        operation_id="foto_padre_interno",
+        tags=["Internos"],
+        summary="Foto del documento de un padre activo",
+        description=(
+            "Para `ms-retiros`, al validar el QR del propio padre. No amplía la ruta que usa `ms-cuidadores`. "
+            "Solo responde si el perfil tiene la membresía `PADRE` activa en `institucion_id`; si no, 404 sin "
+            "decir por qué. Devuelve la imagen descifrada solo en esta respuesta, sin teléfono, sin correo y "
+            "sin la clave del objeto."
+        ),
+        parameters=[PadreEnPlantelConsultaSerializer],
+        responses={
+            200: FotoPadreSerializer,
+            400: DATOS_INVALIDOS,
+            401: SIN_TOKEN,
+            404: OpenApiResponse(DetalleErrorSerializer, "El perfil no existe o no es padre activo de ese plantel."),
+            503: OpenApiResponse(DetalleErrorSerializer, "No se pudo leer la foto del documento."),
+        },
+    )
+    def get(self, request, perfil_id: int):
+        consulta = PadreEnPlantelConsultaSerializer(data=request.query_params)
+        consulta.is_valid(raise_exception=True)
+        cuerpo = internos.foto_padre(perfil_id, consulta.validated_data["institucion_id"])
+        return Response(FotoPadreSerializer(cuerpo).data)
 
 
 class PerfilesView(InternaView):

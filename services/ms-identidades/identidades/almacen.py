@@ -12,6 +12,8 @@ logger = logging.getLogger(__name__)
 class Almacen(Protocol):
     def guardar(self, clave: str, datos: bytes) -> None: ...
 
+    def obtener(self, clave: str) -> bytes: ...
+
     def eliminar(self, clave: str) -> None: ...
 
 
@@ -41,6 +43,15 @@ class AlmacenS3:
             logger.error("No se pudo guardar la foto en MinIO: %s", type(exc).__name__)
             raise ServicioNoDisponible from exc
 
+    def obtener(self, clave: str) -> bytes:
+        try:
+            respuesta = self._cliente.get_object(Bucket=self._bucket, Key=clave)
+            return respuesta["Body"].read()
+        except self._errores as exc:
+            # Sin la clave ni el texto de boto: el error de S3 puede citarla.
+            logger.error("No se pudo leer la foto en MinIO: %s", type(exc).__name__)
+            raise ServicioNoDisponible from None
+
     def eliminar(self, clave: str) -> None:
         try:
             self._cliente.delete_object(Bucket=self._bucket, Key=clave)
@@ -64,6 +75,12 @@ class AlmacenEnMemoria:
     def guardar(self, clave: str, datos: bytes) -> None:
         self.objetos[clave] = bytes(datos)
 
+    def obtener(self, clave: str) -> bytes:
+        objeto = self.objetos.get(clave)
+        if objeto is None:
+            raise ServicioNoDisponible
+        return bytes(objeto)
+
     def eliminar(self, clave: str) -> None:
         self.objetos.pop(clave, None)
 
@@ -72,6 +89,9 @@ class AlmacenSinConfigurar:
     """Sin `MINIO_ENDPOINT_URL` no se guarda ninguna foto: el alta del padre responde 503."""
 
     def guardar(self, clave: str, datos: bytes) -> None:
+        raise ServicioNoDisponible
+
+    def obtener(self, clave: str) -> bytes:
         raise ServicioNoDisponible
 
     def eliminar(self, clave: str) -> None:
