@@ -33,4 +33,5 @@ Caddy v2 actúa como **único punto de entrada** HTTPS/WSS del backend en `docke
 docker compose build gateway
 docker compose up -d gateway
 curl -k --tlsv1.3 -i https://127.0.0.1:${GATEWAY_HOST_PORT:-8443}/health
+python3 scripts/verificar_e2e_gateway.py --base-url https://127.0.0.1:${GATEWAY_HOST_PORT:-8443} --insecure
 ```
