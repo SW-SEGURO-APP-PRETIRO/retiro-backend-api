@@ -273,6 +273,29 @@ async def test_el_chat_y_la_presencia_ya_no_pasan_por_este_socket(monkeypatch):
         await segundo.disconnect()
 
 
+@pytest.mark.asyncio
+async def test_tras_desconectar_una_reconexion_autorizada_vuelve_a_recibir(monkeypatch):
+    """#44 (BE-4.7): la reconexión autorizada debe quedar cubierta. Un usuario que
+    se desconecta y abre un socket nuevo con un access todavía válido debe poder
+    autenticarse otra vez y volver a recibir notificaciones en vivo, igual que en
+    su primera conexión."""
+    usuario = _UsuarioFalso(id=42, institucion_id=0)
+
+    primero, conectado = await _conectar(usuario, monkeypatch)
+    assert conectado is True
+    await primero.disconnect()
+
+    segundo, conectado = await _conectar(usuario, monkeypatch)
+    try:
+        assert conectado is True
+        await _crear_notificacion(destinatario_ids=42, institucion_id=0)
+        mensaje = await segundo.receive_json_from()
+        assert mensaje["evento"] == "notificacion.nueva"
+        assert mensaje["notificacion"]["titulo"] == "Retiro confirmado"
+    finally:
+        await segundo.disconnect()
+
+
 @database_sync_to_async
 def _crear_notificacion(**kwargs):
     kwargs.setdefault("tipo", "retiro.confirmado")
