@@ -46,6 +46,7 @@ Con `X-Internal-Service-Token` y sin pasar por el gateway. El JWT de una persona
 | `POST perfiles/` | Perfil y membresía del primer `ADMIN_ESCOLAR`, o solo el perfil de un `ADMIN_SISTEMA`. Repetirla no duplica. |
 | `DELETE perfiles/<usuario_id>/` | Deshace esa alta y libera la cédula. No borra a padres, guardias ni cuidadores. |
 | `GET padres/<perfil_id>/?institucion_id=N` | Cédula y nombres de un `PADRE` activo en ese plantel, para que `ms-cuidadores` cree su pase de titular. Si no lo es, 404 sin decir por qué. |
+| `GET padres/<perfil_id>/foto-documento/?institucion_id=N` | Foto del documento de un `PADRE` activo en ese plantel, descifrada solo en la respuesta (`no-store`), para que `ms-retiros` la muestre al validar el QR del propio padre. Si no lo es, 404 sin decir por qué. |
 | `GET membresias/?rol=&institucion_id=&estado=&usuario_id=3,8,15` | Para el `ADMIN_SISTEMA` (BE-1.10): `usuario_id`, `rol`, `institucion_id` y `estado`, con páginas. Filtros opcionales y combinables; hasta 100 ids. Sin datos personales. |
 | `POST administradores/sustituir/` | BE-1.10: en una transacción activa al nuevo `ADMIN_ESCOLAR` (crea o reactiva su membresía) y da de baja al anterior, con los avisos de `desactivar/`. El nuevo debe tener perfil y rol de plantel (lo crea `perfiles/`, que ya lo deja activo; o tuvo el rol y se reactiva). 409 si el anterior no es administrador activo del plantel, si el nuevo tiene otro rol activo o ninguna membresía (es `ADMIN_SISTEMA`), o si son la misma cuenta. 404 si el nuevo no tiene perfil. |
 
@@ -84,7 +85,6 @@ Si RabbitMQ no responde, la baja se mantiene y el fallo de la auditoría queda e
 ## Pendiente
 
 - Comprobar que la puerta pertenece al plantel (necesita `ms-instituciones`).
-- Registrar el servicio en el gateway.
 
 ## Alta de padre y guardia
 
