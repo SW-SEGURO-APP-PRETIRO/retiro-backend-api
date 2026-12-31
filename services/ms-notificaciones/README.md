@@ -50,10 +50,10 @@ XSS): ver `core/services._sanitizar`.
 
 ## Tablas antiguas del chat
 
-La migración `0005_quita_chat` deja de usar `core_salachat`, `core_salaparticipante`,
-`core_mensajechat` y `core_lecturamensajechat`, pero no las borra ni copia su contenido a
-`db_chat`. Ya no hay purga de 90 días sobre ellas: donde tengan mensajes, el equipo debe
-respaldarlos o borrarlos en cuanto `ms-chat` esté en uso.
+La migración `0005_quita_chat` dejó de usar `core_salachat`, `core_salaparticipante`,
+`core_mensajechat` y `core_lecturamensajechat`. El equipo confirmó en el issue #44 que
+ya eran datos huérfanos (sin purga, sin código que los lea) una vez que `ms-chat` quedó
+en uso; la migración `0006_borra_tablas_viejas_del_chat` las borra de la base.
 
 ## Correr en local (sin Docker)
 
