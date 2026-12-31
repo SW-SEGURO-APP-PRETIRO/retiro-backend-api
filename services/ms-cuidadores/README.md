@@ -159,7 +159,8 @@ Las variables están en [`.env.example`](.env.example). En `docker-compose.yml` 
 `jwt_public_key`, `fernet_key` y `hmac_autorizaciones_key` como secretos.
 
 - **Base de datos:** TLS estricto por defecto (`DB_ENCRYPT=true`, `DB_TRUST_SERVER_CERTIFICATE=false`), con
-  `shared/django_settings.py`. El Compose local confía en el certificado autofirmado de SQL Server.
+  `shared/django_settings.py`. En Compose, el certificado de SQL Server lo firma la CA del proyecto
+  (`sqlserver_ca.pem`), que el contenedor instala al arrancar.
 - **Llaves:** cada una llega en su variable (`JWT_PUBLIC_KEY`, `FERNET_KEY`, `HMAC_AUTORIZACIONES_KEY`) o, si está
   vacía, en el archivo de su ruta `*_PATH`. La clave HMAC debe ser texto, de al menos 32 caracteres; un archivo
   binario no sirve. `scripts/generar_secretos_locales.py` la genera en hexadecimal.
