@@ -10,6 +10,7 @@ La [arquitectura](microservices-architecture.md), los [requisitos del sistema](s
 ## Equipo e integración
 
 - [Arquitectura de microservicios](microservices-architecture.md): propiedad de servicios, infraestructura, fases y criterios de integración.
+- [Contratos congelados M0](../contracts/README.md) (`INT-2.1`): índice único de OpenAPI, JWT, WSS y eventos para web y móvil.
 - [Contrato JWT](../contracts/jwt.md): emisión y validación de tokens entre servicios.
 - [OpenAPI de autenticación](../contracts/auth.openapi.json): rutas `/api/v1/auth/*` alineadas con ese contrato. Las implementa `ms-auth`.
 
@@ -28,6 +29,7 @@ La [arquitectura](microservices-architecture.md), los [requisitos del sistema](s
 - [ms-identidades](../services/ms-identidades/README.md)
 - [ms-auditoria](../services/ms-auditoria/README.md)
 - [ms-notificaciones](../services/ms-notificaciones/README.md)
+- [ms-chat](../services/ms-chat/README.md)
 - [ms-instituciones](../services/ms-instituciones/README.md)
 - [ms-estudiantes](../services/ms-estudiantes/README.md)
 - [ms-cuidadores](../services/ms-cuidadores/README.md)

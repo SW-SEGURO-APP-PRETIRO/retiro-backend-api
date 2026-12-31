@@ -12,6 +12,7 @@ La arquitectura, los requisitos funcionales y de seguridad, y el modelo objetivo
 - [Arquitectura e integración](docs/microservices-architecture.md)
 - [Requisitos del sistema](docs/system-requirements.md)
 - [Modelo de datos objetivo](docs/database-model.md)
+- [Contratos congelados M0 (OpenAPI, JWT, WSS y eventos)](contracts/README.md)
 - [Contrato JWT](contracts/jwt.md)
 - [OpenAPI de `/api/v1/auth/*`](contracts/auth.openapi.json)
 - [Despliegue, rotación de secretos y retiro de `src/`](docs/deployment-and-secrets.md)
@@ -19,7 +20,7 @@ La arquitectura, los requisitos funcionales y de seguridad, y el modelo objetivo
 
 ## Estado de implementación
 
-En este repositorio existen `ms-auditoria`, `ms-notificaciones`, `ms-instituciones`, `ms-estudiantes`, `ms-cuidadores` y `ms-retiros` (solo la emisión de pases); el resto de los servicios y la integración completa siguen el alcance de los [issues backend #5–#9](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/issues). No asumir que una ruta, evento o flujo descrito en la arquitectura ya está implementado: integrar únicamente con OpenAPI y contratos publicados por cada servicio.
+Los **nueve microservicios** (`ms-auth`, `ms-identidades`, `ms-instituciones`, `ms-estudiantes`, `ms-cuidadores`, `ms-retiros`, `ms-notificaciones`, `ms-chat` y `ms-auditoria`), sus workers, el gateway Caddy y los contratos publicados en [`contracts/`](contracts/README.md) ya se encuentran en `main` (épicas `#5`–`#9` cerradas). Quedan en curso la integración con los clientes web y móvil (`#51`), las pruebas E2E a través del gateway (`#52`) y las pruebas de resiliencia y ensayo de release (`#53`). No asumir rutas o eventos fuera de los contratos publicados en `contracts/`.
 
 `src/apps/` se conserva temporalmente en `main` como referencia para migrar reglas de negocio a los microservicios. `src/config/` y `src/shared/` también permanecen por ahora como contexto de apoyo; nada de `src/` debe importarse como dependencia de ejecución ni desplegarse como monolito. Las plantillas y recursos estáticos del monolito no se conservan en este repositorio: la interfaz nueva se implementa en `retiro-admin-web` con Vue. Retirar el código de referencia cuando los dominios correspondientes tengan reemplazos y pruebas verificadas.
 
@@ -31,9 +32,9 @@ En este repositorio existen `ms-auditoria`, `ms-notificaciones`, `ms-institucion
 
 ## Desarrollo y contribución
 
-El directorio `services/_plantilla/` es el scaffold Django reutilizable; no copiar el proyecto monolítico para crear servicios. El Compose raíz inicia dependencias compartidas de desarrollo, no los microservicios: cada servicio se incorpora cuando su configuración, base de datos, rutas de Gateway y pruebas estén listas.
+El directorio `services/_plantilla/` es el scaffold Django reutilizable; no copiar el proyecto monolítico para crear servicios. El `docker-compose.yml` raíz levanta las dependencias compartidas (SQL Server + `sql-init`, Redis, RabbitMQ, MinIO), el gateway Caddy y los nueve microservicios con sus workers.
 
-Para iniciar las dependencias, copia `.env.example` a `.env`, reemplaza los valores de ejemplo y ejecuta `docker compose up -d`. Usa el README de cada servicio para sus comandos y pruebas. Los cambios se hacen en ramas vinculadas a issues y se integran mediante Pull Request con las pruebas del dominio afectado.
+Para iniciar el stack local, genera los secretos con `python scripts/generar_secretos_locales.py` (o copia `.env.example` a `.env` completando claves fuertes) y ejecuta `docker compose up -d`. Usa el README de cada servicio para sus comandos y pruebas. Los cambios se hacen en ramas vinculadas a issues y se integran mediante Pull Request con las pruebas del dominio afectado.
 
 Al completar cada issue, su responsable también debe retirar los archivos y dependencias obsoletos de su dominio, después de que las pruebas propias y de integración confirmen el reemplazo. Coordinar cambios en componentes compartidos y registrar cualquier excepción o dependencia pendiente en el issue correspondiente.
 
